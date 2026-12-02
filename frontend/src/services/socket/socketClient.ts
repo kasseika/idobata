@@ -1,6 +1,13 @@
 import { Socket, io } from "socket.io-client";
 import type { Problem, Solution } from "../../types";
 import { userIdManager } from "../../utils/userIdManager";
+import { siteTokenStore } from "../auth/siteTokenStore";
+
+/**
+ * サーバーがログイン必須のために接続を拒否したときのエラーメッセージ
+ * （バックエンドの middleware/siteLoginGuard.ts の SOCKET_UNAUTHORIZED_MESSAGE と一致させる）
+ */
+const SOCKET_UNAUTHORIZED_MESSAGE = "unauthorized";
 
 /**
  * 抽出イベントを送ったルームの種類
@@ -77,6 +84,19 @@ class SocketClient {
       // WebSocket のみに限定（サーバー側設定と一致させること）
       // polling フォールバックを無効化し、接続安定性を高める
       transports: ["websocket"],
+      // ポータルにログインしていればトークンを渡す。ソケットはログイン前に作られるため、
+      // 値ではなく関数を渡し、接続（再接続）のたびにその時点のトークンを読む
+      auth: (callback) => {
+        const { token } = siteTokenStore.getSnapshot();
+        callback(token ? { token } : {});
+      },
+    });
+
+    // ログイン必須のサーバーに拒否されたら、ログイン画面に切り替える
+    this.socket.on("connect_error", (error: Error) => {
+      if (error.message === SOCKET_UNAUTHORIZED_MESSAGE) {
+        siteTokenStore.handleUnauthorized();
+      }
     });
 
     this.socket.on("connect", () => {
