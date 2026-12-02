@@ -288,6 +288,29 @@ export interface ExportLike {
   updatedAt: string;
 }
 
+/**
+ * 「その他の意見」の要約のグループ（issue #147）
+ * グループにも _exportId を割り当て、インポート先で新しい ObjectID を振り直す
+ * （参加者が要約を起点に対話を始めた記録から、グループを参照できるようにするため）
+ */
+interface ExportOtherOpinionsGroup {
+  _exportId: string;
+  _originalId: string;
+  summary: string;
+  /** 要約の材料にした Problem の _exportId 配列 */
+  problemIds: string[];
+}
+
+/** 「その他の意見」の1つの版（テーマ単位。上書きせずに版を重ねる） */
+export interface ExportOtherOpinions {
+  _exportId: string;
+  _originalId: string;
+  groups: ExportOtherOpinionsGroup[];
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 // =====================
 // エクスポートデータのルート型
 // =====================
@@ -319,6 +342,8 @@ export interface ThemeExportData {
   reportExamples: ExportReportExample[];
   /** いいねデータ（エクスポート時のオプション設定に応じて含まれる場合がある。省略時は空配列として扱う） */
   likes: ExportLike[];
+  /** 「その他の意見」の全版。この項目を加える前に書き出したファイルには無いため、省略時は空配列として扱う */
+  otherOpinions: ExportOtherOpinions[];
 }
 
 // =====================
@@ -429,11 +454,20 @@ export function validateExportData(
     }
   }
 
-  // likes が省略されている場合は空配列に正規化する（元オブジェクトを変更しないようコピーする）
+  // otherOpinions は省略可能（この項目を加える前に書き出したファイルには無い）。
+  // ただし、ある場合に配列でなければ壊れたファイルとして扱う
+  if (obj.otherOpinions !== undefined && !Array.isArray(obj.otherOpinions)) {
+    return err(
+      new ExportValidationError("otherOpinions は配列である必要があります")
+    );
+  }
+
+  // likes・otherOpinions が省略されている場合は空配列に正規化する（元オブジェクトを変更しないようコピーする）
   const raw = data as ThemeExportData;
   const exportData: ThemeExportData = {
     ...raw,
     likes: Array.isArray(raw.likes) ? raw.likes : [],
+    otherOpinions: Array.isArray(raw.otherOpinions) ? raw.otherOpinions : [],
   };
 
   // --- 5. 参照整合性チェック ---
@@ -481,6 +515,7 @@ export function validateExportData(
  *   - questionLink.linkedItemId -> problems | solutions
  *   - reportExample.questionId -> sharpQuestions
  *   - like.targetId -> sharpQuestions | problems | solutions
+ *   - otherOpinions[].groups[].problemIds -> problems
  */
 function validateReferences(
   data: ThemeExportData
@@ -772,6 +807,20 @@ function validateReferences(
       `reportExample(${re._exportId}).questionId`
     );
     if (r.isErr()) return r;
+  }
+
+  // 「その他の意見」の参照チェック（材料にした課題）
+  for (const oo of data.otherOpinions) {
+    for (const group of oo.groups) {
+      for (const pid of group.problemIds) {
+        const r = checkRef(
+          pid,
+          problemIds,
+          `otherOpinions(${oo._exportId}).groups(${group._exportId}).problemIds`
+        );
+        if (r.isErr()) return r;
+      }
+    }
   }
 
   // like の参照チェック

@@ -262,6 +262,8 @@ export interface ImportCounts {
   questionLinks: number;
   reportExamples: number;
   likes: number;
+  /** 「その他の意見」の版の数 */
+  otherOpinions: number;
 }
 
 /** テーマインポート結果 */

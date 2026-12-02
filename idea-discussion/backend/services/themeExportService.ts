@@ -18,6 +18,7 @@ import DebateAnalysis from "../models/DebateAnalysis.js";
 import DigestDraft from "../models/DigestDraft.js";
 import ImportedItem from "../models/ImportedItem.js";
 import Like from "../models/Like.js";
+import OtherOpinions from "../models/OtherOpinions.js";
 import PipelineConfigChangeLog from "../models/PipelineConfigChangeLog.js";
 import PolicyDraft from "../models/PolicyDraft.js";
 import Problem from "../models/Problem.js";
@@ -33,6 +34,7 @@ import type {
   ExportDigestDraft,
   ExportImportedItem,
   ExportLike,
+  ExportOtherOpinions,
   ExportPipelineConfigChangeLog,
   ExportPolicyDraft,
   ExportProblem,
@@ -98,6 +100,7 @@ export async function buildExportData(
     solutions,
     sharpQuestions,
     pipelineConfigChangeLogs,
+    otherOpinions,
   ] = await Promise.all([
     ChatThread.find({ themeId }),
     ImportedItem.find({ themeId }),
@@ -105,6 +108,7 @@ export async function buildExportData(
     Solution.find({ themeId }),
     SharpQuestion.find({ themeId }),
     PipelineConfigChangeLog.find({ themeId }),
+    OtherOpinions.find({ themeId }),
   ]);
 
   // --- 3. sharpQuestion の questionId で紐づくデータを並列取得 ---
@@ -174,6 +178,12 @@ export async function buildExportData(
   assignExportIds(questionVisualReports, "qvr");
   assignExportIds(questionLinks, "ql");
   assignExportIds(reportExamples, "re");
+  assignExportIds(otherOpinions, "oo");
+  // 「その他の意見」のグループは、全版を通した連番を割り当てる
+  assignExportIds(
+    otherOpinions.flatMap((oo) => oo.groups),
+    "oog"
+  );
   if (includeLikes) {
     assignExportIds(likes, "lk");
   }
@@ -534,6 +544,28 @@ export async function buildExportData(
         })
       : [];
 
+    const exportOtherOpinions: ExportOtherOpinions[] = otherOpinions.map(
+      (oo) => {
+        const ooId = getDocId(oo);
+        return {
+          _exportId: objectIdToExportId.get(ooId) ?? ooId,
+          _originalId: ooId,
+          groups: oo.groups.map((group) => {
+            const groupId = getDocId(group);
+            return {
+              _exportId: objectIdToExportId.get(groupId) ?? groupId,
+              _originalId: groupId,
+              summary: group.summary,
+              problemIds: toExportIdArray(group.problemIds),
+            };
+          }),
+          version: oo.version,
+          createdAt: oo.createdAt.toISOString(),
+          updatedAt: oo.updatedAt.toISOString(),
+        };
+      }
+    );
+
     const exportData: ThemeExportData = {
       version: "1.0.0",
       exportedAt: new Date().toISOString(),
@@ -563,6 +595,7 @@ export async function buildExportData(
       questionLinks: exportQuestionLinks,
       reportExamples: exportReportExamples,
       likes: exportLikes,
+      otherOpinions: exportOtherOpinions,
     };
 
     return ok(exportData);

@@ -46,6 +46,7 @@ const sampleImportStats: ThemeImportStats = {
     questionLinks: 0,
     reportExamples: 0,
     likes: 0,
+    otherOpinions: 0,
   },
 };
 
@@ -123,6 +124,28 @@ describe("ThemeImportDialog", () => {
       await waitFor(() => {
         expect(screen.getByText(/チャットスレッド/)).toBeInTheDocument();
         expect(screen.getByText(/2件/)).toBeInTheDocument();
+      });
+    });
+
+    test("「その他の意見」を含むファイルでは、その件数もプレビューに表示されること", async () => {
+      render(<ThemeImportDialog {...defaultProps} />);
+
+      // 前提: 「その他の意見」の版を3つ含むファイルを選ぶ
+      const file = new File(
+        [
+          JSON.stringify({
+            theme: { title: "民主主義テーマ" },
+            otherOpinions: [{ id: "1" }, { id: "2" }, { id: "3" }],
+          }),
+        ],
+        "テーマエクスポート.json",
+        { type: "application/json" }
+      );
+      fireEvent.change(getFileInput(), { target: { files: [file] } });
+
+      await waitFor(() => {
+        expect(screen.getByText(/その他の意見/)).toBeInTheDocument();
+        expect(screen.getByText(/3件/)).toBeInTheDocument();
       });
     });
 

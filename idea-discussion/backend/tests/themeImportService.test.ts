@@ -7,6 +7,7 @@
  *       - インポートされたテーマは常に draft ステータスで作成される
  *       - テーマタイトルが重複する場合はサフィックスが付与される
  *       - DB エラー時にエラーが返される
+ *       - 「その他の意見」の版とグループが、新しいテーマ・新しい課題の ObjectID に付け替えて作成される
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -56,6 +57,9 @@ vi.mock("../models/ReportExample.js", () => ({
 vi.mock("../models/Like.js", () => ({
   default: { insertMany: vi.fn() },
 }));
+vi.mock("../models/OtherOpinions.js", () => ({
+  default: { insertMany: vi.fn(), deleteMany: vi.fn() },
+}));
 
 import { Types } from "mongoose";
 import ChatThread from "../models/ChatThread.js";
@@ -63,6 +67,7 @@ import DebateAnalysis from "../models/DebateAnalysis.js";
 import DigestDraft from "../models/DigestDraft.js";
 import ImportedItem from "../models/ImportedItem.js";
 import Like from "../models/Like.js";
+import OtherOpinions from "../models/OtherOpinions.js";
 import PipelineConfigChangeLog from "../models/PipelineConfigChangeLog.js";
 import PolicyDraft from "../models/PolicyDraft.js";
 import Problem from "../models/Problem.js";
@@ -96,6 +101,7 @@ const mockAllInsertMany = () => {
   (QuestionLink.insertMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (ReportExample.insertMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (Like.insertMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  (OtherOpinions.insertMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 };
 
 /**
@@ -129,6 +135,7 @@ const createMinimalExportData = (): ThemeExportData => ({
   questionLinks: [],
   reportExamples: [],
   likes: [],
+  otherOpinions: [],
 });
 
 beforeEach(() => {
@@ -506,5 +513,108 @@ describe("importThemeData: 起点の意見への参照（issue #177）", () => {
       insertedOrigin._id.toString()
     );
     expect(insertedOrigin.originOpinion).toBeUndefined();
+  });
+});
+
+describe("importThemeData: その他の意見", () => {
+  test("その他の意見の版とグループを、新しいテーマと新しい課題の ObjectID に付け替えて作成する", async () => {
+    // 準備: 課題（p_001）を材料にした「その他の意見」の版が1つあるデータ
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+    const exportData: ThemeExportData = {
+      ...createMinimalExportData(),
+      chatThreads: [
+        {
+          _exportId: "ct_001",
+          _originalId: "507f1f77bcf86cd799439011",
+          userId: "uuid-営業部の佐藤さんの端末",
+          messages: [],
+          extractedProblemIds: ["p_001"],
+          extractedSolutionIds: [],
+          sessionId: null,
+          questionId: null,
+          createdAt: "2026-01-01T10:00:00.000Z",
+          updatedAt: "2026-01-01T10:00:00.000Z",
+        },
+      ],
+      problems: [
+        {
+          _exportId: "p_001",
+          _originalId: "507f1f77bcf86cd799439012",
+          statement: "駅の駐輪場が足りず、路上に自転車があふれている。",
+          sourceOriginId: "ct_001",
+          sourceType: "chat",
+          originalSnippets: [],
+          sourceMetadata: {},
+          version: 1,
+          createdAt: "2026-01-01T10:01:00.000Z",
+          updatedAt: "2026-01-01T10:01:00.000Z",
+        },
+      ],
+      otherOpinions: [
+        {
+          _exportId: "oo_001",
+          _originalId: "507f1f77bcf86cd799439020",
+          groups: [
+            {
+              _exportId: "oog_001",
+              _originalId: "507f1f77bcf86cd799439021",
+              summary: "駐輪場の不足で、歩道に自転車があふれているという意見",
+              problemIds: ["p_001"],
+            },
+          ],
+          version: 3,
+          createdAt: "2026-01-03T00:00:00.000Z",
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        },
+      ],
+    };
+
+    // 実行
+    const result = await importThemeData(exportData);
+
+    // 検証
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.counts.otherOpinions).toBe(1);
+    }
+    const [insertedProblem] = (Problem.insertMany as ReturnType<typeof vi.fn>)
+      .mock.calls[0][0];
+    const [inserted] = (OtherOpinions.insertMany as ReturnType<typeof vi.fn>)
+      .mock.calls[0][0];
+    // インポートで作ったテーマに属する
+    const [[createdTheme]] = (Theme.create as ReturnType<typeof vi.fn>).mock
+      .calls[0];
+    expect(inserted.themeId.toString()).toBe(createdTheme._id.toString());
+    expect(inserted.version).toBe(3);
+    expect(inserted.createdAt).toEqual(new Date("2026-01-03T00:00:00.000Z"));
+    expect(inserted.groups).toHaveLength(1);
+    const [group] = inserted.groups;
+    expect(group.summary).toBe(
+      "駐輪場の不足で、歩道に自転車があふれているという意見"
+    );
+    // 材料の課題は、インポートで作った新しい課題を指す
+    expect(group.problemIds.map(String)).toEqual([
+      insertedProblem._id.toString(),
+    ]);
+    // グループにも新しい ObjectID を振り直す（元のテーマのグループと衝突させないため）
+    expect(Types.ObjectId.isValid(group._id)).toBe(true);
+    expect(group._id.toString()).not.toBe("507f1f77bcf86cd799439021");
+  });
+
+  test("その他の意見が無い場合は、作成しない", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+
+    const result = await importThemeData(createMinimalExportData());
+
+    expect(result.isOk()).toBe(true);
+    expect(OtherOpinions.insertMany).not.toHaveBeenCalled();
   });
 });
