@@ -133,6 +133,30 @@ describe("processExtraction: プロンプトに見せていない項目の updat
     );
   });
 
+  test("見せた課題の ID を大文字の16進数で返しても、見せた版を条件に更新する", async () => {
+    // 前提: ObjectId の16進数は大文字でも同じ項目を指す
+    vi.mocked(callLLM).mockResolvedValue({
+      updates: [
+        {
+          id: ownProblemId.toUpperCase(),
+          type: "problem",
+          statement: "駅前の駐輪場が朝7時から9時まで満車になる",
+        },
+      ],
+    });
+
+    await processExtraction({
+      data: { sourceType: "chat", sourceOriginId: threadId },
+    } as never);
+
+    expect(Problem.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(Problem.findOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ version: observedProblemVersion }),
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
   test("課題として見せた ID を解決策として返しても更新しない", async () => {
     // 前提: ownProblemId は課題として見せたもので、解決策としては見せていない
     vi.mocked(callLLM).mockResolvedValue({

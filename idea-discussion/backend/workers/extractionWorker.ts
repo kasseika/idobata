@@ -477,7 +477,10 @@ async function processExtraction(job: {
         // 更新できるのは、プロンプトに既存項目として見せた項目だけにする（issue #191）。
         // 参加者の発言は LLM の入力になるため、他の参加者や別テーマの項目の ID を発言に含めて
         // LLM に返させれば、見せていない項目を書き換えられてしまう
-        const observedVersion = observedVersions.get(`${item.type}:${item.id}`);
+        // ObjectId の16進数は大文字でも同じ項目を指すため、見せた項目の ID（小文字）にそろえて照合する
+        const observedVersion = observedVersions.get(
+          `${item.type}:${item.id.toLowerCase()}`
+        );
         if (observedVersion === undefined) {
           console.warn(
             `[ExtractionWorker] Skipped update of ${item.type} ${item.id} not shown in the prompt (chat ${sourceOriginId}).`
