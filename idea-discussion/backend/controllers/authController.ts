@@ -9,7 +9,7 @@ import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import {
   type AdminUserRole,
-  isAdminUserRole,
+  parseAdminUserRole,
 } from "../constants/adminUserRoles.js";
 import AdminUser from "../models/AdminUser.js";
 import authService from "../services/auth/authService.js";
@@ -128,7 +128,9 @@ const createAdminUser = async (req: Request, res: Response) => {
       });
     }
     // 役割の省略は editor として扱う。指定された場合は一覧にある役割だけを受け付ける
-    if (role !== undefined && !isAdminUserRole(role)) {
+    const newUserRole =
+      role === undefined ? "editor" : parseAdminUserRole(role);
+    if (!newUserRole) {
       return res.status(400).json({ message: INVALID_ROLE_MESSAGE });
     }
 
@@ -143,7 +145,7 @@ const createAdminUser = async (req: Request, res: Response) => {
       name,
       email,
       password,
-      role: role || "editor",
+      role: newUserRole,
     });
 
     await newUser.save();
@@ -239,7 +241,8 @@ const updateAdminUser = async (req: Request, res: Response) => {
         message: "名前とメールアドレスは必須です",
       });
     }
-    if (!isAdminUserRole(role)) {
+    const newRole = parseAdminUserRole(role);
+    if (!newRole) {
       return res.status(400).json({ message: INVALID_ROLE_MESSAGE });
     }
     if (password !== undefined && typeof password !== "string") {
@@ -269,14 +272,14 @@ const updateAdminUser = async (req: Request, res: Response) => {
     }
 
     // editor・viewer のどちらへの変更も、admin 権限を失う降格として扱う
-    const isDemotingAdmin = user.role === "admin" && role !== "admin";
+    const isDemotingAdmin = user.role === "admin" && newRole !== "admin";
     if (isDemotingAdmin) {
       if (String(user._id) === String(req.user?.id)) {
         return res.status(400).json({
           message: "自分自身の役割は変更できません",
         });
       }
-      if (!(await demoteAdminKeepingAtLeastOne(user._id, role))) {
+      if (!(await demoteAdminKeepingAtLeastOne(user._id, newRole))) {
         return res.status(400).json({
           message: "最後の管理者（admin）は editor に変更できません",
         });
@@ -285,7 +288,7 @@ const updateAdminUser = async (req: Request, res: Response) => {
 
     user.name = name.trim();
     user.email = normalizedEmail;
-    user.role = role;
+    user.role = newRole;
     if (password) {
       user.password = password;
     }

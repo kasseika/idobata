@@ -15,10 +15,12 @@ export const ADMIN_USER_ROLES = ["admin", "editor", "viewer"] as const;
 export type AdminUserRole = (typeof ADMIN_USER_ROLES)[number];
 
 /**
- * 値が管理者ユーザーの役割かどうかを判定する
+ * 値を管理者ユーザーの役割として読み取る
  *
  * @param value - リクエストの本文などから受け取った値
- * @returns ADMIN_USER_ROLES のいずれかなら true
+ * @returns ADMIN_USER_ROLES のいずれかと一致すれば、その一覧の定数。一致しなければ undefined
+ * 注意: 受け取った値そのものではなく一覧の定数を返す。DB のクエリにリクエストの値を
+ *       直接渡さないようにするため（CodeQL の js/sql-injection 対策）。
  */
-export const isAdminUserRole = (value: unknown): value is AdminUserRole =>
-  ADMIN_USER_ROLES.some((role) => role === value);
+export const parseAdminUserRole = (value: unknown): AdminUserRole | undefined =>
+  ADMIN_USER_ROLES.find((role) => role === value);
