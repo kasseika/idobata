@@ -26,6 +26,7 @@ import DebateAnalysis from "../models/DebateAnalysis.js";
 import DigestDraft from "../models/DigestDraft.js";
 import ImportedItem from "../models/ImportedItem.js";
 import Like from "../models/Like.js";
+import OtherOpinions from "../models/OtherOpinions.js";
 import PipelineConfigChangeLog from "../models/PipelineConfigChangeLog.js";
 import PolicyDraft from "../models/PolicyDraft.js";
 import Problem from "../models/Problem.js";
@@ -58,6 +59,7 @@ export interface ImportStats {
     questionLinks: number;
     reportExamples: number;
     likes: number;
+    otherOpinions: number;
   };
 }
 
@@ -121,6 +123,7 @@ async function cleanupPartialImport(
     QuestionLink.deleteMany({ _id: { $in: allNewIds } }),
     ReportExample.deleteMany({ _id: { $in: allNewIds } }),
     Like.deleteMany({ _id: { $in: allNewIds } }),
+    OtherOpinions.deleteMany({ themeId }),
   ]);
 }
 
@@ -179,6 +182,13 @@ export async function importThemeData(
   }
   for (const lk of exportData.likes) {
     idMap.set(lk._exportId, new Types.ObjectId());
+  }
+  // 「その他の意見」は、版に加えてグループにも新しい ObjectID を振る（要約を起点にした対話から参照するため）
+  for (const oo of exportData.otherOpinions) {
+    idMap.set(oo._exportId, new Types.ObjectId());
+    for (const group of oo.groups) {
+      idMap.set(group._exportId, new Types.ObjectId());
+    }
   }
 
   /**
@@ -547,6 +557,27 @@ export async function importThemeData(
       );
     }
 
+    // 「その他の意見」の挿入
+    if (exportData.otherOpinions.length > 0) {
+      await OtherOpinions.insertMany(
+        exportData.otherOpinions.map((oo) => ({
+          _id: resolveIdStrict(oo._exportId, "otherOpinions._id"),
+          themeId: newThemeId,
+          groups: oo.groups.map((group) => ({
+            _id: resolveIdStrict(
+              group._exportId,
+              `otherOpinions(${oo._exportId}).groups._id`
+            ),
+            summary: group.summary,
+            problemIds: resolveIdArray(group.problemIds),
+          })),
+          version: oo.version,
+          createdAt: new Date(oo.createdAt),
+          updatedAt: new Date(oo.updatedAt),
+        }))
+      );
+    }
+
     const stats: ImportStats = {
       themeId: newThemeId.toString(),
       themeTitle: resolvedTitle,
@@ -564,6 +595,7 @@ export async function importThemeData(
         questionLinks: exportData.questionLinks.length,
         reportExamples: exportData.reportExamples.length,
         likes: exportData.likes.length,
+        otherOpinions: exportData.otherOpinions.length,
       },
     };
 

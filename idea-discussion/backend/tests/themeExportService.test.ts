@@ -8,6 +8,7 @@
  *       - 除外フィールド（clusteringResults, embeddingGeneratedCollections 等）が含まれない
  *       - includeLikes オプションが正しく動作する
  *       - テーマが存在しない場合は err を返す
+ *       - 「その他の意見」（OtherOpinions）の版とグループが、材料の課題の参照ごとエクスポートされる
  */
 import type { Types } from "mongoose";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -55,12 +56,16 @@ vi.mock("../models/ReportExample.js", () => ({
 vi.mock("../models/Like.js", () => ({
   default: { find: vi.fn() },
 }));
+vi.mock("../models/OtherOpinions.js", () => ({
+  default: { find: vi.fn() },
+}));
 
 import ChatThread from "../models/ChatThread.js";
 import DebateAnalysis from "../models/DebateAnalysis.js";
 import DigestDraft from "../models/DigestDraft.js";
 import ImportedItem from "../models/ImportedItem.js";
 import Like from "../models/Like.js";
+import OtherOpinions from "../models/OtherOpinions.js";
 import PipelineConfigChangeLog from "../models/PipelineConfigChangeLog.js";
 import PolicyDraft from "../models/PolicyDraft.js";
 import Problem from "../models/Problem.js";
@@ -120,6 +125,7 @@ const mockAllEmpty = () => {
   (QuestionLink.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (ReportExample.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (Like.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  (OtherOpinions.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 };
 
 beforeEach(() => {
@@ -214,6 +220,7 @@ describe("buildExportData", () => {
         expect(data.questionLinks).toHaveLength(0);
         expect(data.reportExamples).toHaveLength(0);
         expect(data.likes).toHaveLength(0);
+        expect(data.otherOpinions).toHaveLength(0);
       }
     });
   });
@@ -532,6 +539,88 @@ describe("buildExportData: 起点の意見への参照（issue #177）", () => {
         (p) => p._originalId === originProblemObjectId
       );
       expect(origin).not.toHaveProperty("originOpinion");
+    }
+  });
+});
+
+describe("buildExportData: その他の意見", () => {
+  test("その他の意見の版とグループに _exportId が割り当てられ、材料の課題の参照が _exportId に置換される", async () => {
+    // 準備: 重要論点に拾われなかった課題が1件あり、その課題を材料にした要約のグループが1つある
+    const threadObjectId = makeId(100);
+    const problemObjectId = makeId(200);
+    const otherOpinionsObjectId = makeId(300);
+    const groupObjectId = makeId(301);
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockTheme()
+    );
+    mockAllEmpty();
+    (Problem.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => problemObjectId },
+        statement: "駅の駐輪場が足りず、路上に自転車があふれている。",
+        sourceOriginId: { toString: () => threadObjectId },
+        sourceType: "chat",
+        originalSnippets: [],
+        sourceMetadata: {},
+        version: 1,
+        createdAt: new Date("2026-01-01T10:01:00.000Z"),
+        updatedAt: new Date("2026-01-01T10:01:00.000Z"),
+      },
+    ]);
+    (ChatThread.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => threadObjectId },
+        userId: "uuid-営業部の佐藤さんの端末",
+        messages: [],
+        extractedProblemIds: [{ toString: () => problemObjectId }],
+        extractedSolutionIds: [],
+        sessionId: null,
+        questionId: null,
+        createdAt: new Date("2026-01-01T10:00:00.000Z"),
+        updatedAt: new Date("2026-01-01T10:00:00.000Z"),
+      },
+    ]);
+    (OtherOpinions.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => otherOpinionsObjectId },
+        groups: [
+          {
+            _id: { toString: () => groupObjectId },
+            summary: "駐輪場の不足で、歩道に自転車があふれているという意見",
+            problemIds: [{ toString: () => problemObjectId }],
+          },
+        ],
+        version: 2,
+        createdAt: new Date("2026-01-03T00:00:00.000Z"),
+        updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+      },
+    ]);
+
+    // 実行
+    const result = await buildExportData(makeId(1));
+
+    // 検証
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      const data = result.value;
+      const problemExportId = data.problems[0]._exportId;
+      expect(data.otherOpinions).toEqual([
+        {
+          _exportId: "oo_001",
+          _originalId: otherOpinionsObjectId,
+          groups: [
+            {
+              _exportId: "oog_001",
+              _originalId: groupObjectId,
+              summary: "駐輪場の不足で、歩道に自転車があふれているという意見",
+              problemIds: [problemExportId],
+            },
+          ],
+          version: 2,
+          createdAt: "2026-01-03T00:00:00.000Z",
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        },
+      ]);
     }
   });
 });

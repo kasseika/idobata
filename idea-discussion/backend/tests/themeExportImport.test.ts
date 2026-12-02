@@ -5,6 +5,7 @@
  *       - 有効なエクスポートデータは ok を返す
  *       - version/theme フィールド欠落時は err を返す
  *       - _exportId 参照整合性エラー時は err を返す
+ *       - 「その他の意見」（otherOpinions）は省略可能で、材料の課題への参照を検証する
  */
 import { describe, expect, test } from "vitest";
 import {
@@ -43,6 +44,7 @@ const createMinimalExportData = (): ThemeExportData => ({
   questionLinks: [],
   reportExamples: [],
   likes: [],
+  otherOpinions: [],
 });
 
 describe("validateExportData", () => {
@@ -551,5 +553,107 @@ describe("validateExportData: 起点の意見への参照（issue #177）", () =
     const result = validateExportData(createOriginData("p_001", "solution"));
 
     expect(result.isErr()).toBe(true);
+  });
+});
+
+describe("validateExportData: その他の意見", () => {
+  /** 課題を1件だけ持つデータ（「その他の意見」の材料として参照する） */
+  const createDataWithProblem = (): ThemeExportData => ({
+    ...createMinimalExportData(),
+    chatThreads: [
+      {
+        _exportId: "ct_001",
+        _originalId: "507f1f77bcf86cd799439011",
+        userId: "uuid-営業部の佐藤さんの端末",
+        messages: [],
+        extractedProblemIds: ["p_001"],
+        extractedSolutionIds: [],
+        sessionId: null,
+        questionId: null,
+        createdAt: "2026-01-01T10:00:00.000Z",
+        updatedAt: "2026-01-01T10:00:00.000Z",
+      },
+    ],
+    problems: [
+      {
+        _exportId: "p_001",
+        _originalId: "507f1f77bcf86cd799439012",
+        statement: "駅の駐輪場が足りず、路上に自転車があふれている。",
+        sourceOriginId: "ct_001",
+        sourceType: "chat",
+        originalSnippets: [],
+        sourceMetadata: {},
+        version: 1,
+        createdAt: "2026-01-01T10:01:00.000Z",
+        updatedAt: "2026-01-01T10:01:00.000Z",
+      },
+    ],
+  });
+
+  /** 指定した課題を材料にした「その他の意見」の版を1つ作る */
+  const createOtherOpinions = (problemIds: string[]) => [
+    {
+      _exportId: "oo_001",
+      _originalId: "507f1f77bcf86cd799439020",
+      groups: [
+        {
+          _exportId: "oog_001",
+          _originalId: "507f1f77bcf86cd799439021",
+          summary: "駐輪場の不足で、歩道に自転車があふれているという意見",
+          problemIds,
+        },
+      ],
+      version: 1,
+      createdAt: "2026-01-03T00:00:00.000Z",
+      updatedAt: "2026-01-03T00:00:00.000Z",
+    },
+  ];
+
+  test("存在する課題を材料にした「その他の意見」を含むデータで ok を返す", () => {
+    const data: ThemeExportData = {
+      ...createDataWithProblem(),
+      otherOpinions: createOtherOpinions(["p_001"]),
+    };
+
+    const result = validateExportData(data);
+
+    expect(result.isOk()).toBe(true);
+  });
+
+  test("otherOpinions が無い（この項目を加える前に書き出した）ファイルは、空配列として ok を返す", () => {
+    const { otherOpinions: _omitted, ...legacyData } = createDataWithProblem();
+
+    const result = validateExportData(legacyData);
+
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.otherOpinions).toEqual([]);
+    }
+  });
+
+  test("otherOpinions が配列でない場合は err を返す", () => {
+    const data = { ...createDataWithProblem(), otherOpinions: "壊れた値" };
+
+    const result = validateExportData(data);
+
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error.message).toContain("otherOpinions");
+    }
+  });
+
+  test("グループの材料に存在しない課題の _exportId が含まれる場合は err を返す", () => {
+    // 準備: p_999 は problems に存在しない
+    const data: ThemeExportData = {
+      ...createDataWithProblem(),
+      otherOpinions: createOtherOpinions(["p_999"]),
+    };
+
+    const result = validateExportData(data);
+
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error.message).toContain("p_999");
+    }
   });
 });

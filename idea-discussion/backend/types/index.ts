@@ -338,6 +338,8 @@ export interface IReportExample extends BaseDocument {
 
 /** 「その他の意見」の1グループ（趣旨が近い課題をまとめた要約） */
 export interface IOtherOpinionGroup {
+  /** サブドキュメントの ID。保存時に Mongoose が付ける（要約を起点にした対話から参照する。issue #177） */
+  _id: Types.ObjectId;
   summary: string;
   /** 要約の材料にした課題の ID（k が有効なテーマでは参加者・管理者に返さない） */
   problemIds: Types.ObjectId[];

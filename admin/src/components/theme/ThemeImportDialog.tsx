@@ -55,6 +55,7 @@ const buildSummary = (data: Record<string, unknown>) => {
     { key: "questionLinks", label: "質問リンク" },
     { key: "reportExamples", label: "レポート例" },
     { key: "likes", label: "いいね" },
+    { key: "otherOpinions", label: "その他の意見" },
   ];
 
   return fields
