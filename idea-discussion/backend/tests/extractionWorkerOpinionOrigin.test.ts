@@ -27,7 +27,7 @@ const mockModel = vi.hoisted(
         store.push({ ...fields });
         this.save = async () => ({ _id: `saved-${store.length}` });
       }),
-      { find: vi.fn(), findById: vi.fn() }
+      { find: vi.fn(), findById: vi.fn(), findOneAndUpdate: vi.fn() }
     )
 );
 
@@ -148,6 +148,7 @@ describe("processExtraction: 自分の意見を直す・足す対話（issue #18
   const ownProblem = {
     _id: ownProblemId,
     statement: "評価の基準が部署ごとに違い、不公平に感じる。",
+    version: 1,
   };
 
   /** LLM が受け取ったプロンプトの本文 */
@@ -201,5 +202,31 @@ describe("processExtraction: 自分の意見を直す・足す対話（issue #18
 
     expect(created.solutions).toHaveLength(1);
     expect(created.solutions[0].originOpinion).toBeUndefined();
+  });
+
+  test("LLM の呼び出し中に別の対話が同じ項目を更新していたら、古い版をもとにした更新で上書きしないこと", async () => {
+    // 前提: プロンプトを作ったときの版は 1。LLM の応答を待つ間に、佐藤さんの別のスレッドの抽出が版 2 に更新した
+    vi.mocked(Problem.findById)
+      .mockResolvedValueOnce(ownProblem as never)
+      .mockResolvedValue({ ...ownProblem, version: 2 } as never);
+    vi.mocked(Problem.findOneAndUpdate).mockResolvedValue(null as never);
+    vi.mocked(callLLM).mockResolvedValue({
+      updates: [
+        {
+          id: String(ownProblemId),
+          type: "problem",
+          statement: "評価の基準が上司ごとに違い、不公平に感じる。",
+        },
+      ],
+    });
+
+    await runExtraction();
+
+    // プロンプトに見せた版（1）を条件にして更新する。版 2 になっているため、この更新は当たらない
+    expect(Problem.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: String(ownProblemId), version: 1 },
+      expect.anything(),
+      expect.anything()
+    );
   });
 });

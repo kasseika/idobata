@@ -343,6 +343,22 @@ async function processExtraction(job: {
         }
       }
 
+      // プロンプトに見せた既存項目の版。更新はこの版を条件にする。
+      // LLM の応答を待つ間に別の抽出（同じ自分の意見を直す・足す別のスレッドなど）が更新していた場合に、
+      // 古い文をもとにした更新で上書きしないため
+      const observedVersions = new Map<string, number>();
+      for (const [type, items] of [
+        ["problem", existingProblems],
+        ["solution", existingSolutions],
+      ] as const) {
+        for (const existing of items) {
+          observedVersions.set(
+            `${type}:${String(existing._id)}`,
+            existing.version
+          );
+        }
+      }
+
       // 2. Build prompt and call LLM for chat
       // チャット抽出のパイプライン設定（モデル・指針）を解決
       const { model: chatExtractionModel, prompt: chatExtractionGuidelines } =
@@ -467,7 +483,13 @@ async function processExtraction(job: {
         }
 
         const result = await Model.findOneAndUpdate(
-          { _id: item.id, version: existingItem.version },
+          {
+            _id: item.id,
+            // プロンプトに見せていない項目は、従来どおり読み直した版を条件にする
+            version:
+              observedVersions.get(`${item.type}:${item.id}`) ??
+              existingItem.version,
+          },
           { $set: updateData, $inc: { version: 1 } },
           { new: true }
         );
