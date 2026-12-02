@@ -7,7 +7,10 @@
 
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
-import { isAdminUserRole } from "../constants/adminUserRoles.js";
+import {
+  type AdminUserRole,
+  isAdminUserRole,
+} from "../constants/adminUserRoles.js";
 import AdminUser from "../models/AdminUser.js";
 import authService from "../services/auth/authService.js";
 import type { IAdminUser } from "../types/index.js";
@@ -161,7 +164,10 @@ const createAdminUser = async (req: Request, res: Response) => {
 };
 
 /**
- * admin を editor に降格する。降格によって admin が1人もいなくなる場合は元に戻し、false を返す。
+ * admin を demotedRole（editor か viewer）に降格する。降格によって admin が1人もいなくなる場合は元に戻し、false を返す。
+ *
+ * 降格先は、最終的に保存する役割と同じにする。後続の save() が失敗したときに、
+ * 求められたより強い権限（viewer に変えるつもりが editor など）が残らないようにするため。
  *
  * 降格（PUT）と削除（DELETE、admin は降格してから削除する）の両方で使う。
  * 「先に数えてから書き込む」と、admin 2人が同時に互いを削除・降格したときに
@@ -173,9 +179,10 @@ const createAdminUser = async (req: Request, res: Response) => {
  *       降格から戻すまでの短い間は、admin が0人に見えることがある。
  */
 const demoteAdminKeepingAtLeastOne = async (
-  userId: IAdminUser["_id"]
+  userId: IAdminUser["_id"],
+  demotedRole: Exclude<AdminUserRole, "admin">
 ): Promise<boolean> => {
-  await AdminUser.updateOne({ _id: userId }, { role: "editor" });
+  await AdminUser.updateOne({ _id: userId }, { role: demotedRole });
   const remainingAdmins = await AdminUser.countDocuments({ role: "admin" });
   if (remainingAdmins === 0) {
     await AdminUser.updateOne({ _id: userId }, { role: "admin" });
@@ -269,7 +276,7 @@ const updateAdminUser = async (req: Request, res: Response) => {
           message: "自分自身の役割は変更できません",
         });
       }
-      if (!(await demoteAdminKeepingAtLeastOne(user._id))) {
+      if (!(await demoteAdminKeepingAtLeastOne(user._id, role))) {
         return res.status(400).json({
           message: "最後の管理者（admin）は editor に変更できません",
         });
@@ -325,7 +332,7 @@ const deleteAdminUser = async (req: Request, res: Response) => {
 
     if (
       user.role === "admin" &&
-      !(await demoteAdminKeepingAtLeastOne(user._id))
+      !(await demoteAdminKeepingAtLeastOne(user._id, "editor"))
     ) {
       return res.status(400).json({
         message: "最後の管理者（admin）は削除できません",

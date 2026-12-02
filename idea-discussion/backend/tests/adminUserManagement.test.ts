@@ -604,6 +604,36 @@ describe("管理者ユーザーの管理 API", () => {
       expect(findStored(fixtures.secondAdminId)?.role).toBe("editor");
     });
 
+    test("admin を viewer に変更する途中で保存に失敗しても、管理画面に入れる editor のまま残らないこと", async () => {
+      // 前提: 降格は「役割だけ先に書き込む → 名前などをまとめて save()」の2段階で行う。
+      //       2段階目の save() が失敗したとき、1段階目で書き込んだ役割が残る
+      const findById = store.model.findById.getMockImplementation();
+      if (!findById) throw new Error("findById の実装がありません");
+      store.model.findById.mockImplementation(async (id: unknown) => {
+        const doc = await findById(id);
+        if (doc && doc._id === fixtures.secondAdminId) {
+          doc.save.mockRejectedValue(
+            new Error("DB への書き込みに失敗しました")
+          );
+        }
+        return doc;
+      });
+
+      const response = await request(app)
+        .put(`/api/auth/users/${fixtures.secondAdminId}`)
+        .set(asOfficeAdmin)
+        .send({
+          name: "人事部 佐藤",
+          email: "sato@example.com",
+          role: "viewer",
+        });
+      // 後続のテストに、保存に失敗する実装を残さない
+      store.model.findById.mockImplementation(findById);
+
+      expect(response.status).toBe(500);
+      expect(findStored(fixtures.secondAdminId)?.role).not.toBe("editor");
+    });
+
     test("存在しないユーザーなら 404 を返すこと", async () => {
       const response = await request(app)
         .put(`/api/auth/users/${fixtures.missingUserId}`)
