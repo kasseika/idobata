@@ -4,6 +4,7 @@
  * 目的: 重要論点の詳細取得および各種レポート生成トリガーAPIを提供する。
  * 注意: 最小寄与人数 k が有効なテーマでは、k 人未満しか寄与していない重要論点を返さず、
  *       個々の課題文・解決策文も返さない（issue #146）。
+ *       関連する課題・解決策には、リクエストした参加者（クエリの userId）自身の意見かどうかを isMine で付ける（issue #177）。
  */
 
 import type { Request, Response } from "express";
@@ -17,12 +18,12 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
-import { omitSourceOriginId } from "../models/sourceOriginPrivacy.js";
 import { getDebateAnalysis } from "../services/debateAnalysisGenerator.js";
 import {
   omitProblemReferences,
   selectVisibleQuestions,
 } from "../services/minContributorsService.js";
+import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
 import { getVisualReport as getQuestionVisualReport } from "../services/questionVisualReportGenerator.js";
 import { generateDebateAnalysisTask } from "../workers/debateAnalysisGenerator.js";
 import { generateDigestDraft } from "../workers/digestGenerator.js";
@@ -79,6 +80,12 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
       _id: { $in: solutionIds },
     }).lean();
 
+    // リクエストした参加者自身の意見に isMine を付けるため、参加者のスレッドを集める（issue #177）
+    const ownThreadIds = await loadOwnThreadIds(
+      req.query.userId,
+      question.themeId
+    );
+
     // Combine with relevanceScore and sort by relevanceScore
     const relatedProblems = relatedProblemsData
       .map((problem) => {
@@ -86,7 +93,7 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
           (link) => link.linkedItemId.toString() === problem._id.toString()
         );
         return {
-          ...omitSourceOriginId(problem),
+          ...toPublicOpinion(problem, ownThreadIds),
           relevanceScore: link?.relevanceScore || 0,
         };
       })
@@ -98,7 +105,7 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
           (link) => link.linkedItemId.toString() === solution._id.toString()
         );
         return {
-          ...omitSourceOriginId(solution),
+          ...toPublicOpinion(solution, ownThreadIds),
           relevanceScore: link?.relevanceScore || 0,
         };
       })

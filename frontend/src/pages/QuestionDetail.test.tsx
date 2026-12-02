@@ -7,6 +7,7 @@
  *       あわせて、詳細を取り直してもチャットを作り直さないことを検証する
  *       （作り直すと、スレッドの購読が外れ、チャットの状態が初期化されるため）。
  *       さらに、意見カードの反応やコメント画面からの移動で、その意見を起点に対話を始めることを検証する（issue #177）。
+ *       自分の意見（isMine）のカードには反応ボタンを出さないことも検証する。
  * 前提: 詳細の取得（useQuestionDetail）・テーマの取得・認証・Socket.IO・チャットの管理はモックする。
  *       参加者の userId は、チャットを作るテストでだけ設定する。
  *       レポートなど、この検証に関係しない子コンポーネントは空の部品に置き換える。
@@ -237,6 +238,32 @@ describe("QuestionDetail のほかの人の意見", () => {
     expect(mocks.startFromOpinion).toHaveBeenCalledWith(
       { type: "problem", id: "problem-0", reaction: "agree" },
       "会議が長引いて結論が出ない"
+    );
+  });
+
+  it("自分の意見のカードには、反応ボタンを出さないこと", () => {
+    mocks.userId = "uuid-営業部の佐藤さんの端末";
+    // 前提: 1件目は佐藤さん自身の対話から抽出された課題、2件目は他の参加者の課題
+    const detail = buildDetail([
+      "会議が長引いて結論が出ない",
+      "資料が当日配布で議論が浅くなる",
+    ]);
+    mocks.questionDetail = {
+      ...detail,
+      relatedProblems: detail.relatedProblems.map((problem, index) => ({
+        ...problem,
+        isMine: index === 0,
+      })),
+    };
+    renderPage();
+
+    const agreeButtons = [...container.querySelectorAll("button")].filter(
+      (b) => b.textContent === "私もそう思う"
+    );
+    // 他の参加者の課題のカードにだけ、反応ボタンが出る
+    expect(agreeButtons).toHaveLength(1);
+    expect(agreeButtons[0].closest(".rounded-2xl")?.textContent).toContain(
+      "資料が当日配布で議論が浅くなる"
     );
   });
 

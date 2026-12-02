@@ -1,3 +1,9 @@
+/**
+ * テーマの詳細を取得するフック
+ *
+ * 目的: テーマ、重要論点、課題・解決策、「その他の意見」を1回のリクエストで取得する。
+ *       取得には端末の参加者の ID を付け、参加者自身の意見に isMine を付けてもらう（反応ボタンを隠すため。issue #177）。
+ */
 import { useEffect, useState } from "react";
 import { apiClient } from "../services/api/apiClient";
 import type {
@@ -7,6 +13,7 @@ import type {
   Solution,
   Theme,
 } from "../types";
+import { userIdManager } from "../utils/userIdManager";
 
 // テーマ詳細データのレスポンス型
 export interface ThemeDetailResponse {
@@ -37,7 +44,11 @@ export function useThemeDetail(themeId: string) {
       setError(null);
 
       // 一回のリクエストですべてのデータを取得
-      const result = await apiClient.getThemeDetail(themeId);
+      // 参加者の ID は、ユーザー情報の取得を待たずに使えるよう、端末に保存した値を直接読む
+      const result = await apiClient.getThemeDetail(
+        themeId,
+        userIdManager.getUserId()
+      );
 
       if (!result.isOk()) {
         setError(`テーマの取得に失敗しました: ${result.error.message}`);

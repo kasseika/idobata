@@ -149,13 +149,18 @@ export class ApiClient {
     );
   }
 
+  /**
+   * 重要論点の詳細を取得する
+   * @param userId - 参加者の ID。参加者自身の意見に isMine: true が付く（issue #177）
+   */
   async getQuestionDetails(
     questionId: string,
-    themeId: string
+    themeId: string,
+    userId: string
   ): Promise<HttpResult<QuestionDetailResponse>> {
     return this.withRetry(() =>
       this.httpClient.get<QuestionDetailResponse>(
-        `/themes/${themeId}/questions/${questionId}/details`
+        `/themes/${themeId}/questions/${questionId}/details?userId=${encodeURIComponent(userId)}`
       )
     );
   }
@@ -342,9 +347,18 @@ export class ApiClient {
     );
   }
 
-  async getThemeDetail(id: string): Promise<HttpResult<ThemeDetailResponse>> {
+  /**
+   * テーマの詳細を取得する
+   * @param userId - 参加者の ID。参加者自身の意見に isMine: true が付く（issue #177）
+   */
+  async getThemeDetail(
+    id: string,
+    userId: string
+  ): Promise<HttpResult<ThemeDetailResponse>> {
     return this.withRetry(() =>
-      this.httpClient.get<ThemeDetailResponse>(`/themes/${id}/detail`)
+      this.httpClient.get<ThemeDetailResponse>(
+        `/themes/${id}/detail?userId=${encodeURIComponent(userId)}`
+      )
     );
   }
 

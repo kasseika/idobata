@@ -4,6 +4,7 @@
  * 目的: 課題・解決策への反応は「私もそう思う」「自分の場合は少し違う」で受け持ち、
  *       「気になる」ボタンは表示しないことを検証する。「気になる」は重要論点だけに付ける（issue #178）。
  *       押した反応をそのまま呼び出し元へ渡すことも検証する。
+ *       onReact を渡さない場合（参加者自身の意見など）は、反応ボタンを出さないことも検証する。
  */
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -88,5 +89,17 @@ describe("OpinionCard", () => {
     const buttons = [...container.querySelectorAll("button")];
     expect(buttons).toHaveLength(2);
     expect(buttons.every((b) => b.disabled)).toBe(true);
+  });
+
+  it("onReact を渡さない場合は、反応ボタンを出さないこと", async () => {
+    // 前提: 参加者自身の意見のカードは、呼び出し元が onReact を渡さない
+    await act(async () => {
+      root.render(
+        <OpinionCard type="課題点" text="通学路の歩道が狭い" relevance={80} />
+      );
+    });
+
+    expect(container.textContent).toContain("通学路の歩道が狭い");
+    expect(container.querySelectorAll("button")).toHaveLength(0);
   });
 });

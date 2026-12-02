@@ -5,7 +5,8 @@
  *       - getAllThemes: status フィールドを含むレスポンス、フィルタリング動作
  *       - updateTheme: ステータスベースのプロンプトロック制御、ステータス遷移バリデーション
  *       - emergencyUpdatePipelineConfig: active テーマのみ、reason 必須、変更ログ記録
- *       - getThemeDetail: 課題・解決策は createdAt 降順、重要論点は関連数降順
+ *       - getThemeDetail: 課題・解決策は createdAt 降順、重要論点は関連数降順。
+ *         リクエストした参加者（userId）自身の対話から抽出した課題・解決策に isMine: true を付ける（issue #177）
  */
 import type { Request, Response } from "express";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -27,6 +28,7 @@ vi.mock("../models/SharpQuestion.js", () => ({
 vi.mock("../models/ChatThread.js", () => ({
   default: {
     aggregate: vi.fn(),
+    find: vi.fn(),
   },
 }));
 vi.mock("../models/Like.js", () => ({ default: { countDocuments: vi.fn() } }));
@@ -819,8 +821,11 @@ describe("getThemeDetail コントローラー - 表示順の検証", () => {
   /**
    * getThemeDetail 用のリクエスト・レスポンスモックを生成するヘルパー関数
    */
-  const createDetailReqRes = (themeId = VALID_THEME_ID) => ({
-    req: { params: { themeId } },
+  const createDetailReqRes = (
+    themeId = VALID_THEME_ID,
+    query: Record<string, string> = {}
+  ) => ({
+    req: { params: { themeId }, query },
     res: {
       status: vi.fn().mockReturnThis(),
       json: vi.fn().mockReturnThis(),
@@ -844,13 +849,21 @@ describe("getThemeDetail コントローラー - 表示順の検証", () => {
     );
   };
 
+  /** 課題・解決策のモックデータ。sourceOriginId は抽出元のスレッドID */
+  type OpinionDoc = {
+    _id: string;
+    statement: string;
+    createdAt: Date;
+    sourceOriginId?: string;
+  };
+
   /**
-   * Problem.find().sort() のモックをセットアップするヘルパー関数
+   * Problem.find().sort().lean() のモックをセットアップするヘルパー関数
    */
-  const mockProblemFind = (
-    problems: Array<{ _id: string; statement: string; createdAt: Date }>
-  ) => {
-    const sortMock = vi.fn().mockResolvedValue(problems);
+  const mockProblemFind = (problems: OpinionDoc[]) => {
+    const sortMock = vi.fn(() => ({
+      lean: vi.fn().mockResolvedValue(problems),
+    }));
     (Problem.find as ReturnType<typeof vi.fn>).mockReturnValue({
       sort: sortMock,
     });
@@ -858,12 +871,12 @@ describe("getThemeDetail コントローラー - 表示順の検証", () => {
   };
 
   /**
-   * Solution.find().sort() のモックをセットアップするヘルパー関数
+   * Solution.find().sort().lean() のモックをセットアップするヘルパー関数
    */
-  const mockSolutionFind = (
-    solutions: Array<{ _id: string; statement: string; createdAt: Date }>
-  ) => {
-    const sortMock = vi.fn().mockResolvedValue(solutions);
+  const mockSolutionFind = (solutions: OpinionDoc[]) => {
+    const sortMock = vi.fn(() => ({
+      lean: vi.fn().mockResolvedValue(solutions),
+    }));
     (Solution.find as ReturnType<typeof vi.fn>).mockReturnValue({
       sort: sortMock,
     });
@@ -956,6 +969,106 @@ describe("getThemeDetail コントローラー - 表示順の検証", () => {
     expect(responseData.keyQuestions[0].questionText).toBe("関連数5の論点");
     expect(responseData.keyQuestions[1].questionText).toBe("関連数3の論点");
     expect(responseData.keyQuestions[2].questionText).toBe("関連数1の論点");
+  });
+});
+
+describe("getThemeDetail コントローラー - 自分の意見の印（isMine）", () => {
+  /** 営業部の佐藤さんの対話スレッド。佐藤さんの課題・解決策はここから抽出された */
+  const satoThreadId = "650000000000000000000101";
+  /** 人事部の鈴木さんの対話スレッド */
+  const suzukiThreadId = "650000000000000000000102";
+  const satoUserId = "uuid-営業部の佐藤さんの端末";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockThemeDoc()
+    );
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    // 前提: 課題は佐藤さんと鈴木さんの1件ずつ、解決策は佐藤さんの1件
+    (Problem.find as ReturnType<typeof vi.fn>).mockReturnValue({
+      sort: () => ({
+        lean: vi.fn().mockResolvedValue([
+          {
+            _id: "課題ID001",
+            statement: "評価面談が年1回しかない",
+            createdAt: new Date("2024-02-02T00:00:00.000Z"),
+            sourceOriginId: satoThreadId,
+          },
+          {
+            _id: "課題ID002",
+            statement: "評価基準が部署ごとに違う",
+            createdAt: new Date("2024-02-01T00:00:00.000Z"),
+            sourceOriginId: suzukiThreadId,
+          },
+        ]),
+      }),
+    });
+    (Solution.find as ReturnType<typeof vi.fn>).mockReturnValue({
+      sort: () => ({
+        lean: vi.fn().mockResolvedValue([
+          {
+            _id: "解決策ID001",
+            statement: "面談を半年に1回にする",
+            createdAt: new Date("2024-02-03T00:00:00.000Z"),
+            sourceOriginId: satoThreadId,
+          },
+        ]),
+      }),
+    });
+    // 前提: このテーマで佐藤さんが持つスレッドは satoThreadId だけ
+    (ChatThread.find as ReturnType<typeof vi.fn>).mockImplementation(
+      (filter: { userId: string }) => ({
+        select: () => ({
+          lean: vi
+            .fn()
+            .mockResolvedValue(
+              filter.userId === satoUserId ? [{ _id: satoThreadId }] : []
+            ),
+        }),
+      })
+    );
+  });
+
+  /** getThemeDetail を呼び、応答の課題・解決策の isMine を返す */
+  const fetchIsMineFlags = async (query: Record<string, string>) => {
+    const req = { params: { themeId: VALID_THEME_ID }, query };
+    const res = {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn().mockReturnThis(),
+    };
+    await getThemeDetail(req as unknown as Request, res as unknown as Response);
+    expect(res.status).toHaveBeenCalledWith(200);
+    const body = res.json.mock.calls[0][0];
+    return {
+      body,
+      issues: body.issues.map((item: { isMine: boolean }) => item.isMine),
+      solutions: body.solutions.map((item: { isMine: boolean }) => item.isMine),
+    };
+  };
+
+  test("自分の対話から抽出した課題・解決策にだけ isMine: true が付くこと", async () => {
+    const { issues, solutions } = await fetchIsMineFlags({
+      userId: satoUserId,
+    });
+
+    expect(issues).toEqual([true, false]);
+    expect(solutions).toEqual([true]);
+  });
+
+  test("userId を付けずに取得すると、すべて isMine: false になること", async () => {
+    const { issues, solutions } = await fetchIsMineFlags({});
+
+    expect(issues).toEqual([false, false]);
+    expect(solutions).toEqual([false]);
+  });
+
+  test("応答に抽出元のスレッドIDを含めないこと", async () => {
+    const { body } = await fetchIsMineFlags({ userId: satoUserId });
+
+    const json = JSON.stringify(body);
+    expect(json).not.toContain(satoThreadId);
+    expect(json).not.toContain(suzukiThreadId);
   });
 });
 
@@ -1058,7 +1171,7 @@ describe("getThemeDetail コントローラー - アクセス制御", () => {
     themeId = VALID_THEME_ID,
     user: { role: string } | undefined = undefined
   ) => ({
-    req: { params: { themeId }, user },
+    req: { params: { themeId }, query: {}, user },
     res: {
       status: vi.fn().mockReturnThis(),
       json: vi.fn().mockReturnThis(),
@@ -1093,10 +1206,10 @@ describe("getThemeDetail コントローラー - アクセス制御", () => {
     );
     (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     (Problem.find as ReturnType<typeof vi.fn>).mockReturnValue({
-      sort: vi.fn().mockResolvedValue([]),
+      sort: () => ({ lean: vi.fn().mockResolvedValue([]) }),
     });
     (Solution.find as ReturnType<typeof vi.fn>).mockReturnValue({
-      sort: vi.fn().mockResolvedValue([]),
+      sort: () => ({ lean: vi.fn().mockResolvedValue([]) }),
     });
 
     const { req, res } = createDetailWithUserReqRes(VALID_THEME_ID, {

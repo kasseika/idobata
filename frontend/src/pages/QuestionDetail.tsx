@@ -89,6 +89,7 @@ const QuestionDetail = () => {
         text: p.statement,
         relevance: Math.round(p.relevanceScore * 100) || 0,
         originType: "problem" as const,
+        isMine: p.isMine === true,
       })) ?? [],
     solutions:
       questionDetail?.relatedSolutions?.map((s) => ({
@@ -96,6 +97,7 @@ const QuestionDetail = () => {
         text: s.statement,
         relevance: Math.round(s.relevanceScore * 100) || 0,
         originType: "solution" as const,
+        isMine: s.isMine === true,
       })) ?? [],
   };
 
@@ -239,6 +241,7 @@ const QuestionDetail = () => {
                   id: issue.id,
                   text: issue.text,
                   originType: issue.originType,
+                  isMine: issue.isMine,
                   type: "課題" as const,
                   relevance: issue.relevance,
                   userName: `ユーザー${index + 1}`,
@@ -250,6 +253,7 @@ const QuestionDetail = () => {
                   id: solution.id,
                   text: solution.text,
                   originType: solution.originType,
+                  isMine: solution.isMine,
                   type: "対策" as const,
                   relevance: solution.relevance,
                   userName: `ユーザー${index + opinions.issues.length + 1}`,
@@ -277,15 +281,19 @@ const QuestionDetail = () => {
                           userName={opinion.userName}
                           type={opinion.type}
                           userIconColor={opinion.userIconColor}
-                          onReact={(reaction: OpinionReaction) =>
-                            startChatFromOpinion(
-                              {
-                                type: opinion.originType,
-                                id: opinion.id,
-                                reaction,
-                              },
-                              opinion.text
-                            )
+                          // 自分の意見には「私もそう思う」等の反応ボタンを出さない（issue #177）
+                          onReact={
+                            opinion.isMine
+                              ? undefined
+                              : (reaction: OpinionReaction) =>
+                                  startChatFromOpinion(
+                                    {
+                                      type: opinion.originType,
+                                      id: opinion.id,
+                                      reaction,
+                                    },
+                                    opinion.text
+                                  )
                           }
                           reactionDisabled={isCommentDisabled || !chatManager}
                         />

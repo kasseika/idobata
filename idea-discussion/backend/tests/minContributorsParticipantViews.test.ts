@@ -171,10 +171,19 @@ const mockThemeFindById = (theme: object | null) => {
   );
 };
 
-/** find(...).sort(...) で配列を返すクエリのモック */
+/**
+ * find(...).sort(...) で配列を返すクエリのモック
+ *
+ * 注意: 一覧 API は sort() の結果をそのまま待ち、テーマ詳細 API は sort().lean() を待つ。
+ *       どちらでも同じ配列を返すよう、lean() を持つ Promise を返す。
+ */
 const mockFindSorted = (model: { find: unknown }, docs: unknown[]) => {
   (model.find as ReturnType<typeof vi.fn>).mockReturnValue({
-    sort: vi.fn().mockResolvedValue(docs),
+    sort: vi.fn(() =>
+      Object.assign(Promise.resolve(docs), {
+        lean: vi.fn().mockResolvedValue(docs),
+      })
+    ),
   });
 };
 
@@ -197,7 +206,7 @@ const createReqRes = (params: Record<string, string>) => {
     status: vi.fn().mockReturnThis(),
     json,
   };
-  return { req: { params }, res, json };
+  return { req: { params, query: {} }, res, json };
 };
 
 beforeEach(() => {
@@ -303,8 +312,9 @@ describe("テーマ詳細（GET /themes/:themeId/detail）", () => {
     await getThemeDetail(req as unknown as Request, res as unknown as Response);
 
     const body = json.mock.calls[0][0];
-    expect(body.issues).toEqual([problemDoc]);
-    expect(body.solutions).toEqual([solutionDoc]);
+    // userId を付けずに取得したため、自分の意見の印（isMine）はすべて false になる（issue #177）
+    expect(body.issues).toEqual([{ ...problemDoc, isMine: false }]);
+    expect(body.solutions).toEqual([{ ...solutionDoc, isMine: false }]);
     expect(body.keyQuestions).toHaveLength(2);
     expect(body.keyQuestions[0]).toHaveProperty("clusteringResults");
     expect(body).not.toHaveProperty("hiddenQuestionCount");

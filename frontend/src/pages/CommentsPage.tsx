@@ -151,16 +151,19 @@ const CommentsPage = () => {
       },
     ];
 
+    // isMine は参加者自身の意見か。true の意見には反応ボタンを出さない（issue #177）
     const mapProblemToOpinion = (p) => ({
       id: p._id,
       text: p.statement,
       relevance: Math.round(p.relevanceScore * 100) || 0,
+      isMine: p.isMine === true,
     });
 
     const mapSolutionToOpinion = (s) => ({
       id: s._id,
       text: s.statement,
       relevance: Math.round(s.relevanceScore * 100) || 0,
+      isMine: s.isMine === true,
     });
 
     const createRepeatedData = (items, mapFn) =>
@@ -235,13 +238,16 @@ const CommentsPage = () => {
                     type="課題点"
                     relevance={issue.relevance || 0}
                     reactionDisabled={isCommentDisabled}
-                    onReact={(reaction) =>
-                      startChatFromOpinion(
-                        "problem",
-                        issue.id,
-                        issue.text,
-                        reaction
-                      )
+                    onReact={
+                      issue.isMine
+                        ? undefined
+                        : (reaction) =>
+                            startChatFromOpinion(
+                              "problem",
+                              issue.id,
+                              issue.text,
+                              reaction
+                            )
                     }
                   />
                 ))
@@ -252,13 +258,16 @@ const CommentsPage = () => {
                     type="解決策"
                     relevance={solution.relevance || 0}
                     reactionDisabled={isCommentDisabled}
-                    onReact={(reaction) =>
-                      startChatFromOpinion(
-                        "solution",
-                        solution.id,
-                        solution.text,
-                        reaction
-                      )
+                    onReact={
+                      solution.isMine
+                        ? undefined
+                        : (reaction) =>
+                            startChatFromOpinion(
+                              "solution",
+                              solution.id,
+                              solution.text,
+                              reaction
+                            )
                     }
                   />
                 ))}

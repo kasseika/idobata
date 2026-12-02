@@ -94,6 +94,11 @@ export interface Problem {
   version?: number;
   sourceType?: string;
   createdAt?: string;
+  /**
+   * 参加者自身の対話から抽出した意見か（issue #177）。
+   * テーマ詳細・重要論点の詳細の API だけが返す。true の意見には反応ボタンを出さない
+   */
+  isMine?: boolean;
 }
 
 export interface Solution {
@@ -102,6 +107,11 @@ export interface Solution {
   version?: number;
   sourceType?: string;
   createdAt?: string;
+  /**
+   * 参加者自身の対話から抽出した意見か（issue #177）。
+   * テーマ詳細・重要論点の詳細の API だけが返す。true の意見には反応ボタンを出さない
+   */
+  isMine?: boolean;
 }
 
 export interface Question {

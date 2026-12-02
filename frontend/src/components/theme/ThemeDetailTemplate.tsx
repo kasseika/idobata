@@ -42,13 +42,16 @@ interface ThemeDetailTemplateProps {
     issueCount: number;
     solutionCount: number;
   }[];
+  /** isMine が true の意見は参加者自身の意見で、反応ボタンを出さない（issue #177） */
   issues: {
     id: number | string;
     text: string;
+    isMine?: boolean;
   }[];
   solutions: {
     id: number | string;
     text: string;
+    isMine?: boolean;
   }[];
   disabled?: boolean;
   showClosedBanner?: boolean;
@@ -269,11 +272,15 @@ const ThemeDetailTemplate = forwardRef<
                       key={issue.id}
                       text={issue.text}
                       type="issue"
-                      onReact={createReactHandler?.(
-                        "problem",
-                        issue.id,
-                        issue.text
-                      )}
+                      onReact={
+                        issue.isMine
+                          ? undefined
+                          : createReactHandler?.(
+                              "problem",
+                              issue.id,
+                              issue.text
+                            )
+                      }
                       reactionDisabled={disabled}
                     />
                   ))
@@ -282,11 +289,15 @@ const ThemeDetailTemplate = forwardRef<
                       key={solution.id}
                       text={solution.text}
                       type="solution"
-                      onReact={createReactHandler?.(
-                        "solution",
-                        solution.id,
-                        solution.text
-                      )}
+                      onReact={
+                        solution.isMine
+                          ? undefined
+                          : createReactHandler?.(
+                              "solution",
+                              solution.id,
+                              solution.text
+                            )
+                      }
                       reactionDisabled={disabled}
                     />
                   ))}
