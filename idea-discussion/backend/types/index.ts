@@ -8,6 +8,7 @@
 
 import { Document, Types } from "mongoose";
 import type { Model } from "mongoose";
+import type { AdminUserRole } from "../constants/adminUserRoles.js";
 
 /** Mongooseの timestamps: true オプションで自動付与されるフィールド */
 export interface BaseDocument extends Document {
@@ -195,7 +196,7 @@ export interface IAdminUser extends BaseDocument {
   name: string;
   email: string;
   password: string;
-  role: "admin" | "editor";
+  role: AdminUserRole;
   googleId: string | null;
   lastLogin: Date | null;
 }
@@ -212,6 +213,8 @@ export interface ISiteConfig extends BaseDocument {
   title: string;
   aboutMessage?: string;
   showTransparency: boolean;
+  /** ポータルの利用にログインを必須にするかどうか */
+  requireLogin: boolean;
 }
 
 // =====================

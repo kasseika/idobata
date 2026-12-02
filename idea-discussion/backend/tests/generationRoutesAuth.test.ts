@@ -19,8 +19,10 @@ const fixtures = vi.hoisted(() => ({
   // トークンは Authorization ヘッダに載せるため ASCII にする
   adminToken: "token-of-training-office-admin",
   editorToken: "token-of-editor-without-admin-role",
+  viewerToken: "token-of-portal-viewer",
   adminUserId: "650000000000000000000010",
   editorUserId: "650000000000000000000011",
+  viewerUserId: "650000000000000000000012",
 }));
 
 /** コントローラーの代わりに 202 を返すモックを作る */
@@ -93,6 +95,7 @@ vi.mock("../services/auth/authService.js", () => ({
     verifyToken: vi.fn((token: string) => {
       if (token === fixtures.adminToken) return { id: fixtures.adminUserId };
       if (token === fixtures.editorToken) return { id: fixtures.editorUserId };
+      if (token === fixtures.viewerToken) return { id: fixtures.viewerUserId };
       throw new Error("トークンが無効です");
     }),
   },
@@ -105,6 +108,13 @@ vi.mock("../models/AdminUser.js", () => ({
       }
       if (id === fixtures.editorUserId) {
         return { _id: id, email: "editor@example.com", role: "editor" };
+      }
+      if (id === fixtures.viewerUserId) {
+        return {
+          _id: id,
+          email: "participants@training.invalid",
+          role: "viewer",
+        };
       }
       return null;
     }),
@@ -216,6 +226,17 @@ describe("書き込み・生成系APIの管理者認可", () => {
     "管理者でないユーザーのトークンで $method $path を呼ぶと 403 になり、処理は実行されない",
     async (endpoint) => {
       const res = await send(endpoint, `Bearer ${fixtures.editorToken}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.message).not.toBe(reachedControllerMessage);
+    }
+  );
+
+  test.each(protectedEndpoints)(
+    "ポータル閲覧用（viewer）のトークンで $method $path を呼ぶと 403 になり、処理は実行されない",
+    async (endpoint) => {
+      // 前提: viewer はポータルに入るための共有アカウントで、管理系の操作はできない
+      const res = await send(endpoint, `Bearer ${fixtures.viewerToken}`);
 
       expect(res.status).toBe(403);
       expect(res.body.message).not.toBe(reachedControllerMessage);
