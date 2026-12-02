@@ -1,12 +1,18 @@
 import React from "react";
 import { NavLink } from "react-router-dom";
+import { useAuth } from "../../contexts/AuthContext";
 
 const Sidebar: React.FC = () => {
+  const { user } = useAuth();
   const links = [
     { to: "/", label: "ダッシュボード", exact: true },
     { to: "/themes", label: "テーマ管理", exact: false },
     { to: "/siteConfig/edit", label: "サイト設定", exact: true },
     { to: "/systemConfig/edit", label: "システム設定", exact: true },
+    // ユーザーの追加は API 側でも admin に限られるため、admin にだけ表示する
+    ...(user?.role === "admin"
+      ? [{ to: "/users/new", label: "ユーザー追加", exact: true }]
+      : []),
   ];
 
   return (
