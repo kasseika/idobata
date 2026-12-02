@@ -104,92 +104,95 @@ const UserCreate: React.FC = () => {
         </Alert>
       )}
 
-      <form className="space-y-4" onSubmit={handleSubmit}>
-        <div>
-          <Label
-            htmlFor="name"
-            className="block text-foreground font-medium mb-2"
-          >
-            名前
-            <span className="text-destructive ml-1">*</span>
-          </Label>
-          <Input
-            id="name"
-            name="name"
-            type="text"
-            value={name}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              setName(e.target.value)
-            }
-          />
-        </div>
+      <form onSubmit={handleSubmit}>
+        {/* 送信中に次のユーザーを入力すると、成功時のリセットで消えてしまうため、送信中は操作できなくする */}
+        <fieldset disabled={isSubmitting} className="space-y-4">
+          <div>
+            <Label
+              htmlFor="name"
+              className="block text-foreground font-medium mb-2"
+            >
+              名前
+              <span className="text-destructive ml-1">*</span>
+            </Label>
+            <Input
+              id="name"
+              name="name"
+              type="text"
+              value={name}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                setName(e.target.value)
+              }
+            />
+          </div>
 
-        <div>
-          <Label
-            htmlFor="email"
-            className="block text-foreground font-medium mb-2"
-          >
-            メールアドレス
-            <span className="text-destructive ml-1">*</span>
-          </Label>
-          <Input
-            id="email"
-            name="email"
-            type="email"
-            value={email}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              setEmail(e.target.value)
-            }
-          />
-        </div>
+          <div>
+            <Label
+              htmlFor="email"
+              className="block text-foreground font-medium mb-2"
+            >
+              メールアドレス
+              <span className="text-destructive ml-1">*</span>
+            </Label>
+            <Input
+              id="email"
+              name="email"
+              type="email"
+              value={email}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                setEmail(e.target.value)
+              }
+            />
+          </div>
 
-        <div>
-          <Label
-            htmlFor="password"
-            className="block text-foreground font-medium mb-2"
-          >
-            パスワード
-            <span className="text-destructive ml-1">*</span>
-          </Label>
-          <Input
-            id="password"
-            name="password"
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              setPassword(e.target.value)
-            }
-          />
-        </div>
+          <div>
+            <Label
+              htmlFor="password"
+              className="block text-foreground font-medium mb-2"
+            >
+              パスワード
+              <span className="text-destructive ml-1">*</span>
+            </Label>
+            <Input
+              id="password"
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                setPassword(e.target.value)
+              }
+            />
+          </div>
 
-        <div>
-          <Label
-            htmlFor="role"
-            className="block text-foreground font-medium mb-2"
-          >
-            役割
-          </Label>
-          <select
-            id="role"
-            name="role"
-            value={role}
-            onChange={(e) => {
-              if (isRole(e.target.value)) setRole(e.target.value);
-            }}
-            className="w-full h-10 px-3 py-2 border border-input rounded-md bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-          >
-            {ROLE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div>
+            <Label
+              htmlFor="role"
+              className="block text-foreground font-medium mb-2"
+            >
+              役割
+            </Label>
+            <select
+              id="role"
+              name="role"
+              value={role}
+              onChange={(e) => {
+                if (isRole(e.target.value)) setRole(e.target.value);
+              }}
+              className="w-full h-10 px-3 py-2 border border-input rounded-md bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              {ROLE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? "追加中..." : "ユーザーを追加"}
-        </Button>
+          <Button type="submit">
+            {isSubmitting ? "追加中..." : "ユーザーを追加"}
+          </Button>
+        </fieldset>
       </form>
     </div>
   );

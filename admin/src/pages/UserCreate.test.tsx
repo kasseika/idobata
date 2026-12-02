@@ -127,6 +127,36 @@ describe("UserCreate ページ", () => {
     );
   });
 
+  test("送信中は入力欄が操作できず、完了すると操作できるように戻ること", async () => {
+    // 前提: 送信中に次のユーザーを入力すると、送信成功時のリセットで消えてしまう。
+    //       それを防ぐため、送信中は入力欄を操作できないようにする
+    let resolveCreate: (result: CreateUserResult) => void = () => {};
+    vi.mocked(apiClient.createUser).mockReturnValue(
+      new Promise<CreateUserResult>((resolve) => {
+        resolveCreate = resolve;
+      })
+    );
+    renderUserCreate();
+
+    fillRequiredFields();
+    fireEvent.click(screen.getByRole("button", { name: "ユーザーを追加" }));
+
+    // 送信中: すべての入力欄が無効になっている
+    await waitFor(() => {
+      expect(screen.getByLabelText(/名前/).matches(":disabled")).toBe(true);
+    });
+    expect(screen.getByLabelText(/メールアドレス/).matches(":disabled")).toBe(
+      true
+    );
+    expect(screen.getByLabelText(/パスワード/).matches(":disabled")).toBe(true);
+    expect(screen.getByLabelText(/役割/).matches(":disabled")).toBe(true);
+
+    // 完了後: 入力欄が再び操作できる
+    resolveCreate(okResult("editor"));
+    await screen.findByText("山田花子 さんを追加しました");
+    expect(screen.getByLabelText(/名前/).matches(":disabled")).toBe(false);
+  });
+
   test("API がエラーを返すと、そのメッセージが表示されること", async () => {
     vi.mocked(apiClient.createUser).mockResolvedValue(
       errResult("このメールアドレスは既に使用されています")
