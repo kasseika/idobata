@@ -624,3 +624,67 @@ describe("buildExportData: その他の意見", () => {
     }
   });
 });
+
+describe("buildExportData: 「その他の意見」を起点にした発言", () => {
+  test("発言の起点が「その他の意見」のグループの _exportId に置換される", async () => {
+    // 準備: 佐藤さんが「その他の意見」の要約（グループ）に反応して対話を始めた
+    const threadObjectId = makeId(100);
+    const groupObjectId = makeId(301);
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockTheme()
+    );
+    mockAllEmpty();
+    (ChatThread.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => threadObjectId },
+        userId: "uuid-営業部の佐藤さんの端末",
+        messages: [
+          {
+            role: "user",
+            content: "自分の場合は少し違う",
+            timestamp: new Date("2026-01-04T10:00:00.000Z"),
+            origin: {
+              type: "otherOpinion",
+              id: { toString: () => groupObjectId },
+              reaction: "differ",
+            },
+          },
+        ],
+        extractedProblemIds: [],
+        extractedSolutionIds: [],
+        sessionId: null,
+        questionId: null,
+        createdAt: new Date("2026-01-04T10:00:00.000Z"),
+        updatedAt: new Date("2026-01-04T10:00:00.000Z"),
+      },
+    ]);
+    (OtherOpinions.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => makeId(300) },
+        groups: [
+          {
+            _id: { toString: () => groupObjectId },
+            summary: "在宅勤務の日は成果を伝えにくいという意見",
+            problemIds: [],
+          },
+        ],
+        version: 1,
+        createdAt: new Date("2026-01-03T00:00:00.000Z"),
+        updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+      },
+    ]);
+
+    // 実行
+    const result = await buildExportData(makeId(1));
+
+    // 検証
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.chatThreads[0].messages[0].origin).toEqual({
+        type: "otherOpinion",
+        id: "oog_001",
+        reaction: "differ",
+      });
+    }
+  });
+});

@@ -31,6 +31,7 @@ import {
   buildOriginContext,
   findActiveOrigin,
   findOriginStatement,
+  isIndividualOpinionOrigin,
   parseOpinionOrigin,
 } from "../services/opinionOrigin.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
@@ -145,13 +146,27 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     const hidesOpinions = theme === null || hidesIndividualOpinions(theme);
 
     if (origin) {
-      // k が有効なテーマでは、課題・解決策を起点にさせない。原文を AI の文脈に入れることになるため
-      if (hidesOpinions) {
+      // k が有効なテーマでは、課題・解決策を起点にさせない。原文を AI の文脈に入れることになるため。
+      // 重要論点と「その他の意見」は集約したものなので、k が有効なテーマでも起点にできる
+      if (hidesOpinions && isIndividualOpinionOrigin(origin.type)) {
         return res.status(403).json({
           error: "Opinions cannot be used as an origin in this theme.",
         });
       }
-      const originStatement = await findOriginStatement(origin, themeId);
+      // 重要論点を起点にした対話は、その論点のスレッドで行う（抽出した意見がその論点の対話に入るように）
+      if (
+        origin.type === "question" &&
+        (context !== "question" || questionId !== origin.id)
+      ) {
+        return res.status(400).json({
+          error:
+            "A question origin must be sent to the thread of the question.",
+        });
+      }
+      const originStatement = await findOriginStatement(origin, themeId, {
+        hidesOpinions,
+        acceptedOrigin: false,
+      });
       if (originStatement === null) {
         return res.status(404).json({ error: "Origin opinion not found." });
       }
@@ -218,6 +233,16 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
           ...(threadQuestionId ? { questionId: threadQuestionId } : {}),
         });
       }
+    }
+
+    // 既存のスレッドを指定された場合も、重要論点の起点はその論点のスレッドに限る
+    if (
+      origin?.type === "question" &&
+      String(chatThread.questionId) !== origin.id
+    ) {
+      return res.status(400).json({
+        error: "A question origin must be sent to the thread of the question.",
+      });
     }
 
     // Add user message to the thread
@@ -524,19 +549,18 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     }
     // --- End Fetch Reference Opinions ---
 
-    // 他の人の意見を起点に始めた対話では、起点の意見の文と反応別の指示を毎回渡す（issue #177）。
+    // 他の人の意見を起点に始めた対話では、起点の文と反応別の指示を毎回渡す（issue #177）。
     // スレッドには反応のラベルしか保存していないため、渡さないと後続の発言で AI が起点を見失う。
-    // 起点を付けた後で k が有効になったテーマでは、原文を渡さない
-    const activeOrigin = hidesOpinions
-      ? undefined
-      : findActiveOrigin(chatThread.messages);
+    // 起点を付けた後で k が有効になったテーマでは、findOriginStatement が課題・解決策の原文を返さない
+    const activeOrigin = findActiveOrigin(chatThread.messages);
     if (activeOrigin) {
       const activeOriginStatement = await findOriginStatement(
         activeOrigin,
-        themeId
+        themeId,
+        { hidesOpinions, acceptedOrigin: true }
       );
       if (activeOriginStatement !== null) {
-        referenceOpinions += `\n${buildOriginContext(activeOriginStatement, activeOrigin.reaction)}`;
+        referenceOpinions += `\n${buildOriginContext(activeOriginStatement, activeOrigin)}`;
       }
     }
 

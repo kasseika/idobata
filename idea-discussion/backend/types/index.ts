@@ -115,9 +115,17 @@ export interface ISolution extends BaseDocument {
 /**
  * 対話の起点にできる他の人の意見の種類（issue #177）
  *
- * 注意: 現在は課題・解決策だけ。重要論点・「その他の意見」は後続の対応で加える。
+ * - problem / solution: 個々の参加者の課題・解決策（原文）
+ * - question: 重要論点の文（複数の参加者の意見から作った問い）
+ * - otherOpinion: 「その他の意見」のグループの要約（複数の参加者の意見をまとめたもの）。id はグループの ID
+ * 注意: 最小寄与人数 k が有効なテーマでは、原文である problem / solution を起点にできない（issue #146）。
  */
-export const OPINION_ORIGIN_TYPES = ["problem", "solution"] as const;
+export const OPINION_ORIGIN_TYPES = [
+  "problem",
+  "solution",
+  "question",
+  "otherOpinion",
+] as const;
 export type OpinionOriginType = (typeof OPINION_ORIGIN_TYPES)[number];
 
 /** 起点の意見への反応の種類。agree は「私もそう思う」、differ は「自分の場合は少し違う」 */

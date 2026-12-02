@@ -6,6 +6,7 @@
  *       - API が返した課題・解決策の isMine をそのまま渡す
  *       - Socket.IO で届いた新しい抽出は、スレッドのルーム（room: "thread"）から届いたものだけを自分の意見とする
  *         （スレッドのルームは、スレッドの持ち主だけが購読できるため）
+ *       - 「その他の意見」の要約を、グループの ID とともに表示部品へ渡す（要約を起点に対話を始めるため）
  * 前提: テーマの取得・認証・チャットの管理・Socket.IO はモックする。
  *       表示部品は、受け取った課題・解決策を記録するだけの部品に置き換える。
  */
@@ -20,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   newExtractionCallbacks: [] as Array<(event: unknown) => void>,
   /** 表示部品が最後に受け取った課題 */
   renderedIssues: [] as Opinion[],
+  /** 表示部品が最後に受け取った「その他の意見」のグループ */
+  renderedOtherOpinionGroups: [] as unknown[],
   themeDetailResult: {
     themeDetail: {
       theme: { _id: "650000000000000000000001", title: "お菓子の好み" },
@@ -38,7 +41,15 @@ const mocks = vi.hoisted(() => ({
         },
       ],
       solutions: [],
-      otherOpinions: null,
+      otherOpinions: {
+        createdAt: "2026-11-10T00:00:00.000Z",
+        groups: [
+          {
+            _id: "650000000000000000000311",
+            summary: "在宅勤務の日は成果を伝えにくいという意見があります。",
+          },
+        ],
+      },
     },
     isLoading: false,
     error: null,
@@ -68,8 +79,9 @@ vi.mock("../services/socket/socketClient", () => ({
   },
 }));
 vi.mock("../components/theme/ThemeDetailTemplate", () => ({
-  default: (props: { issues: Opinion[] }) => {
+  default: (props: { issues: Opinion[]; otherOpinionGroups?: unknown[] }) => {
     mocks.renderedIssues = props.issues;
+    mocks.renderedOtherOpinionGroups = props.otherOpinionGroups ?? [];
     return null;
   },
 }));
@@ -157,6 +169,15 @@ describe("ThemeDetail の寄せられた意見", () => {
     expect(renderedIssueFlags()[0]).toEqual([
       "個包装のごみが多いのが気になる。",
       false,
+    ]);
+  });
+
+  it("「その他の意見」の要約を、グループの ID とともに表示部品へ渡すこと", () => {
+    expect(mocks.renderedOtherOpinionGroups).toEqual([
+      {
+        id: "650000000000000000000311",
+        summary: "在宅勤務の日は成果を伝えにくいという意見があります。",
+      },
     ]);
   });
 });

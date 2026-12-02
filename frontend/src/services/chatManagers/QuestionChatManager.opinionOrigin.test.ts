@@ -3,6 +3,7 @@
  *
  * 目的: QuestionChatManager.startFromOpinion が次の振る舞いをすることを検証する。
  *       - どの意見を起点にしたかの通知と、参加者の反応（「私もそう思う」等）をチャットに表示する
+ *         （重要論点を起点にした場合は、論点を起点にしたと通知する）
  *       - 起点（種類・ID・反応）を付けて、論点のスレッドへ送信する
  *       - AI の応答をチャットに表示し、返ってきた threadId を次の送信に付ける
  *       - 送信に失敗したら、エラーをチャットに表示する
@@ -112,6 +113,31 @@ describe("QuestionChatManager.startFromOpinion", () => {
       themeId,
       questionId,
       origin,
+      undefined
+    );
+  });
+
+  it("重要論点を起点にすると、論点を起点にしたと通知し、起点を付けて送信すること", async () => {
+    const { manager, shown } = await createManager();
+    const questionOrigin = {
+      type: "question" as const,
+      id: questionId,
+      reaction: "agree" as const,
+    };
+
+    await manager.startFromOpinion(
+      questionOrigin,
+      "評価への納得感を高めるにはどうすればよいだろうか？"
+    );
+
+    expect(shown[0].content).toBe(
+      "「評価への納得感を高めるにはどうすればよいだろうか？」という論点を起点に話します。"
+    );
+    expect(mocks.startQuestionChatFromOpinion).toHaveBeenCalledWith(
+      userId,
+      themeId,
+      questionId,
+      questionOrigin,
       undefined
     );
   });

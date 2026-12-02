@@ -1,6 +1,15 @@
+/**
+ * 重要論点のページの見出し部分
+ *
+ * 目的: 重要論点の文と、対話の参加人数・対話数・「気になる」ボタンを表示する。
+ *       onReact を渡すと、重要論点の文への「私もそう思う」「自分の場合は少し違う」のボタンを出し、
+ *       その論点を起点に対話を始められるようにする（issue #177）。
+ */
 import { Info } from "lucide-react";
+import type { OpinionReaction } from "../../lib/opinionReaction";
 import ThemeCard from "../theme/ThemeCard";
 import { Tooltip } from "../ui";
+import OpinionReactionButtons from "./OpinionReactionButtons";
 import QuestionLikeButton from "./QuestionLikeButton";
 
 interface ThemePromptSectionProps {
@@ -11,6 +20,10 @@ interface ThemePromptSectionProps {
   dialogueCount?: number;
   /** 重要論点の ID。渡すと、その重要論点への「気になる」ボタンを表示する（issue #178） */
   questionId?: string;
+  /** 重要論点の文への反応を受け取る。渡さなければ反応ボタンを出さない（issue #177） */
+  onReact?: (reaction: OpinionReaction) => void;
+  /** 反応ボタンを押せなくする（コメントを受け付けないテーマなど） */
+  reactionDisabled?: boolean;
 }
 
 const ThemePromptSection = ({
@@ -20,6 +33,8 @@ const ThemePromptSection = ({
   participantCount = 0,
   dialogueCount = 0,
   questionId,
+  onReact,
+  reactionDisabled = false,
 }: ThemePromptSectionProps) => {
   return (
     <div className="space-y-6">
@@ -39,6 +54,10 @@ const ThemePromptSection = ({
         description={themeDescription}
         tags={themeTags}
       />
+
+      {onReact && (
+        <OpinionReactionButtons onReact={onReact} disabled={reactionDisabled} />
+      )}
 
       {/* 統計情報 */}
       <div className="flex flex-col items-end space-y-1 md:flex-row md:justify-start md:items-center md:space-y-0 md:gap-4">

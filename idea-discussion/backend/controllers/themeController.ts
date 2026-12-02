@@ -47,7 +47,8 @@ const findLatestOtherOpinions = async (themeId: string) => {
   }
   return {
     createdAt: latest.createdAt,
-    groups: latest.groups.map(({ summary }) => ({ summary })),
+    // グループの ID は、参加者が要約を起点に対話を始めるときに送るため返す（issue #177）。材料の課題の ID は返さない
+    groups: latest.groups.map(({ _id, summary }) => ({ _id, summary })),
   };
 };
 

@@ -1,19 +1,23 @@
 /**
  * 対話の起点にした他の人の意見の扱い（issue #177）
  *
- * 目的: 参加者が他の人の意見（課題・解決策）に反応して対話を始めるときの、起点の検証・取得・
- *       AI へ渡す文脈の組み立てを1か所にまとめる。
+ * 目的: 参加者が他の人の意見（課題・解決策・重要論点・「その他の意見」）に反応して対話を始めるときの、
+ *       起点の検証・取得・AI へ渡す文脈の組み立てを1か所にまとめる。
  * 内容: - parseOpinionOrigin: リクエストの origin を検証し、ドメインの型にする
- *       - findOriginStatement: 起点の意見の文を、送信先のテーマに属する場合だけ取得する
+ *       - isIndividualOpinionOrigin: 起点が個々の参加者の原文（課題・解決策）かどうか
+ *       - findOriginStatement: 起点の文を、送信先のテーマで参加者に見えている場合だけ取得する
  *       - findActiveOrigin: スレッドの発言から、直近の起点を取り出す
- *       - buildOriginContext: 起点の意見の文と反応別の指示から、AI へ渡す文脈を作る
+ *       - buildOriginContext: 起点の文と反応別の指示から、AI へ渡す文脈を作る
  * 注意: 最小寄与人数 k が有効なテーマでは、課題・解決策の原文を AI に渡してはならない（issue #146）。
- *       その判定は呼び出し側（chatController）が行う。
+ *       findOriginStatement は、k が有効なテーマの課題・解決策には null を返す。
+ *       重要論点の文と「その他の意見」の要約は集約したものなので、k が有効なテーマでも渡してよい。
  */
 
 import mongoose from "mongoose";
 import { OPINION_ORIGIN_INSTRUCTIONS } from "../constants/defaultPrompts.js";
+import OtherOpinions from "../models/OtherOpinions.js";
 import Problem from "../models/Problem.js";
+import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import {
   type IChatMessage,
@@ -23,6 +27,7 @@ import {
   type OpinionOriginType,
   type OpinionReaction,
 } from "../types/index.js";
+import { selectVisibleQuestions } from "./minContributorsService.js";
 
 /** 検証済みの起点（リクエストから読み取ったもの） */
 interface ParsedOpinionOrigin {
@@ -66,25 +71,87 @@ export const parseOpinionOrigin = (
 };
 
 /**
- * 起点の意見の文を取得する
+ * 起点が個々の参加者の原文（課題・解決策）かどうか
+ *
+ * @param type 起点の種類
+ * @returns 課題・解決策なら true。重要論点・「その他の意見」（集約したもの）なら false
+ */
+export const isIndividualOpinionOrigin = (type: OpinionOriginType): boolean =>
+  type === "problem" || type === "solution";
+
+/** findOriginStatement の条件 */
+interface FindOriginStatementOptions {
+  /** 送信先のテーマで、最小寄与人数 k により個々の意見を隠すか */
+  hidesOpinions: boolean;
+  /**
+   * すでに受け付けてスレッドに記録した起点か。
+   * false（新しい反応）なら、「その他の意見」は参加者に表示している最新の版のグループだけを受け付ける。
+   * true なら、起点にした後で新しい版が作られてグループが無くなっても、過去の版から要約を取り出す
+   * （後続の発言で AI が起点を見失わないようにするため）
+   */
+  acceptedOrigin: boolean;
+}
+
+/**
+ * 起点の文を取得する
  *
  * @param origin 起点の種類と ID
  * @param themeId 送信先のテーマ ID
- * @returns 意見の文。意見が存在しない、または別のテーマのものなら null
+ * @param options k の有無と、すでに受け付けた起点か
+ * @returns 起点の文。起点が存在しない、別のテーマのもの、または参加者に見えていないなら null
  * 注意: 別のテーマの意見を起点にさせると、そのテーマの意見が AI の応答から漏れるため、テーマの一致を必ず確かめる。
+ *       k が有効なテーマでは、課題・解決策の原文を返さず、k を満たさない重要論点の文も返さない。
+ *       「その他の意見」は、k が有効なテーマでは k を満たすまとまりだけが保存されるため、過去の版の要約も返してよい。
  */
 export const findOriginStatement = async (
   origin: { type: OpinionOriginType; id: unknown },
-  themeId: string
+  themeId: string,
+  { hidesOpinions, acceptedOrigin }: FindOriginStatementOptions
 ): Promise<string | null> => {
-  const opinion =
-    origin.type === "problem"
-      ? await Problem.findById(origin.id).lean()
-      : await Solution.findById(origin.id).lean();
-  if (!opinion || String(opinion.themeId) !== themeId) {
-    return null;
+  switch (origin.type) {
+    case "problem":
+    case "solution": {
+      if (hidesOpinions) {
+        return null;
+      }
+      const opinion =
+        origin.type === "problem"
+          ? await Problem.findById(origin.id).lean()
+          : await Solution.findById(origin.id).lean();
+      if (!opinion || String(opinion.themeId) !== themeId) {
+        return null;
+      }
+      return opinion.statement;
+    }
+    case "question": {
+      const question = await SharpQuestion.findById(origin.id).lean();
+      if (!question || String(question.themeId) !== themeId) {
+        return null;
+      }
+      if (
+        hidesOpinions &&
+        (await selectVisibleQuestions([question])).visibleQuestions.length === 0
+      ) {
+        return null;
+      }
+      return question.questionText;
+    }
+    case "otherOpinion": {
+      const version = acceptedOrigin
+        ? await OtherOpinions.findOne({ themeId, "groups._id": origin.id })
+            .sort({ version: -1 })
+            .lean()
+        : await OtherOpinions.findOne({ themeId }).sort({ version: -1 }).lean();
+      const group = version?.groups.find(
+        (candidate) => String(candidate._id) === String(origin.id)
+      );
+      return group?.summary ?? null;
+    }
+    default: {
+      const exhaustive: never = origin.type;
+      throw new Error(`Unknown origin type: ${String(exhaustive)}`);
+    }
   }
-  return opinion.statement;
 };
 
 /**
@@ -103,14 +170,25 @@ export const findActiveOrigin = (
     .find((message) => message.role === "user" && message.origin)?.origin;
 
 /**
- * 起点の意見の文と反応別の指示から、AI へ渡す文脈を作る
+ * 起点の種類ごとの、AI へ渡す「起点の意見」の説明
+ * 反応別の指示（OPINION_ORIGIN_INSTRUCTIONS）は「起点の意見」と呼んで指示するため、見出しはそろえ、説明だけを変える
+ */
+const ORIGIN_SOURCE_DESCRIPTIONS: Record<OpinionOriginType, string> = {
+  problem: "他の参加者の意見",
+  solution: "他の参加者の意見",
+  question: "複数の参加者の意見から作られた重要論点",
+  otherOpinion: "重要論点に含まれなかった、複数の参加者の意見の要約",
+};
+
+/**
+ * 起点の文と反応別の指示から、AI へ渡す文脈を作る
  *
- * @param statement 起点の意見の文
- * @param reaction 参加者の反応の種類
+ * @param statement 起点の文
+ * @param origin 起点の種類と、参加者の反応の種類
  * @returns AI に system メッセージとして渡す文
  */
 export const buildOriginContext = (
   statement: string,
-  reaction: OpinionReaction
+  origin: { type: OpinionOriginType; reaction: OpinionReaction }
 ): string =>
-  `「起点の意見」（他の参加者の意見）:\n${statement}\n\n${OPINION_ORIGIN_INSTRUCTIONS[reaction]}\n`;
+  `「起点の意見」（${ORIGIN_SOURCE_DESCRIPTIONS[origin.type]}）:\n${statement}\n\n${OPINION_ORIGIN_INSTRUCTIONS[origin.reaction]}\n`;
