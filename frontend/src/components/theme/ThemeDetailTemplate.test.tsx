@@ -4,6 +4,7 @@
  * 目的: 「寄せられた意見」の課題・解決策のカードで反応を押すと、チャットを開き、
  *       その意見（種類・ID・反応）と意見の文をページへ渡すことを検証する。
  *       コメントを受け付けないテーマ（disabled）では、反応ボタンを押せないことも検証する。
+ *       参加者自身の意見（isMine）のカードには、反応ボタンを出さないことも検証する。
  * 前提: チャット（FloatingChat）は、open の呼び出しだけを観測できる部品に置き換える。
  *       処理の透明性の欄など、この検証に関係しない部品は空の部品に置き換える。
  */
@@ -132,5 +133,29 @@ describe("ThemeDetailTemplate の寄せられた意見", () => {
 
     expect(findButton("私もそう思う").disabled).toBe(true);
     expect(findButton("自分の場合は少し違う").disabled).toBe(true);
+  });
+
+  it("自分の意見のカードには、反応ボタンを出さないこと", async () => {
+    // 前提: 1件目は参加者自身の対話から抽出された課題、2件目は他の参加者の課題
+    await renderTemplate({
+      onReactToOpinion: vi.fn(),
+      issues: [
+        {
+          id: "650000000000000000000202",
+          text: "チョコレートの量が年々減っている気がする。",
+          isMine: true,
+        },
+        ...issues,
+      ],
+    });
+
+    const agreeButtons = [...container.querySelectorAll("button")].filter(
+      (b) => b.textContent === "私もそう思う"
+    );
+    // 他の参加者の課題のカードにだけ、反応ボタンが出る
+    expect(agreeButtons).toHaveLength(1);
+    expect(container.textContent).toContain(
+      "チョコレートの量が年々減っている気がする。"
+    );
   });
 });

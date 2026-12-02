@@ -5,7 +5,8 @@ import { err, ok } from "neverthrow";
  * 目的: 重要論点の詳細を取得し、課題・解決策と重要論点の紐付けが終わった通知（extraction-update）を
  *       受けたときに、ページを更新しなくても詳細を取り直すことを検証する。
  *       取り直しの間は読み込み中にしない（読み込み中の表示に切り替わると、開いているチャットが消えるため）。
- * 前提: apiClient と socketClient はモックする。
+ *       取得のたびに参加者の ID を渡すことも検証する（参加者自身の意見に isMine が付き、反応ボタンを隠すため。issue #177）。
+ * 前提: apiClient と socketClient と userIdManager（端末に保存した参加者の ID）はモックする。
  *       フックの戻り値は、フックを呼ぶだけの小さな部品を描画して読み取る。
  */
 import { act } from "react";
@@ -27,6 +28,9 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("../services/api/apiClient", () => ({
   apiClient: { getQuestionDetails: mocks.getQuestionDetails },
+}));
+vi.mock("../utils/userIdManager", () => ({
+  userIdManager: { getUserId: () => "uuid-営業部の佐藤さんの端末" },
 }));
 vi.mock("../services/socket/socketClient", () => ({
   socketClient: {
@@ -115,6 +119,23 @@ describe("useQuestionDetail", () => {
       root.unmount();
     });
     container.remove();
+  });
+
+  it("初回の取得でも取り直しでも、端末の参加者の ID を渡すこと", async () => {
+    mocks.getQuestionDetails.mockResolvedValue(
+      ok(buildDetail(["会議が長引いて結論が出ない"]))
+    );
+
+    await renderHookAndWait();
+    act(() => {
+      emitExtractionUpdate(linkedProblemEvent);
+    });
+    await flushPromises();
+
+    expect(mocks.getQuestionDetails.mock.calls).toEqual([
+      [QUESTION_ID, THEME_ID, "uuid-営業部の佐藤さんの端末"],
+      [QUESTION_ID, THEME_ID, "uuid-営業部の佐藤さんの端末"],
+    ]);
   });
 
   it("紐付けの完了通知を受けたら、読み込み中にせずに詳細を取り直すこと", async () => {

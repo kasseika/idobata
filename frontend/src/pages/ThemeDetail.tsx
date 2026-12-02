@@ -12,6 +12,12 @@ import type { NewExtractionEvent } from "../services/socket/socketClient";
 import type { Message } from "../types";
 import { SystemMessage, SystemNotification } from "../types";
 
+/**
+ * 「寄せられた意見」に表示する課題・解決策
+ * isMine は参加者自身の意見か。true の意見には反応ボタンを出さない（issue #177）
+ */
+type OpinionItem = { id: string; text: string; isMine: boolean };
+
 const ThemeDetail = () => {
   const { themeId } = useParams<{ themeId: string }>();
   const { isMockMode } = useMock();
@@ -30,8 +36,8 @@ const ThemeDetail = () => {
   const themeDetail = isMockMode ? null : apiThemeDetail;
 
   const [opinions, setOpinions] = useState<{
-    issues: Array<{ id: string; text: string }>;
-    solutions: Array<{ id: string; text: string }>;
+    issues: OpinionItem[];
+    solutions: OpinionItem[];
   }>({ issues: [], solutions: [] });
   const isLoading = isMockMode ? false : apiIsLoading;
   const error = isMockMode ? null : apiError;
@@ -124,7 +130,13 @@ const ThemeDetail = () => {
 
   // レンダーをまたいで安定した参照を維持するためuseCallbackで定義する
   const handleNewExtraction = useCallback((extraction: NewExtractionEvent) => {
-    const { type, data } = extraction;
+    const { type, data, room } = extraction;
+    // スレッドのルームは持ち主だけが購読できるため、そこから届いた抽出は自分の発言から抽出されたもの
+    const item: OpinionItem = {
+      id: data._id,
+      text: data.statement,
+      isMine: room === "thread",
+    };
 
     if (type === "problem") {
       setOpinions((prev) => {
@@ -132,7 +144,7 @@ const ThemeDetail = () => {
         if (exists) return prev;
         return {
           ...prev,
-          issues: [{ id: data._id, text: data.statement }, ...prev.issues],
+          issues: [item, ...prev.issues],
         };
       });
     } else if (type === "solution") {
@@ -143,10 +155,7 @@ const ThemeDetail = () => {
         if (exists) return prev;
         return {
           ...prev,
-          solutions: [
-            { id: data._id, text: data.statement },
-            ...prev.solutions,
-          ],
+          solutions: [item, ...prev.solutions],
         };
       });
     }
@@ -193,23 +202,25 @@ const ThemeDetail = () => {
 
     setOpinions((prev) => {
       // APIデータ（createdAt降順）を先にMapに登録してソート順を維持する
-      const issueMap = new Map<string, { id: string; text: string }>();
+      const issueMap = new Map<string, OpinionItem>();
       for (const issue of themeDetail.issues ?? []) {
         // _idが欠損している不正なデータはスキップする
         if (!issue._id) continue;
         issueMap.set(issue._id, {
           id: issue._id,
           text: issue.statement ?? "",
+          isMine: issue.isMine === true,
         });
       }
 
-      const solutionMap = new Map<string, { id: string; text: string }>();
+      const solutionMap = new Map<string, OpinionItem>();
       for (const solution of themeDetail.solutions ?? []) {
         // _idが欠損している不正なデータはスキップする
         if (!solution._id) continue;
         solutionMap.set(solution._id, {
           id: solution._id,
           text: solution.statement ?? "",
+          isMine: solution.isMine === true,
         });
       }
 

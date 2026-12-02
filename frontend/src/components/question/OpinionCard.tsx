@@ -3,6 +3,7 @@
  *
  * 目的: 論点に関連する課題・解決策を、関連度とともに表示する。
  *       参加者は「私もそう思う」「自分の場合は少し違う」で反応し、その意見を起点に対話を始められる（issue #177）。
+ *       onReact を渡さない場合（参加者自身の意見など）は、反応ボタンを出さない。
  * 注意: 課題・解決策には「気になる」を付けない。「気になる」は重要論点だけに付ける（issue #178）。
  */
 import type { OpinionReaction } from "../../lib/opinionReaction";
@@ -12,8 +13,8 @@ export interface OpinionCardProps {
   type: "課題点" | "解決策";
   text: string;
   relevance: number;
-  /** 押された反応の種類を受け取る */
-  onReact: (reaction: OpinionReaction) => void;
+  /** 押された反応の種類を受け取る。渡さなければ反応ボタンを出さない */
+  onReact?: (reaction: OpinionReaction) => void;
   /** 反応ボタンを押せなくする（コメントを受け付けないテーマなど） */
   reactionDisabled?: boolean;
 }
@@ -35,9 +36,11 @@ const OpinionCard = ({
       <div className="text-base text-neutral-500">関連度: {relevance}%</div>
     </div>
     <p className="text-base text-neutral-700 mt-2">{text}</p>
-    <div className="mt-3">
-      <OpinionReactionButtons onReact={onReact} disabled={reactionDisabled} />
-    </div>
+    {onReact && (
+      <div className="mt-3">
+        <OpinionReactionButtons onReact={onReact} disabled={reactionDisabled} />
+      </div>
+    )}
   </div>
 );
 

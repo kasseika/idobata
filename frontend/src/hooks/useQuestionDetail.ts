@@ -4,6 +4,7 @@
  * 目的: 重要論点（SharpQuestion）の詳細と、紐付いた課題・解決策を取得する。
  *       課題・解決策と重要論点の紐付けが終わった通知（Socket.IO の extraction-update）を受けたら、
  *       ページを更新しなくても新しい紐付けが見えるように、詳細を取り直す。
+ *       取得には端末の参加者の ID を付け、参加者自身の意見に isMine を付けてもらう（反応ボタンを隠すため。issue #177）。
  * 注意: 取り直しの間は isLoading を true にしない。読み込み中の表示に切り替わると、
  *       開いているチャットが消えてしまうため。
  *       抽出の通知（new-extraction）では取り直さない。抽出した直後はまだ紐付けが終わっておらず、
@@ -15,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient } from "../services/api/apiClient";
 import { socketClient } from "../services/socket/socketClient";
 import type { Question, RelatedProblem, RelatedSolution } from "../types";
+import { userIdManager } from "../utils/userIdManager";
 
 export interface QuestionDetailResponse {
   question: Question & {
@@ -82,7 +84,12 @@ export function useQuestionDetail(themeId: string, questionId: string) {
         setError(null);
       }
 
-      const result = await apiClient.getQuestionDetails(questionId, themeId);
+      // 参加者の ID は、ユーザー情報の取得を待たずに使えるよう、端末に保存した値を直接読む
+      const result = await apiClient.getQuestionDetails(
+        questionId,
+        themeId,
+        userIdManager.getUserId()
+      );
       if (requestId !== latestRequestIdRef.current) return;
 
       if (result.isOk()) {

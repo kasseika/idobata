@@ -26,6 +26,7 @@ import {
   omitProblemReferences,
   selectVisibleQuestions,
 } from "../services/minContributorsService.js";
+import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
 import { deleteThemeWithRelatedData } from "../services/themeDeletionService.js";
 import { parseThemeInput } from "../utils/parseThemeInput.js";
 
@@ -338,15 +339,25 @@ export const getThemeDetail = async (req: Request, res: Response) => {
       ? await selectVisibleQuestions(allKeyQuestions)
       : { visibleQuestions: allKeyQuestions, hiddenCount: 0 };
 
+    // リクエストした参加者自身の意見に isMine を付けるため、参加者のスレッドを集める（issue #177）
+    // .lean() のプレーンオブジェクトはモデルの toJSON を通らないため、toPublicOpinion で抽出元のスレッドIDを取り除く
+    const ownThreadIds = hidesOpinions
+      ? new Set<string>()
+      : await loadOwnThreadIds(req.query.userId, themeId);
+
     // 課題（問題点）を取得：新しい順で返す
     const issues = hidesOpinions
       ? []
-      : await Problem.find({ themeId }).sort({ createdAt: -1 });
+      : (await Problem.find({ themeId }).sort({ createdAt: -1 }).lean()).map(
+          (problem) => toPublicOpinion(problem, ownThreadIds)
+        );
 
     // 解決策を取得：新しい順で返す
     const solutions = hidesOpinions
       ? []
-      : await Solution.find({ themeId }).sort({ createdAt: -1 });
+      : (await Solution.find({ themeId }).sort({ createdAt: -1 }).lean()).map(
+          (solution) => toPublicOpinion(solution, ownThreadIds)
+        );
 
     // 各キークエスチョンに関連する課題と解決策の数を計算
     const keyQuestionsWithCounts = await Promise.all(
