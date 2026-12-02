@@ -56,7 +56,14 @@ describe("processExtraction: 不正な ID を含む updates", () => {
       extractedProblemIds: [正しい課題ID],
       extractedSolutionIds: [],
     } as never);
-    vi.mocked(Problem.find).mockResolvedValue([] as never);
+    // 抽出済みの課題をプロンプトに見せる。更新できるのは見せた項目だけである（issue #191）
+    vi.mocked(Problem.find).mockResolvedValue([
+      {
+        _id: 正しい課題ID,
+        statement: "棚の上段の商品に手が届かない",
+        version: 1,
+      },
+    ] as never);
     vi.mocked(Solution.find).mockResolvedValue([] as never);
     vi.mocked(resolveStageConfig).mockResolvedValue({
       model: "テスト用モデル",

@@ -474,22 +474,19 @@ async function processExtraction(job: {
         else if (item.type === "solution") Model = Solution;
         else continue;
 
-        const existingItem = await Model.findById(item.id);
-        if (!existingItem) {
+        // 更新できるのは、プロンプトに既存項目として見せた項目だけにする（issue #191）。
+        // 参加者の発言は LLM の入力になるため、他の参加者や別テーマの項目の ID を発言に含めて
+        // LLM に返させれば、見せていない項目を書き換えられてしまう
+        const observedVersion = observedVersions.get(`${item.type}:${item.id}`);
+        if (observedVersion === undefined) {
           console.warn(
-            `[ExtractionWorker] ${item.type} ${item.id} not found for update (chat ${sourceOriginId}).`
+            `[ExtractionWorker] Skipped update of ${item.type} ${item.id} not shown in the prompt (chat ${sourceOriginId}).`
           );
           continue;
         }
 
         const result = await Model.findOneAndUpdate(
-          {
-            _id: item.id,
-            // プロンプトに見せていない項目は、従来どおり読み直した版を条件にする
-            version:
-              observedVersions.get(`${item.type}:${item.id}`) ??
-              existingItem.version,
-          },
+          { _id: item.id, version: observedVersion },
           { $set: updateData, $inc: { version: 1 } },
           { new: true }
         );
