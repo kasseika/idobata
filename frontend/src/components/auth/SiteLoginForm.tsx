@@ -7,10 +7,13 @@
  *   - 送信は form の submit で行う。Enter キーの keydown を自前で扱わないため、
  *     IME の変換確定の Enter で送信されることはない（ブラウザは変換中に暗黙の送信をしない）
  *   - 失敗の理由は、認証の失敗（401）・回数制限（429）・それ以外で出し分ける
+ *   - ブラウザがサイトデータの保存をブロックしていると、トークンを保存できずログイン状態にならない。
+ *     その場合は理由を表示する（siteTokenStore の storageUnavailable）
  */
 import type React from "react";
 import { useState } from "react";
 import { useSiteConfig } from "../../contexts/SiteConfigContext";
+import { useSiteSession } from "../../hooks/useSiteSession";
 import { apiClient } from "../../services/api/apiClient";
 import type { ApiError } from "../../services/api/apiError";
 import { siteTokenStore } from "../../services/auth/siteTokenStore";
@@ -36,6 +39,7 @@ const loginErrorMessage = (error: ApiError): string => {
 
 const SiteLoginForm: React.FC = () => {
   const { siteConfig } = useSiteConfig();
+  const { storageUnavailable } = useSiteSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -91,6 +95,11 @@ const SiteLoginForm: React.FC = () => {
           {errorMessage && (
             <p role="alert" className="text-sm text-destructive">
               {errorMessage}
+            </p>
+          )}
+          {storageUnavailable && (
+            <p role="alert" className="text-sm text-destructive">
+              ブラウザの設定でサイトデータの保存が無効になっているため、ログインできません。このサイトのデータの保存を許可してから、もう一度お試しください
             </p>
           )}
           <Button type="submit" className="w-full" disabled={submitting}>

@@ -139,13 +139,28 @@ describe("socketClient のログイン", () => {
     const { siteTokenStore } = await import("../auth/siteTokenStore");
     await import("./socketClient");
     siteTokenStore.saveToken("token-of-deleted-account");
+    // 接続時に削除済みアカウントのトークンを渡す
+    await authSentOnConnect();
 
     fakeSocket.handlers.connect_error(new Error("unauthorized"));
 
-    expect(siteTokenStore.getSnapshot()).toEqual({
+    expect(siteTokenStore.getSnapshot()).toMatchObject({
       token: null,
       serverRequiresLogin: true,
     });
+  });
+
+  it("古いトークンで接続して拒否されても、その間にログインし直したトークンは消さないこと", async () => {
+    const { siteTokenStore } = await import("../auth/siteTokenStore");
+    await import("./socketClient");
+    siteTokenStore.saveToken("token-of-old-session");
+    // 接続時に古いトークンを渡す
+    await authSentOnConnect();
+    siteTokenStore.saveToken("token-of-new-session");
+
+    fakeSocket.handlers.connect_error(new Error("unauthorized"));
+
+    expect(siteTokenStore.getSnapshot().token).toBe("token-of-new-session");
   });
 
   it("unauthorized 以外の接続エラー（通信の切断など）では、ログイン状態を変えないこと", async () => {

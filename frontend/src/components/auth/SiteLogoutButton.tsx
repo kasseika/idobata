@@ -2,6 +2,7 @@
  * ポータルのログアウトボタン
  *
  * 目的: ログイン必須のポータルにログインしているときだけ、ヘッダーにログアウトボタンを表示する。
+ *       サイト設定の取得に失敗した場合も、ログイン中なら表示する。
  *       押すとトークンを消し（SiteLoginGate がログイン画面に切り替える）、リアルタイム通信も切断する。
  * 注意: 共有アカウントを複数人が同じ端末で使う場合に、次の人へ引き継ぐ前にログアウトできるようにするためのもの。
  *       見た目はヘッダーのナビゲーション項目（PC 用・スマホ用）に合わせる。
@@ -36,10 +37,13 @@ const VARIANT_CLASS_NAMES: Record<
 const SiteLogoutButton: React.FC<{ variant?: SiteLogoutButtonVariant }> = ({
   variant = "desktop",
 }) => {
-  const { siteConfig } = useSiteConfig();
+  const { siteConfig, error } = useSiteConfig();
   const { token } = useSiteSession();
 
-  if (siteConfig?.requireLogin !== true || token === null) {
+  // 「ログイン不要」と確かめられたときだけボタンを隠す。サイト設定の取得に失敗した場合は
+  // ログイン必須かどうか分からないため、ログイン中なら共有端末でログアウトできるようボタンを残す
+  const confirmedPublic = error === null && siteConfig?.requireLogin !== true;
+  if (token === null || confirmedPublic) {
     return null;
   }
 

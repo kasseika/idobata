@@ -62,6 +62,8 @@ class SocketClient {
   private isConnected = false;
   private currentThemeId: string | null = null;
   private currentThreadId: string | null = null;
+  /** 直近の接続で渡したトークン（ログインせずに接続した場合は null） */
+  private handshakeToken: string | null = null;
 
   constructor() {
     this.setupSocket();
@@ -88,14 +90,16 @@ class SocketClient {
       // 値ではなく関数を渡し、接続（再接続）のたびにその時点のトークンを読む
       auth: (callback) => {
         const { token } = siteTokenStore.getSnapshot();
+        this.handshakeToken = token;
         callback(token ? { token } : {});
       },
     });
 
-    // ログイン必須のサーバーに拒否されたら、ログイン画面に切り替える
+    // ログイン必須のサーバーに拒否されたら、ログイン画面に切り替える。
+    // 拒否されたのは接続時に渡したトークンなので、その値を伝える（その後にログインし直していれば何もしない）
     this.socket.on("connect_error", (error: Error) => {
       if (error.message === SOCKET_UNAUTHORIZED_MESSAGE) {
-        siteTokenStore.handleUnauthorized();
+        siteTokenStore.handleUnauthorized(this.handshakeToken);
       }
     });
 

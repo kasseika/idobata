@@ -11,10 +11,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   siteConfig: { requireLogin: true },
+  // サイト設定の取得に失敗したときのエラー文言（成功時は null）
+  error: null as string | null,
 }));
 
 vi.mock("../../contexts/SiteConfigContext", () => ({
-  useSiteConfig: () => ({ siteConfig: mocks.siteConfig, loading: false }),
+  useSiteConfig: () => ({
+    siteConfig: mocks.siteConfig,
+    loading: false,
+    error: mocks.error,
+  }),
 }));
 vi.mock("../../services/socket/socketClient", () => ({
   socketClient: { disconnect: vi.fn() },
@@ -45,6 +51,7 @@ describe("SiteLogoutButton", () => {
     localStorage.clear();
     siteTokenStore.logout();
     mocks.siteConfig = { requireLogin: true };
+    mocks.error = null;
     container = document.createElement("div");
     document.body.appendChild(container);
   });
@@ -75,6 +82,18 @@ describe("SiteLogoutButton", () => {
     await render();
 
     expect(findLogoutButton()).toBeUndefined();
+  });
+
+  it("サイト設定の取得に失敗した場合でも、ログイン中ならログアウトボタンを表示すること", async () => {
+    // 前提: 取得に失敗すると requireLogin は分からず、表示用の既定値（false）になる。
+    //       共有端末を次の人に渡す前にログアウトできるよう、ボタンは残す
+    mocks.siteConfig = { requireLogin: false };
+    mocks.error = "サイト設定の取得に失敗しました";
+    siteTokenStore.saveToken("token-of-portal-viewer");
+
+    await render();
+
+    expect(findLogoutButton()).toBeDefined();
   });
 
   it("押すとログイン状態を解除し、リアルタイム通信を切断すること", async () => {

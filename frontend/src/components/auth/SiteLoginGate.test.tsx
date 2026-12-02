@@ -182,13 +182,34 @@ describe("SiteLoginGate", () => {
     );
   });
 
+  it("ブラウザがサイトデータの保存をブロックしていれば、ログインできない理由を表示すること", async () => {
+    vi.mocked(apiClient.loginToSite).mockResolvedValue(
+      ok({ token: "token-of-portal-viewer" })
+    );
+    await renderGate({ requireLogin: true });
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      });
+
+    await submitLogin("participants@training.invalid", "共有パスワード2026");
+    setItem.mockRestore();
+
+    expect(container.textContent).toContain(
+      "ブラウザの設定でサイトデータの保存が無効になっているため、ログインできません"
+    );
+    expect(container.textContent).not.toContain(portalContent);
+  });
+
   it("ログイン必須が OFF と読み込んだ後でも、サーバーがログインを求めたらログイン画面に切り替えること", async () => {
     // 前提: 画面を開いた後で、管理者がログイン必須を ON にした場合
     await renderGate({ requireLogin: false });
     expect(container.textContent).toContain(portalContent);
 
     await act(async () => {
-      siteTokenStore.handleUnauthorized();
+      // ログインせずに送ったリクエストが 401 になった
+      siteTokenStore.handleUnauthorized(null);
     });
 
     expect(container.textContent).not.toContain(portalContent);

@@ -87,10 +87,28 @@ describe("HttpClient のログイン関連の振る舞い", () => {
     const result = await client.get("/themes");
 
     expect(result.isErr()).toBe(true);
-    expect(siteTokenStore.getSnapshot()).toEqual({
+    expect(siteTokenStore.getSnapshot()).toMatchObject({
       token: null,
       serverRequiresLogin: true,
     });
+  });
+
+  it("ログイン前に送ったリクエストの 401 が後から返っても、その間にログインしたトークンは消さないこと", async () => {
+    // 前提: リクエストの応答が返る前に、利用者が別のタブなどでログインした場合
+    let respond: (response: Response) => void = () => {};
+    fetchMock.mockReturnValue(
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      })
+    );
+    const { client, siteTokenStore } = await load();
+
+    const pending = client.get("/themes");
+    siteTokenStore.saveToken("token-of-new-session");
+    respond(jsonResponse(401, { message: "ログインが必要です" }));
+    await pending;
+
+    expect(siteTokenStore.getSnapshot().token).toBe("token-of-new-session");
   });
 
   it("401 以外のエラー（500）では、ログイン状態を変えないこと", async () => {

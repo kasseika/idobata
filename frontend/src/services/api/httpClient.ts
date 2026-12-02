@@ -13,11 +13,9 @@ import { ApiError } from "./apiError";
 /** HTTP ステータス 401（ログインが必要） */
 const HTTP_UNAUTHORIZED = 401;
 
-/** ログイン中なら Authorization ヘッダを返す */
-const authorizationHeader = (): Record<string, string> => {
-  const { token } = siteTokenStore.getSnapshot();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-};
+/** トークンがあれば Authorization ヘッダを返す */
+const authorizationHeader = (token: string | null): Record<string, string> =>
+  token ? { Authorization: `Bearer ${token}` } : {};
 
 export type HttpResult<T> = Result<T, ApiError>;
 
@@ -86,11 +84,13 @@ export class HttpClient {
     headers?: Record<string, string>
   ): Promise<HttpResult<T>> {
     const url = `${this.baseUrl}${endpoint}`;
+    // 401 が返ったときに、どのトークンが拒否されたかを siteTokenStore に伝えるため、送る時点の値を控える
+    const sentToken = siteTokenStore.getSnapshot().token;
     const options: RequestInit = {
       method,
       headers: {
         ...this.defaultHeaders,
-        ...authorizationHeader(),
+        ...authorizationHeader(sentToken),
         ...headers,
       },
     };
@@ -109,7 +109,7 @@ export class HttpClient {
 
       if (!response.ok) {
         if (response.status === HTTP_UNAUTHORIZED) {
-          siteTokenStore.handleUnauthorized();
+          siteTokenStore.handleUnauthorized(sentToken);
         }
         let responseData: unknown;
         try {
@@ -150,10 +150,12 @@ export class HttpClient {
     _headers?: Record<string, string>
   ): Promise<HttpResult<T>> {
     const url = `${this.baseUrl}${endpoint}`;
+    // 401 が返ったときに、どのトークンが拒否されたかを siteTokenStore に伝えるため、送る時点の値を控える
+    const sentToken = siteTokenStore.getSnapshot().token;
     // Content-Type は付けない（ブラウザが multipart の境界文字列を含めて設定するため）
     const options: RequestInit = {
       method,
-      headers: authorizationHeader(),
+      headers: authorizationHeader(sentToken),
       body: formData,
     };
 
@@ -167,7 +169,7 @@ export class HttpClient {
 
       if (!response.ok) {
         if (response.status === HTTP_UNAUTHORIZED) {
-          siteTokenStore.handleUnauthorized();
+          siteTokenStore.handleUnauthorized(sentToken);
         }
         let responseData: unknown;
         try {
