@@ -17,22 +17,11 @@ import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { ROLE_OPTIONS, type Role, isRole } from "../lib/adminUserRole";
 import { apiClient } from "../services/api/apiClient";
-
-/** 選べる役割。値はバックエンドの AdminUser.role の enum と一致させる */
-const ROLE_OPTIONS = [
-  { value: "editor", label: "編集者（editor）" },
-  { value: "admin", label: "管理者（admin）" },
-] as const;
-
-type Role = (typeof ROLE_OPTIONS)[number]["value"];
 
 /** 役割の初期値。API で role を省いたときの既定値と同じ editor にする */
 const DEFAULT_ROLE: Role = "editor";
-
-/** select の値が選べる役割かどうかを判定する */
-const isRole = (value: string): value is Role =>
-  ROLE_OPTIONS.some((option) => option.value === value);
 
 const UserCreate: React.FC = () => {
   const [name, setName] = useState("");
