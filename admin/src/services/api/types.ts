@@ -131,6 +131,26 @@ export interface CreateUserPayload {
   role?: string;
 }
 
+/** 管理者ユーザー一覧（GET /auth/users）の1件。パスワードは含まれない */
+export interface AdminUserListItem extends User {
+  /** 最終ログイン日時（ISO 8601）。一度もログインしていなければ null */
+  lastLogin: string | null;
+  /** 作成日時（ISO 8601） */
+  createdAt: string;
+}
+
+export interface AdminUserListResponse {
+  users: AdminUserListItem[];
+}
+
+/** 管理者ユーザーの更新内容（PUT /auth/users/:id）。password は変更するときだけ含める */
+export interface UpdateUserPayload {
+  name: string;
+  email: string;
+  role: string;
+  password?: string;
+}
+
 export interface SetupStatusResponse {
   needsSetup: boolean;
 }

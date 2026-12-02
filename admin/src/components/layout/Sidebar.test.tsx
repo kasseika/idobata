@@ -2,7 +2,7 @@
  * Sidebar のユニットテスト
  *
  * 目的: ログイン中のユーザーの役割に応じて、
- *       「ユーザー追加」へのリンクを出し分けることを検証する。
+ *       「ユーザー管理」へのリンクを出し分けることを検証する。
  */
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -43,21 +43,21 @@ describe("Sidebar", () => {
     vi.clearAllMocks();
   });
 
-  test("admin のユーザーには「ユーザー追加」のリンクが表示されること", () => {
+  test("admin のユーザーには「ユーザー管理」のリンクが表示されること", () => {
     loginAs("admin");
     renderSidebar();
 
     expect(
-      screen.getByRole("link", { name: "ユーザー追加" }).getAttribute("href")
-    ).toBe("/users/new");
+      screen.getByRole("link", { name: "ユーザー管理" }).getAttribute("href")
+    ).toBe("/users");
   });
 
-  test("editor のユーザーには「ユーザー追加」のリンクが表示されないこと", () => {
+  test("editor のユーザーには「ユーザー管理」のリンクが表示されないこと", () => {
     loginAs("editor");
     renderSidebar();
 
     // 共通のリンクは表示されている（描画自体は行われている）ことを確認する
     screen.getByRole("link", { name: "テーマ管理" });
-    expect(screen.queryByRole("link", { name: "ユーザー追加" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "ユーザー管理" })).toBeNull();
   });
 });

@@ -1,12 +1,15 @@
 /**
  * 認証コントローラー
  *
- * 目的: 管理者ユーザーの初期化・ログイン・取得・作成およびセットアップ状態確認APIを提供する。
+ * 目的: 管理者ユーザーの初期化・ログイン・取得・作成・一覧・更新・削除
+ *       およびセットアップ状態確認APIを提供する。
  */
 
 import type { Request, Response } from "express";
+import mongoose from "mongoose";
 import AdminUser from "../models/AdminUser.js";
 import authService from "../services/auth/authService.js";
+import type { IAdminUser } from "../types/index.js";
 
 const initializeAdminUser = async (req: Request, res: Response) => {
   try {
@@ -148,6 +151,175 @@ const createAdminUser = async (req: Request, res: Response) => {
   }
 };
 
+/** 管理者ユーザーの役割。AdminUser.role の enum と一致させる */
+const ADMIN_USER_ROLES: readonly IAdminUser["role"][] = ["admin", "editor"];
+
+/** リクエストの値が管理者ユーザーの役割かどうかを判定する */
+const isAdminUserRole = (value: unknown): value is IAdminUser["role"] =>
+  ADMIN_USER_ROLES.some((role) => role === value);
+
+/**
+ * admin の人数。管理者がいなくならないための判定に使う。
+ *
+ * 注意: 判定と更新の間に別のリクエストが割り込む競合までは防がない。
+ *       管理者が数人で操作する前提のため、トランザクションは使わない。
+ */
+const countAdmins = () => AdminUser.countDocuments({ role: "admin" });
+
+/**
+ * 管理者ユーザーの一覧を返す（GET /auth/users）。
+ *
+ * 作成日時の古い順に並べる。パスワード（select: false）・googleId は返さない。
+ */
+const listAdminUsers = async (_req: Request, res: Response) => {
+  try {
+    const users = await AdminUser.find().sort({ createdAt: 1 });
+
+    res.json({
+      users: users.map((user) => ({
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        lastLogin: user.lastLogin,
+        createdAt: user.createdAt,
+      })),
+    });
+  } catch (error) {
+    console.error("[AuthController] List admin users error:", error);
+    res.status(500).json({ message: "サーバーエラーが発生しました" });
+  }
+};
+
+/**
+ * 管理者ユーザーの名前・メールアドレス・役割・パスワードを更新する（PUT /auth/users/:id）。
+ *
+ * - password は空でない文字列が送られたときだけ変更する
+ * - パスワードのハッシュ化は AdminUser の pre("save") フックで行うため、
+ *   更新クエリ（findByIdAndUpdate 等）ではなく save() で保存する
+ * - 自分自身の降格と、最後の admin の降格は 400 で拒否する
+ */
+const updateAdminUser = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { name, email, role, password } = req.body;
+
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      typeof email !== "string" ||
+      !email.trim()
+    ) {
+      return res.status(400).json({
+        message: "名前とメールアドレスは必須です",
+      });
+    }
+    if (!isAdminUserRole(role)) {
+      return res.status(400).json({
+        message: "役割は admin または editor を指定してください",
+      });
+    }
+    if (password !== undefined && typeof password !== "string") {
+      return res.status(400).json({
+        message: "パスワードは文字列で指定してください",
+      });
+    }
+
+    // 不正な形式の ID は findById が CastError を投げるため、存在しないユーザーと同じく 404 にする
+    const user = mongoose.isValidObjectId(id)
+      ? await AdminUser.findById(id)
+      : null;
+    if (!user) {
+      return res.status(404).json({ message: "ユーザーが見つかりません" });
+    }
+
+    // メールアドレスはスキーマで小文字化・前後の空白除去されるため、重複判定も同じ形にそろえる
+    const normalizedEmail = email.trim().toLowerCase();
+    const duplicateUser = await AdminUser.findOne({
+      email: normalizedEmail,
+      _id: { $ne: user._id },
+    });
+    if (duplicateUser) {
+      return res.status(400).json({
+        message: "このメールアドレスは既に使用されています",
+      });
+    }
+
+    const isDemotingAdmin = user.role === "admin" && role === "editor";
+    if (isDemotingAdmin) {
+      if (String(user._id) === String(req.user?.id)) {
+        return res.status(400).json({
+          message: "自分自身の役割は変更できません",
+        });
+      }
+      if ((await countAdmins()) <= 1) {
+        return res.status(400).json({
+          message: "最後の管理者（admin）は editor に変更できません",
+        });
+      }
+    }
+
+    user.name = name.trim();
+    user.email = normalizedEmail;
+    user.role = role;
+    if (password) {
+      user.password = password;
+    }
+    await user.save();
+
+    res.json({
+      message: "管理者ユーザーを更新しました",
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    console.error("[AuthController] Update admin user error:", error);
+    res.status(500).json({ message: "サーバーエラーが発生しました" });
+  }
+};
+
+/**
+ * 管理者ユーザーを削除する（DELETE /auth/users/:id）。
+ *
+ * - 自分自身と、最後の admin は 400 で拒否する
+ * - protect はリクエストのたびに DB からユーザーを読み直すため、
+ *   削除したユーザーの発行済みトークンはすぐに使えなくなる
+ * - PipelineConfigChangeLog.changedBy の参照は履歴として残す（表示する画面がないため）
+ */
+const deleteAdminUser = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    if (id === String(req.user?.id)) {
+      return res.status(400).json({ message: "自分自身は削除できません" });
+    }
+
+    const user = mongoose.isValidObjectId(id)
+      ? await AdminUser.findById(id)
+      : null;
+    if (!user) {
+      return res.status(404).json({ message: "ユーザーが見つかりません" });
+    }
+
+    if (user.role === "admin" && (await countAdmins()) <= 1) {
+      return res.status(400).json({
+        message: "最後の管理者（admin）は削除できません",
+      });
+    }
+
+    await user.deleteOne();
+
+    res.json({ message: "管理者ユーザーを削除しました" });
+  } catch (error) {
+    console.error("[AuthController] Delete admin user error:", error);
+    res.status(500).json({ message: "サーバーエラーが発生しました" });
+  }
+};
+
 const getSetupStatus = async (req: Request, res: Response) => {
   try {
     const adminExists = await AdminUser.exists({});
@@ -162,6 +334,9 @@ export {
   login,
   getCurrentUser,
   createAdminUser,
+  listAdminUsers,
+  updateAdminUser,
+  deleteAdminUser,
   initializeAdminUser,
   getSetupStatus,
 };

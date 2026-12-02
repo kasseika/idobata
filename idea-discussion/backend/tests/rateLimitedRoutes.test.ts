@@ -46,7 +46,10 @@ const respondOk = vi.hoisted(
 
 vi.mock("../controllers/authController.js", () => ({
   createAdminUser: respondOk(),
+  deleteAdminUser: respondOk(),
   getCurrentUser: respondOk(),
+  listAdminUsers: respondOk(),
+  updateAdminUser: respondOk(),
   getSetupStatus: respondOk(),
   initializeAdminUser: vi.fn((_req, res) => {
     res.status(403).json({ message: "管理者はすでに作成されています" });

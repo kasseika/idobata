@@ -18,6 +18,8 @@ import ThemeEmbedding from "./pages/ThemeEmbedding";
 import ThemeList from "./pages/ThemeList";
 import ThemeVectorSearch from "./pages/ThemeVectorSearch";
 import UserCreate from "./pages/UserCreate";
+import UserEdit from "./pages/UserEdit";
+import UserList from "./pages/UserList";
 
 const App: React.FC = () => {
   return (
@@ -69,10 +71,26 @@ const App: React.FC = () => {
                           element={<SystemConfigEdit />}
                         />
                         <Route
+                          path="/users"
+                          element={
+                            <ProtectedRoute requireAdmin>
+                              <UserList />
+                            </ProtectedRoute>
+                          }
+                        />
+                        <Route
                           path="/users/new"
                           element={
                             <ProtectedRoute requireAdmin>
                               <UserCreate />
+                            </ProtectedRoute>
+                          }
+                        />
+                        <Route
+                          path="/users/:id/edit"
+                          element={
+                            <ProtectedRoute requireAdmin>
+                              <UserEdit />
                             </ProtectedRoute>
                           }
                         />

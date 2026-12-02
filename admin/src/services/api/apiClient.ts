@@ -1,6 +1,7 @@
 import { type Result, err, ok } from "neverthrow";
 import { ApiError, ApiErrorType } from "./apiError";
 import type {
+  AdminUserListResponse,
   ChatThreadDetail,
   ChatThreadListResponse,
   ClusteringParams,
@@ -22,6 +23,7 @@ import type {
   UpdateSiteConfigPayload,
   UpdateSystemConfigPayload,
   UpdateThemePayload,
+  UpdateUserPayload,
   UserResponse,
   VectorSearchParams,
   VectorSearchResult,
@@ -167,6 +169,26 @@ export class ApiClient {
     return this.request<UserResponse>("/auth/users", {
       method: "POST",
       body: JSON.stringify(userData),
+    });
+  }
+
+  async getUsers(): Promise<ApiResult<AdminUserListResponse>> {
+    return this.request<AdminUserListResponse>("/auth/users");
+  }
+
+  async updateUser(
+    id: string,
+    userData: UpdateUserPayload
+  ): Promise<ApiResult<UserResponse>> {
+    return this.request<UserResponse>(`/auth/users/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(userData),
+    });
+  }
+
+  async deleteUser(id: string): Promise<ApiResult<{ message: string }>> {
+    return this.request<{ message: string }>(`/auth/users/${id}`, {
+      method: "DELETE",
     });
   }
 

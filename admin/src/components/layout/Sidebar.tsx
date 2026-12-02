@@ -9,9 +9,10 @@ const Sidebar: React.FC = () => {
     { to: "/themes", label: "テーマ管理", exact: false },
     { to: "/siteConfig/edit", label: "サイト設定", exact: true },
     { to: "/systemConfig/edit", label: "システム設定", exact: true },
-    // ユーザーの追加は API 側でも admin に限られるため、admin にだけ表示する
+    // ユーザーの一覧・追加・編集・削除は API 側でも admin に限られるため、admin にだけ表示する。
+    // 追加・編集画面（/users/new・/users/:id/edit）でも選択中に見えるよう、前方一致にする
     ...(user?.role === "admin"
-      ? [{ to: "/users/new", label: "ユーザー追加", exact: true }]
+      ? [{ to: "/users", label: "ユーザー管理", exact: false }]
       : []),
   ];
 
