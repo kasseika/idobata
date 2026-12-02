@@ -159,12 +159,28 @@ const isAdminUserRole = (value: unknown): value is IAdminUser["role"] =>
   ADMIN_USER_ROLES.some((role) => role === value);
 
 /**
- * admin の人数。管理者がいなくならないための判定に使う。
+ * admin を editor に降格する。降格によって admin が1人もいなくなる場合は元に戻し、false を返す。
  *
- * 注意: 判定と更新の間に別のリクエストが割り込む競合までは防がない。
- *       管理者が数人で操作する前提のため、トランザクションは使わない。
+ * 降格（PUT）と削除（DELETE、admin は降格してから削除する）の両方で使う。
+ * 「先に数えてから書き込む」と、admin 2人が同時に互いを削除・降格したときに
+ * 両方の判定が通って admin がいなくなる。そのため「先に降格してから数え、0人なら戻す」順にする。
+ * 同時に実行された各リクエストは、自分の降格が反映された後に数えるため、
+ * 最後に数えたリクエストは必ず0人を検出して戻す（両方が戻すこともある）。
+ *
+ * 注意: トランザクションは使わない（ローカルの MongoDB は単体構成で、トランザクションを使えないため）。
+ *       降格から戻すまでの短い間は、admin が0人に見えることがある。
  */
-const countAdmins = () => AdminUser.countDocuments({ role: "admin" });
+const demoteAdminKeepingAtLeastOne = async (
+  userId: IAdminUser["_id"]
+): Promise<boolean> => {
+  await AdminUser.updateOne({ _id: userId }, { role: "editor" });
+  const remainingAdmins = await AdminUser.countDocuments({ role: "admin" });
+  if (remainingAdmins === 0) {
+    await AdminUser.updateOne({ _id: userId }, { role: "admin" });
+    return false;
+  }
+  return true;
+};
 
 /**
  * 管理者ユーザーの一覧を返す（GET /auth/users）。
@@ -252,7 +268,7 @@ const updateAdminUser = async (req: Request, res: Response) => {
           message: "自分自身の役割は変更できません",
         });
       }
-      if ((await countAdmins()) <= 1) {
+      if (!(await demoteAdminKeepingAtLeastOne(user._id))) {
         return res.status(400).json({
           message: "最後の管理者（admin）は editor に変更できません",
         });
@@ -294,10 +310,6 @@ const deleteAdminUser = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
 
-    if (id === String(req.user?.id)) {
-      return res.status(400).json({ message: "自分自身は削除できません" });
-    }
-
     const user = mongoose.isValidObjectId(id)
       ? await AdminUser.findById(id)
       : null;
@@ -305,7 +317,15 @@ const deleteAdminUser = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "ユーザーが見つかりません" });
     }
 
-    if (user.role === "admin" && (await countAdmins()) <= 1) {
+    // URL の ID は大文字の16進数でも同じユーザーを指すため、取得したユーザーの ID で比べる
+    if (String(user._id) === String(req.user?.id)) {
+      return res.status(400).json({ message: "自分自身は削除できません" });
+    }
+
+    if (
+      user.role === "admin" &&
+      !(await demoteAdminKeepingAtLeastOne(user._id))
+    ) {
       return res.status(400).json({
         message: "最後の管理者（admin）は削除できません",
       });

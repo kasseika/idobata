@@ -26,11 +26,12 @@ type StoredUser = {
 const fixtures = vi.hoisted(() => ({
   // トークンは Authorization ヘッダに載せるため ASCII にする
   tokenToUserId: {
-    "token-of-office-admin": "650000000000000000000010",
+    "token-of-office-admin": "6500000000000000000000aa",
     "token-of-second-admin": "650000000000000000000011",
     "token-of-editor": "650000000000000000000012",
   } as Record<string, string>,
-  officeAdminId: "650000000000000000000010",
+  // 大文字・小文字の違う ID でも同じユーザーと判定されることを確かめるため、英字を含める
+  officeAdminId: "6500000000000000000000aa",
   secondAdminId: "650000000000000000000011",
   editorId: "650000000000000000000012",
   missingUserId: "650000000000000000000099",
@@ -68,8 +69,9 @@ const store = vi.hoisted(() => {
   };
 
   const model = {
+    // 実物の findById は ID を ObjectId に変換するため、大文字の16進数も同じユーザーを指す
     findById: vi.fn(async (id: unknown) => {
-      const found = state.users.find((u) => u._id === String(id));
+      const found = state.users.find((u) => u._id === String(id).toLowerCase());
       return found ? toDocument(found) : null;
     }),
     find: vi.fn(() => ({
@@ -87,6 +89,15 @@ const store = vi.hoisted(() => {
             (filter._id === undefined || u._id !== String(filter._id.$ne))
         );
         return found ? toDocument(found) : null;
+      }
+    ),
+    updateOne: vi.fn(
+      async (
+        filter: { _id: unknown },
+        update: { role: StoredUser["role"] }
+      ) => {
+        const found = state.users.find((u) => u._id === String(filter._id));
+        if (found) found.role = update.role;
       }
     ),
     countDocuments: vi.fn(
@@ -151,13 +162,53 @@ const seedUsers = () => {
 };
 
 const asOfficeAdmin = { Authorization: "Bearer token-of-office-admin" };
+const asSecondAdmin = { Authorization: "Bearer token-of-second-admin" };
 const asEditor = { Authorization: "Bearer token-of-editor" };
 
 const findStored = (id: string) => store.state.users.find((u) => u._id === id);
 
+/**
+ * 2つ目のリクエストが admin を数える地点に来るのを待たずに先へ進む時間（ミリ秒）。
+ * 先に書き込まれた降格のせいで、もう一方が認証で 403 になり数える地点に来ない場合に使う。
+ */
+const SECOND_REQUEST_WAIT_MS = 100;
+
+/**
+ * 2つのリクエストが両方とも admin を数える地点に来るまで待ってから、数えた結果を返すようにする。
+ * 「両方が数え終わってから両方が書き込む」という、判定と更新の間の競合を確実に再現するために使う。
+ * 2つ目が来ない場合（もう一方が認証で拒否された場合）は、一定時間で待ち合わせをやめる。
+ */
+const waitForBothRequestsBeforeCounting = () => {
+  let arrived = 0;
+  let releaseBoth: () => void = () => {};
+  const bothArrived = new Promise<void>((resolve) => {
+    releaseBoth = resolve;
+  });
+  const countAfterBothArrive = async (filter: { role?: string } = {}) => {
+    arrived += 1;
+    if (arrived === 1) setTimeout(releaseBoth, SECOND_REQUEST_WAIT_MS);
+    if (arrived === 2) releaseBoth();
+    await bothArrived;
+    return store.state.users.filter(
+      (u) => filter.role === undefined || u.role === filter.role
+    ).length;
+  };
+  // 2リクエスト分だけ差し替える（後続のテストに待ち合わせを残さないため Once を使う）
+  store.model.countDocuments
+    .mockImplementationOnce(countAfterBothArrive)
+    .mockImplementationOnce(countAfterBothArrive);
+};
+
+/** 現在の admin の人数 */
+const countStoredAdmins = () =>
+  store.state.users.filter((u) => u.role === "admin").length;
+
 describe("管理者ユーザーの管理 API", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks は mockImplementationOnce の未使用分を消さないため、
+    // 待ち合わせ（waitForBothRequestsBeforeCounting）が次のテストに漏れないよう元の実装に戻す
+    store.model.countDocuments.mockReset();
     seedUsers();
   });
 
@@ -341,25 +392,41 @@ describe("管理者ユーザーの管理 API", () => {
       expect(findStored(fixtures.officeAdminId)?.role).toBe("admin");
     });
 
-    test("最後の1人の admin を editor に変更しようとすると 400 を返すこと", async () => {
-      // 前提: 操作者の田中さん自身が admin のため、通常は admin が2人以上いる。
-      //       別の画面で田中さんが同時に降格された等で、admin の数が1と数えられる状況を作る
-      store.model.countDocuments.mockResolvedValueOnce(1);
+    test("admin 2人が同時に互いを editor に変更しても、admin が1人以上残ること", async () => {
+      // 前提: 田中さんと佐藤さんが、別々の画面で同時に相手を editor に変更する。
+      //       どちらも「admin は2人いる」と判定してから書き込むと、admin がいなくなってしまう
+      waitForBothRequestsBeforeCounting();
 
-      const response = await request(app)
-        .put(`/api/auth/users/${fixtures.secondAdminId}`)
-        .set(asOfficeAdmin)
-        .send({
-          name: "人事部 佐藤",
-          email: "sato@example.com",
-          role: "editor",
-        });
+      const [byTanaka, bySato] = await Promise.all([
+        request(app)
+          .put(`/api/auth/users/${fixtures.secondAdminId}`)
+          .set(asOfficeAdmin)
+          .send({
+            name: "人事部 佐藤",
+            email: "sato@example.com",
+            role: "editor",
+          }),
+        request(app)
+          .put(`/api/auth/users/${fixtures.officeAdminId}`)
+          .set(asSecondAdmin)
+          .send({
+            name: "研修事務局 田中",
+            email: "tanaka@example.com",
+            role: "editor",
+          }),
+      ]);
 
-      expect(response.status).toBe(400);
-      expect(response.body.message).toBe(
-        "最後の管理者（admin）は editor に変更できません"
-      );
-      expect(findStored(fixtures.secondAdminId)?.role).toBe("admin");
+      expect(countStoredAdmins()).toBeGreaterThanOrEqual(1);
+      // 最後の admin を守るために拒否されたリクエストは、その理由を返す。
+      // （相手に先に降格・削除された側は、認証の時点で 403・401 になることもある）
+      for (const response of [byTanaka, bySato].filter(
+        (r) => r.status === 400
+      )) {
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe(
+          "最後の管理者（admin）は editor に変更できません"
+        );
+      }
     });
 
     test("admin が2人以上いれば、ほかの admin を editor に変更できること", async () => {
@@ -433,20 +500,42 @@ describe("管理者ユーザーの管理 API", () => {
       expect(findStored(fixtures.officeAdminId)).toBeDefined();
     });
 
-    test("最後の1人の admin は削除できず 400 を返すこと", async () => {
-      // 前提: 操作者の田中さん自身が admin のため、通常は admin が2人以上いる。
-      //       別の画面で田中さんが同時に降格された等で、admin の数が1と数えられる状況を作る
-      store.model.countDocuments.mockResolvedValueOnce(1);
+    test("admin 2人が同時に互いを削除しても、admin が1人以上残ること", async () => {
+      // 前提: 田中さんと佐藤さんが、別々の画面で同時に相手を削除する。
+      //       どちらも「admin は2人いる」と判定してから削除すると、admin がいなくなってしまう
+      waitForBothRequestsBeforeCounting();
 
+      const [byTanaka, bySato] = await Promise.all([
+        request(app)
+          .delete(`/api/auth/users/${fixtures.secondAdminId}`)
+          .set(asOfficeAdmin),
+        request(app)
+          .delete(`/api/auth/users/${fixtures.officeAdminId}`)
+          .set(asSecondAdmin),
+      ]);
+
+      expect(countStoredAdmins()).toBeGreaterThanOrEqual(1);
+      // 最後の admin を守るために拒否されたリクエストは、その理由を返す。
+      // （相手に先に降格・削除された側は、認証の時点で 403・401 になることもある）
+      for (const response of [byTanaka, bySato].filter(
+        (r) => r.status === 400
+      )) {
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe(
+          "最後の管理者（admin）は削除できません"
+        );
+      }
+    });
+
+    test("自分の ID を大文字で指定しても、自分自身は削除できないこと", async () => {
+      // 前提: ObjectId は大文字・小文字を区別せずに同じユーザーを指す
       const response = await request(app)
-        .delete(`/api/auth/users/${fixtures.secondAdminId}`)
+        .delete(`/api/auth/users/${fixtures.officeAdminId.toUpperCase()}`)
         .set(asOfficeAdmin);
 
       expect(response.status).toBe(400);
-      expect(response.body.message).toBe(
-        "最後の管理者（admin）は削除できません"
-      );
-      expect(findStored(fixtures.secondAdminId)).toBeDefined();
+      expect(response.body.message).toBe("自分自身は削除できません");
+      expect(findStored(fixtures.officeAdminId)).toBeDefined();
     });
 
     test("admin が2人以上いれば、ほかの admin を削除できること", async () => {

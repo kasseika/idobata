@@ -42,8 +42,18 @@ const UserEdit: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
+    // URL の id だけが変わった場合（戻る・進む等）も前のユーザーの入力が残らないよう、フォームを初期状態に戻す
+    setLoadState({ kind: "loading" });
+    setPassword("");
+    setError("");
+    setSuccessMessage("");
+
+    // 前の id の読み込みが後から終わっても、今の id の値を上書きしないようにする
+    let isCurrent = true;
+
     const fetchUser = async () => {
       const result = await apiClient.getUsers();
+      if (!isCurrent) return;
       if (!result.isOk()) {
         setLoadState({
           kind: "failed",
@@ -74,6 +84,10 @@ const UserEdit: React.FC = () => {
       setLoadState({ kind: "loaded" });
     };
     void fetchUser();
+
+    return () => {
+      isCurrent = false;
+    };
   }, [id]);
 
   const handleSubmit = async (e: React.FormEvent) => {

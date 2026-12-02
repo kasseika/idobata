@@ -31,7 +31,9 @@ import type { AdminUserListItem } from "../services/api/types";
 
 /** 日時を日本時間の表示形式にする。未ログイン（null）はその旨を返す */
 const formatDateTime = (value: string | null) =>
-  value ? new Date(value).toLocaleString("ja-JP") : "未ログイン";
+  value
+    ? new Date(value).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })
+    : "未ログイン";
 
 const UserList: React.FC = () => {
   const [users, setUsers] = useState<AdminUserListItem[]>([]);

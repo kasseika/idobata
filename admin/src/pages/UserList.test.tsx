@@ -103,6 +103,8 @@ describe("UserList ページ", () => {
     within(editorRow).getByText("編集者（editor）");
     // 一度もログインしていないユーザーは、その旨を表示する
     within(editorRow).getByText("未ログイン");
+    // 最終ログイン日時は、ブラウザのタイムゾーンによらず日本時間で表示する（09:00 UTC = 18:00 JST）
+    within(adminRow).getByText("2026/11/30 18:00:00");
   });
 
   test("各行の編集リンクが、そのユーザーの編集画面を指していること", async () => {
