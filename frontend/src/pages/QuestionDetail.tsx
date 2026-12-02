@@ -198,6 +198,14 @@ const QuestionDetail = () => {
               participantCount={questionDetail?.participantCount || 0}
               dialogueCount={questionDetail?.dialogueCount || 0}
               questionId={qId}
+              // 重要論点の文に反応して、その論点のスレッドで対話を始める（issue #177）
+              onReact={(reaction: OpinionReaction) =>
+                startChatFromOpinion(
+                  { type: "question", id: questionData.id, reaction },
+                  questionData.question
+                )
+              }
+              reactionDisabled={isCommentDisabled || !chatManager}
             />
           </div>
 

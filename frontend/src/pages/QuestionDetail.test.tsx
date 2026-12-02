@@ -8,6 +8,7 @@
  *       （作り直すと、スレッドの購読が外れ、チャットの状態が初期化されるため）。
  *       さらに、意見カードの反応やコメント画面からの移動で、その意見を起点に対話を始めることを検証する（issue #177）。
  *       自分の意見（isMine）のカードには反応ボタンを出さないことも検証する。
+ *       重要論点の文への反応で、その論点を起点に対話を始めることも検証する。
  * 前提: 詳細の取得（useQuestionDetail）・テーマの取得・認証・Socket.IO・チャットの管理はモックする。
  *       参加者の userId は、チャットを作るテストでだけ設定する。
  *       レポートなど、この検証に関係しない子コンポーネントは空の部品に置き換える。
@@ -75,8 +76,14 @@ vi.mock("../components/question/OpinionSummaryContent", () => ({
   default: () => null,
 }));
 vi.mock("../components/question/ReportCard", () => ({ default: () => null }));
+// 見出し部分は、受け取った重要論点の文への反応（onReact）を押せるボタンだけを描画する
 vi.mock("../components/question/ThemePromptSection", () => ({
-  default: () => null,
+  default: (props: { onReact?: (reaction: "agree" | "differ") => void }) =>
+    props.onReact ? (
+      <button type="button" onClick={() => props.onReact?.("agree")}>
+        重要論点に反応する
+      </button>
+    ) : null,
 }));
 
 import { MockProvider } from "../contexts/MockContext";
@@ -238,6 +245,26 @@ describe("QuestionDetail のほかの人の意見", () => {
     expect(mocks.startFromOpinion).toHaveBeenCalledWith(
       { type: "problem", id: "problem-0", reaction: "agree" },
       "会議が長引いて結論が出ない"
+    );
+  });
+
+  it("重要論点の文に反応すると、その論点を起点に対話を始めること", () => {
+    mocks.userId = "uuid-営業部の佐藤さんの端末";
+    mocks.startFromOpinion.mockReset();
+    mocks.questionDetail = buildDetail([]);
+    renderPage();
+    const button = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "重要論点に反応する"
+    );
+    if (!button) throw new Error("重要論点への反応ボタンが描画されていません");
+
+    act(() => {
+      button.click();
+    });
+
+    expect(mocks.startFromOpinion).toHaveBeenCalledWith(
+      { type: "question", id: QUESTION_ID, reaction: "agree" },
+      "定例会議の時間をどう短くするか"
     );
   });
 

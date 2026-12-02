@@ -329,11 +329,13 @@ describe("テーマ詳細の「その他の意見」（GET /themes/:themeId/deta
     createdAt: new Date("2026-11-10T09:00:00+09:00"),
     groups: [
       {
+        _id: "650000000000000000000311",
         summary:
           "会議の資料が直前に届き、準備の時間が足りないという意見があります。",
         problemIds: ["650000000000000000000011", "650000000000000000000012"],
       },
       {
+        _id: "650000000000000000000312",
         summary: "社内の問い合わせ窓口が分かりにくいという意見があります。",
         problemIds: ["650000000000000000000013"],
       },
@@ -357,7 +359,7 @@ describe("テーマ詳細の「その他の意見」（GET /themes/:themeId/deta
     ["k が有効なテーマ", themes.training],
     ["k が無効なテーマ", themes.open],
   ])(
-    "%sでは、最新の「その他の意見」の要約を返し、課題の ID を返さないこと",
+    "%sでは、最新の「その他の意見」の要約とグループの ID を返し、課題の ID を返さないこと",
     async (_label, theme) => {
       setUpThemeDetail(theme, otherOpinionsDoc);
       const { req, res, json } = createReqRes({ themeId: theme._id });
@@ -371,12 +373,15 @@ describe("テーマ詳細の「その他の意見」（GET /themes/:themeId/deta
       const body = json.mock.calls[0][0];
       expect(body.otherOpinions).toEqual({
         createdAt: otherOpinionsDoc.createdAt,
+        // グループの ID は、参加者が要約を起点に対話を始めるときに送る（issue #177）
         groups: [
           {
+            _id: "650000000000000000000311",
             summary:
               "会議の資料が直前に届き、準備の時間が足りないという意見があります。",
           },
           {
+            _id: "650000000000000000000312",
             summary: "社内の問い合わせ窓口が分かりにくいという意見があります。",
           },
         ],

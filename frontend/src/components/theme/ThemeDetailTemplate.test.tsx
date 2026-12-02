@@ -5,6 +5,7 @@
  *       その意見（種類・ID・反応）と意見の文をページへ渡すことを検証する。
  *       コメントを受け付けないテーマ（disabled）では、反応ボタンを押せないことも検証する。
  *       参加者自身の意見（isMine）のカードには、反応ボタンを出さないことも検証する。
+ *       「その他の意見」の要約への反応でも、チャットを開き、グループを起点として渡すことを検証する。
  * 前提: チャット（FloatingChat）は、open の呼び出しだけを観測できる部品に置き換える。
  *       処理の透明性の欄など、この検証に関係しない部品は空の部品に置き換える。
  */
@@ -156,6 +157,36 @@ describe("ThemeDetailTemplate の寄せられた意見", () => {
     expect(agreeButtons).toHaveLength(1);
     expect(container.textContent).toContain(
       "チョコレートの量が年々減っている気がする。"
+    );
+  });
+
+  it("「その他の意見」の要約に反応すると、チャットを開き、グループを起点として渡すこと", async () => {
+    const onReactToOpinion = vi.fn();
+    // 前提: 最低人数 k が有効なテーマなどで、「寄せられた意見」がなく「その他の意見」だけがある
+    await renderTemplate({
+      onReactToOpinion,
+      issues: [],
+      solutions: [],
+      otherOpinionGroups: [
+        {
+          id: "650000000000000000000311",
+          summary: "在宅勤務の日は成果を伝えにくいという意見があります。",
+        },
+      ],
+    });
+
+    await act(async () => {
+      findButton("自分の場合は少し違う").click();
+    });
+
+    expect(mocks.openChat).toHaveBeenCalled();
+    expect(onReactToOpinion).toHaveBeenCalledWith(
+      {
+        type: "otherOpinion",
+        id: "650000000000000000000311",
+        reaction: "differ",
+      },
+      "在宅勤務の日は成果を伝えにくいという意見があります。"
     );
   });
 });

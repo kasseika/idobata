@@ -482,7 +482,7 @@ describe("validateExportData: 起点の意見への参照（issue #177）", () =
   /** 佐藤さんが鈴木さんの課題（p_001）に反応して始め、課題（p_002）が抽出されたデータ */
   const createOriginData = (
     originExportId: string,
-    originType: "problem" | "solution" = "problem"
+    originType: "problem" | "solution" | "question" | "otherOpinion" = "problem"
   ): ThemeExportData => ({
     ...createMinimalExportData(),
     chatThreads: [
@@ -551,6 +551,78 @@ describe("validateExportData: 起点の意見への参照（issue #177）", () =
   test("起点の種類と参照先の種類が合わない場合は err を返す", () => {
     // 準備: 種類は解決策なのに、課題の _exportId を指している
     const result = validateExportData(createOriginData("p_001", "solution"));
+
+    expect(result.isErr()).toBe(true);
+  });
+
+  /** 重要論点（q_001）と「その他の意見」のグループ（oog_001）も持つデータ */
+  const createAggregateOriginData = (
+    originExportId: string,
+    originType: "question" | "otherOpinion"
+  ): ThemeExportData => ({
+    ...createOriginData(originExportId, originType),
+    sharpQuestions: [
+      {
+        _exportId: "q_001",
+        _originalId: "507f1f77bcf86cd799439014",
+        questionText: "評価への納得感を高めるにはどうすればよいか？",
+        tagLine: null,
+        tags: [],
+        sourceProblemIds: [],
+        createdAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+    otherOpinions: [
+      {
+        _exportId: "oo_001",
+        _originalId: "507f1f77bcf86cd799439020",
+        groups: [
+          {
+            _exportId: "oog_001",
+            _originalId: "507f1f77bcf86cd799439021",
+            summary: "在宅勤務の日は成果を伝えにくいという意見",
+            problemIds: ["p_001"],
+          },
+        ],
+        version: 1,
+        createdAt: "2026-01-03T00:00:00.000Z",
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      },
+    ],
+  });
+
+  test("起点が存在する重要論点を指していれば ok を返す", () => {
+    const result = validateExportData(
+      createAggregateOriginData("q_001", "question")
+    );
+
+    expect(result.isOk()).toBe(true);
+  });
+
+  test("起点が存在する「その他の意見」のグループを指していれば ok を返す", () => {
+    const result = validateExportData(
+      createAggregateOriginData("oog_001", "otherOpinion")
+    );
+
+    expect(result.isOk()).toBe(true);
+  });
+
+  test("起点が存在しない「その他の意見」のグループを指している場合は err を返す", () => {
+    const result = validateExportData(
+      createAggregateOriginData("oog_999", "otherOpinion")
+    );
+
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error.message).toContain("oog_999");
+    }
+  });
+
+  test("種類が重要論点なのに課題を指している場合は err を返す", () => {
+    const result = validateExportData(
+      createAggregateOriginData("p_001", "question")
+    );
 
     expect(result.isErr()).toBe(true);
   });

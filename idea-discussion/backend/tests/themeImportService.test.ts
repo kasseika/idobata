@@ -618,3 +618,71 @@ describe("importThemeData: その他の意見", () => {
     expect(OtherOpinions.insertMany).not.toHaveBeenCalled();
   });
 });
+
+describe("importThemeData: 「その他の意見」を起点にした発言", () => {
+  test("発言の起点が、インポートで振り直した「その他の意見」のグループの ObjectID に付け替えられる", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+    const exportData: ThemeExportData = {
+      ...createMinimalExportData(),
+      chatThreads: [
+        {
+          _exportId: "ct_001",
+          _originalId: "507f1f77bcf86cd799439011",
+          userId: "uuid-営業部の佐藤さんの端末",
+          messages: [
+            {
+              role: "user",
+              content: "自分の場合は少し違う",
+              timestamp: "2026-01-04T10:00:00.000Z",
+              origin: {
+                type: "otherOpinion",
+                id: "oog_001",
+                reaction: "differ",
+              },
+            },
+          ],
+          extractedProblemIds: [],
+          extractedSolutionIds: [],
+          sessionId: null,
+          questionId: null,
+          createdAt: "2026-01-04T10:00:00.000Z",
+          updatedAt: "2026-01-04T10:00:00.000Z",
+        },
+      ],
+      otherOpinions: [
+        {
+          _exportId: "oo_001",
+          _originalId: "507f1f77bcf86cd799439020",
+          groups: [
+            {
+              _exportId: "oog_001",
+              _originalId: "507f1f77bcf86cd799439021",
+              summary: "在宅勤務の日は成果を伝えにくいという意見",
+              problemIds: [],
+            },
+          ],
+          version: 1,
+          createdAt: "2026-01-03T00:00:00.000Z",
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        },
+      ],
+    };
+
+    const result = await importThemeData(exportData);
+
+    expect(result.isOk()).toBe(true);
+    const [insertedThread] = (ChatThread.insertMany as ReturnType<typeof vi.fn>)
+      .mock.calls[0][0];
+    const [insertedOtherOpinions] = (
+      OtherOpinions.insertMany as ReturnType<typeof vi.fn>
+    ).mock.calls[0][0];
+    expect(insertedThread.messages[0].origin.type).toBe("otherOpinion");
+    expect(insertedThread.messages[0].origin.id.toString()).toBe(
+      insertedOtherOpinions.groups[0]._id.toString()
+    );
+  });
+});

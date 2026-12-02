@@ -1,6 +1,7 @@
 import {
   OPINION_REACTION_LABELS,
   type OpinionOrigin,
+  formatOriginNotice,
 } from "../../lib/opinionReaction";
 import { apiClient } from "../../services/api/apiClient";
 import type { HttpResult } from "../../services/api/httpClient";
@@ -115,7 +116,7 @@ export class ThemeDetailChatManager {
     this.subscribeToExtraction();
 
     const notification = new SystemNotification(
-      `「${opinionText}」という意見を起点に話します。`
+      formatOriginNotice(origin.type, opinionText)
     );
     this.messages.push(notification);
     this.onNewMessage?.(notification);

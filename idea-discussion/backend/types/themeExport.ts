@@ -15,6 +15,7 @@
  */
 
 import { type Result, err, ok } from "neverthrow";
+import type { OpinionOriginType } from "./index.js";
 
 /** サポートされているエクスポートバージョン一覧 */
 export const SUPPORTED_EXPORT_VERSIONS = ["1.0.0"] as const;
@@ -43,11 +44,12 @@ export interface ExportTheme {
 /**
  * エクスポートされた起点の意見への参照（issue #177）
  *
- * 注意: id は type に応じた課題（problem）または解決策（solution）の _exportId。
+ * 注意: id は type に応じた _exportId。課題（problem）・解決策（solution）・重要論点（question）・
+ *       「その他の意見」のグループ（otherOpinion）のいずれかを指す。
  *       この項目の追加前にエクスポートしたファイルとの互換のため、参照を持つ側では任意項目とする。
  */
 interface ExportOpinionOriginRef {
-  type: "problem" | "solution";
+  type: OpinionOriginType;
   id: string;
 }
 
@@ -499,7 +501,7 @@ export function validateExportData(
  *   - importedItem.extractedSolutionIds -> solutions
  *   - problem.sourceOriginId -> chatThreads | importedItems
  *   - chatThread.messages[].origin.id / problem.originOpinion.id / solution.originOpinion.id
- *       -> problems | solutions（origin の type に応じて）
+ *       -> problems | solutions | sharpQuestions | otherOpinions[].groups（origin の type に応じて）
  *   - solution.sourceOriginId -> chatThreads | importedItems
  *   - sharpQuestion.sourceProblemIds -> problems
  *   - policyDraft.questionId -> sharpQuestions
@@ -528,6 +530,9 @@ function validateReferences(
   const sharpQuestionIds = new Set(data.sharpQuestions.map((q) => q._exportId));
   const policyDraftIds = new Set(data.policyDrafts.map((pd) => pd._exportId));
   const sourceOriginIds = new Set([...chatThreadIds, ...importedItemIds]);
+  const otherOpinionGroupIds = new Set(
+    data.otherOpinions.flatMap((oo) => oo.groups.map((g) => g._exportId))
+  );
 
   /** 指定された _exportId が指定のセットに存在するか検証するヘルパー */
   function checkRef(
@@ -559,6 +564,10 @@ function validateReferences(
         return checkRef(origin.id, problemIds, context);
       case "solution":
         return checkRef(origin.id, solutionIds, context);
+      case "question":
+        return checkRef(origin.id, sharpQuestionIds, context);
+      case "otherOpinion":
+        return checkRef(origin.id, otherOpinionGroupIds, context);
       default:
         return err(
           new ExportValidationError(
