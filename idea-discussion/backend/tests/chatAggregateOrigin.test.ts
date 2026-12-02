@@ -7,7 +7,8 @@
  *       - 重要論点を起点にした送信は、その論点のスレッドに送る。別の論点のスレッドに送られたら拒否する
  *       - k が有効なテーマでは、k を満たさず参加者に見えていない重要論点を起点にさせない
  *       - 「その他の意見」は、最新の版のグループだけを起点にできる
- *       - 後続の発言でも、起点の文を AI に渡し続ける（k が有効なテーマでも、集約したものは渡してよい）
+ *       - 後続の発言でも、起点の文を AI に渡し続ける（k が有効なテーマでも、集約したものは渡してよい）。
+ *         起点にした後で「その他の意見」の新しい版が作られ、そのグループが無くなっても、過去の版の要約を渡し続ける
  * 前提: 観測するのは、HTTP ステータス、保存されたスレッドの発言、モックした LLM（callLLM）が受け取るメッセージである。
  */
 import type { Request, Response } from "express";
@@ -115,6 +116,35 @@ const mockQuestions = (
   })) as never);
 };
 
+/**
+ * 「その他の意見」の版を登録し、findOne の検索条件に応じて返す
+ * - groups._id を指定した検索: そのグループを含む版のうち最新のもの
+ * - テーマだけの検索: 最新の版
+ */
+const mockOtherOpinionsVersions = (
+  versions: Array<{
+    version: number;
+    groups: { _id: string; summary: string }[];
+  }>
+) => {
+  vi.mocked(OtherOpinions.findOne).mockImplementation(((
+    filter: Record<string, unknown>
+  ) => {
+    const groupId = filter["groups._id"];
+    const matched = versions.filter(
+      (v) =>
+        groupId === undefined ||
+        v.groups.some((g) => String(g._id) === String(groupId))
+    );
+    const latest = [...matched].sort((a, b) => b.version - a.version)[0];
+    const doc = latest ? { themeId: ids.themeId, ...latest } : null;
+    return {
+      lean: vi.fn().mockResolvedValue(doc),
+      sort: () => ({ lean: vi.fn().mockResolvedValue(doc) }),
+    };
+  }) as never);
+};
+
 /** 佐藤さん本人のスレッド */
 let thread: {
   _id: string;
@@ -186,16 +216,15 @@ beforeEach(() => {
       .fn()
       .mockResolvedValue({ statement: OTHER_PROBLEM, themeId: ids.themeId }),
   } as never);
-  // 前提: 「その他の意見」の最新の版には、groupId のグループだけがある
-  vi.mocked(OtherOpinions.findOne).mockReturnValue({
-    sort: () => ({
-      lean: vi.fn().mockResolvedValue({
-        themeId: ids.themeId,
-        version: 2,
-        groups: [{ _id: ids.groupId, summary: GROUP_SUMMARY, problemIds: [] }],
-      }),
-    }),
-  } as never);
+  // 前提: 「その他の意見」の最新の版（2）には groupId のグループだけがあり、
+  // 古い版（1）には oldGroupId のグループがあった
+  mockOtherOpinionsVersions([
+    {
+      version: 1,
+      groups: [{ _id: ids.oldGroupId, summary: OLD_GROUP_SUMMARY }],
+    },
+    { version: 2, groups: [{ _id: ids.groupId, summary: GROUP_SUMMARY }] },
+  ]);
   visibility.visibleQuestionIds = new Set([ids.questionId]);
   // 前提: k が有効なテーマ（集約したものだけを起点にできることを確かめるため）
   mockTheme(5);
@@ -312,9 +341,7 @@ describe("「その他の意見」を起点に対話を始める", () => {
   });
 
   test("「その他の意見」がまだ生成されていないテーマでは 404 で拒否すること", async () => {
-    vi.mocked(OtherOpinions.findOne).mockReturnValue({
-      sort: () => ({ lean: vi.fn().mockResolvedValue(null) }),
-    } as never);
+    mockOtherOpinionsVersions([]);
 
     const res = await sendToThemeThread({
       origin: { type: "otherOpinion", id: ids.groupId, reaction: "agree" },
@@ -340,6 +367,32 @@ describe("起点を付けずに続けて送った発言", () => {
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(llmInput()).toContain(OPINION_ORIGIN_INSTRUCTIONS.agree);
+  });
+
+  test("起点にしたグループが「その他の意見」の新しい版で無くなっても、過去の版の要約を AI に渡し続けること", async () => {
+    // 前提: 古い版の要約に反応して始めた後で、新しい版が作られ、そのグループは無くなった
+    thread.questionId = undefined;
+    thread.messages.push(
+      {
+        role: "user",
+        content: "自分の場合は少し違う",
+        origin: {
+          type: "otherOpinion",
+          id: ids.oldGroupId,
+          reaction: "differ",
+        },
+      },
+      { role: "assistant", content: "どこが違うか教えてください。" }
+    );
+
+    const res = await sendToThemeThread({
+      message: "私の部署では在宅でも毎日短い報告をしています",
+    });
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const input = llmInput();
+    expect(input).toContain(OLD_GROUP_SUMMARY);
+    expect(input).toContain(OPINION_ORIGIN_INSTRUCTIONS.differ);
   });
 
   test("k が有効なテーマでは、直近の起点が課題なら、その原文を AI に渡さないこと", async () => {

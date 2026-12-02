@@ -163,11 +163,10 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
             "A question origin must be sent to the thread of the question.",
         });
       }
-      const originStatement = await findOriginStatement(
-        origin,
-        themeId,
-        hidesOpinions
-      );
+      const originStatement = await findOriginStatement(origin, themeId, {
+        hidesOpinions,
+        acceptedOrigin: false,
+      });
       if (originStatement === null) {
         return res.status(404).json({ error: "Origin opinion not found." });
       }
@@ -558,7 +557,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
       const activeOriginStatement = await findOriginStatement(
         activeOrigin,
         themeId,
-        hidesOpinions
+        { hidesOpinions, acceptedOrigin: true }
       );
       if (activeOriginStatement !== null) {
         referenceOpinions += `\n${buildOriginContext(activeOriginStatement, activeOrigin)}`;

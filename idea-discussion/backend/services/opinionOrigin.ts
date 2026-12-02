@@ -79,21 +79,34 @@ export const parseOpinionOrigin = (
 export const isIndividualOpinionOrigin = (type: OpinionOriginType): boolean =>
   type === "problem" || type === "solution";
 
+/** findOriginStatement の条件 */
+interface FindOriginStatementOptions {
+  /** 送信先のテーマで、最小寄与人数 k により個々の意見を隠すか */
+  hidesOpinions: boolean;
+  /**
+   * すでに受け付けてスレッドに記録した起点か。
+   * false（新しい反応）なら、「その他の意見」は参加者に表示している最新の版のグループだけを受け付ける。
+   * true なら、起点にした後で新しい版が作られてグループが無くなっても、過去の版から要約を取り出す
+   * （後続の発言で AI が起点を見失わないようにするため）
+   */
+  acceptedOrigin: boolean;
+}
+
 /**
  * 起点の文を取得する
  *
  * @param origin 起点の種類と ID
  * @param themeId 送信先のテーマ ID
- * @param hidesOpinions 送信先のテーマで、最小寄与人数 k により個々の意見を隠すか
+ * @param options k の有無と、すでに受け付けた起点か
  * @returns 起点の文。起点が存在しない、別のテーマのもの、または参加者に見えていないなら null
  * 注意: 別のテーマの意見を起点にさせると、そのテーマの意見が AI の応答から漏れるため、テーマの一致を必ず確かめる。
  *       k が有効なテーマでは、課題・解決策の原文を返さず、k を満たさない重要論点の文も返さない。
- *       「その他の意見」は、参加者に表示している最新の版のグループだけを起点にできる。
+ *       「その他の意見」は、k が有効なテーマでは k を満たすまとまりだけが保存されるため、過去の版の要約も返してよい。
  */
 export const findOriginStatement = async (
   origin: { type: OpinionOriginType; id: unknown },
   themeId: string,
-  hidesOpinions: boolean
+  { hidesOpinions, acceptedOrigin }: FindOriginStatementOptions
 ): Promise<string | null> => {
   switch (origin.type) {
     case "problem":
@@ -124,10 +137,12 @@ export const findOriginStatement = async (
       return question.questionText;
     }
     case "otherOpinion": {
-      const latest = await OtherOpinions.findOne({ themeId })
-        .sort({ version: -1 })
-        .lean();
-      const group = latest?.groups.find(
+      const version = acceptedOrigin
+        ? await OtherOpinions.findOne({ themeId, "groups._id": origin.id })
+            .sort({ version: -1 })
+            .lean()
+        : await OtherOpinions.findOne({ themeId }).sort({ version: -1 }).lean();
+      const group = version?.groups.find(
         (candidate) => String(candidate._id) === String(origin.id)
       );
       return group?.summary ?? null;
