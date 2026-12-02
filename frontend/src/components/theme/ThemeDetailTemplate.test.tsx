@@ -4,7 +4,8 @@
  * 目的: 「寄せられた意見」の課題・解決策のカードで反応を押すと、チャットを開き、
  *       その意見（種類・ID・反応）と意見の文をページへ渡すことを検証する。
  *       コメントを受け付けないテーマ（disabled）では、反応ボタンを押せないことも検証する。
- *       参加者自身の意見（isMine）のカードには、反応ボタンを出さないことも検証する。
+ *       参加者自身の意見（isMine）のカードには、「私もそう思う」等の代わりに「この意見を直す・足す」だけを出し、
+ *       押すと amend を起点として渡すことも検証する（issue #186）。
  *       「その他の意見」の要約への反応でも、チャットを開き、グループを起点として渡すことを検証する。
  * 前提: チャット（FloatingChat）は、open の呼び出しだけを観測できる部品に置き換える。
  *       処理の透明性の欄など、この検証に関係しない部品は空の部品に置き換える。
@@ -136,10 +137,11 @@ describe("ThemeDetailTemplate の寄せられた意見", () => {
     expect(findButton("自分の場合は少し違う").disabled).toBe(true);
   });
 
-  it("自分の意見のカードには、反応ボタンを出さないこと", async () => {
+  it("自分の意見のカードには「私もそう思う」等を出さず、「この意見を直す・足す」を押すと amend を起点として渡すこと", async () => {
     // 前提: 1件目は参加者自身の対話から抽出された課題、2件目は他の参加者の課題
+    const onReactToOpinion = vi.fn();
     await renderTemplate({
-      onReactToOpinion: vi.fn(),
+      onReactToOpinion,
       issues: [
         {
           id: "650000000000000000000202",
@@ -153,9 +155,25 @@ describe("ThemeDetailTemplate の寄せられた意見", () => {
     const agreeButtons = [...container.querySelectorAll("button")].filter(
       (b) => b.textContent === "私もそう思う"
     );
-    // 他の参加者の課題のカードにだけ、反応ボタンが出る
+    // 他の参加者の課題のカードにだけ、「私もそう思う」が出る
     expect(agreeButtons).toHaveLength(1);
-    expect(container.textContent).toContain(
+    const amendButtons = [...container.querySelectorAll("button")].filter(
+      (b) => b.textContent === "この意見を直す・足す"
+    );
+    // 自分の課題のカードにだけ、「この意見を直す・足す」が出る
+    expect(amendButtons).toHaveLength(1);
+
+    await act(async () => {
+      amendButtons[0].click();
+    });
+
+    expect(mocks.openChat).toHaveBeenCalled();
+    expect(onReactToOpinion).toHaveBeenCalledWith(
+      {
+        type: "problem",
+        id: "650000000000000000000202",
+        reaction: "amend",
+      },
       "チョコレートの量が年々減っている気がする。"
     );
   });

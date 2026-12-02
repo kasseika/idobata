@@ -151,7 +151,7 @@ const CommentsPage = () => {
       },
     ];
 
-    // isMine は参加者自身の意見か。true の意見には反応ボタンを出さない（issue #177）
+    // isMine は参加者自身の意見か。true の意見には「私もそう思う」等の代わりに「この意見を直す・足す」を出す（issue #177, #186）
     const mapProblemToOpinion = (p) => ({
       id: p._id,
       text: p.statement,
@@ -238,17 +238,15 @@ const CommentsPage = () => {
                     type="課題点"
                     relevance={issue.relevance || 0}
                     reactionDisabled={isCommentDisabled}
-                    onReact={
-                      issue.isMine
-                        ? undefined
-                        : (reaction) =>
-                            startChatFromOpinion(
-                              "problem",
-                              issue.id,
-                              issue.text,
-                              reaction
-                            )
+                    onReact={(reaction) =>
+                      startChatFromOpinion(
+                        "problem",
+                        issue.id,
+                        issue.text,
+                        reaction
+                      )
                     }
+                    isMine={issue.isMine}
                   />
                 ))
               : opinions.solutions.map((solution) => (
@@ -258,17 +256,15 @@ const CommentsPage = () => {
                     type="解決策"
                     relevance={solution.relevance || 0}
                     reactionDisabled={isCommentDisabled}
-                    onReact={
-                      solution.isMine
-                        ? undefined
-                        : (reaction) =>
-                            startChatFromOpinion(
-                              "solution",
-                              solution.id,
-                              solution.text,
-                              reaction
-                            )
+                    onReact={(reaction) =>
+                      startChatFromOpinion(
+                        "solution",
+                        solution.id,
+                        solution.text,
+                        reaction
+                      )
                     }
+                    isMine={solution.isMine}
                   />
                 ))}
           </div>

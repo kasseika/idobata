@@ -10,6 +10,8 @@
  *       k 人以上が寄与した重要論点の文だけを入れる（issue #146）。
  *       参加者は他の人の意見（課題・解決策）に反応して対話を始められる（origin、issue #177）。
  *       k が有効なテーマでは、課題・解決策を起点にした送信を拒否する。
+ *       参加者自身の課題・解決策は「この意見を直す・足す」（reaction: amend）で起点にできる（issue #186）。
+ *       amend は、起点が送信した参加者自身のスレッドから抽出した課題・解決策である場合だけ受け付ける。
  */
 
 import type { Request, Response } from "express";
@@ -32,6 +34,7 @@ import {
   findActiveOrigin,
   findOriginStatement,
   isIndividualOpinionOrigin,
+  isOwnOpinion,
   parseOpinionOrigin,
 } from "../services/opinionOrigin.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
@@ -169,6 +172,27 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
       });
       if (originStatement === null) {
         return res.status(404).json({ error: "Origin opinion not found." });
+      }
+      if (origin.reaction === "amend") {
+        // 直す・足す対象は、参加者自身の課題・解決策だけ（重要論点・「その他の意見」は集約したもので、本人のものではない）
+        if (origin.type !== "problem" && origin.type !== "solution") {
+          return res.status(400).json({
+            error: "Only problems and solutions can be amended.",
+          });
+        }
+        // 他の参加者の意見を直す・足す対話にさせない。抽出時に起点の項目を書き換えうるため
+        if (
+          typeof userId !== "string" ||
+          !(await isOwnOpinion(
+            { type: origin.type, id: origin.id },
+            userId,
+            themeId
+          ))
+        ) {
+          return res.status(403).json({
+            error: "Only your own opinions can be amended.",
+          });
+        }
       }
       message = OPINION_REACTION_MESSAGES[origin.reaction];
     }

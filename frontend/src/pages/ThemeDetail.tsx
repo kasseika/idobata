@@ -14,7 +14,7 @@ import { SystemMessage, SystemNotification } from "../types";
 
 /**
  * 「寄せられた意見」に表示する課題・解決策
- * isMine は参加者自身の意見か。true の意見には反応ボタンを出さない（issue #177）
+ * isMine は参加者自身の意見か。true の意見には「私もそう思う」等の代わりに「この意見を直す・足す」を出す（issue #177, #186）
  */
 type OpinionItem = { id: string; text: string; isMine: boolean };
 

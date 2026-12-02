@@ -1,11 +1,13 @@
 /**
- * 対話の起点にした他の人の意見の扱い（issue #177）
+ * 対話の起点にした意見の扱い（issue #177, #186）
  *
- * 目的: 参加者が他の人の意見（課題・解決策・重要論点・「その他の意見」）に反応して対話を始めるときの、
+ * 目的: 参加者が他の人の意見（課題・解決策・重要論点・「その他の意見」）に反応して対話を始めるとき、
+ *       または自分の課題・解決策を「この意見を直す・足す」で起点にするときの、
  *       起点の検証・取得・AI へ渡す文脈の組み立てを1か所にまとめる。
  * 内容: - parseOpinionOrigin: リクエストの origin を検証し、ドメインの型にする
  *       - isIndividualOpinionOrigin: 起点が個々の参加者の原文（課題・解決策）かどうか
  *       - findOriginStatement: 起点の文を、送信先のテーマで参加者に見えている場合だけ取得する
+ *       - isOwnOpinion: 起点の課題・解決策が、参加者自身の対話から抽出したものかどうか
  *       - findActiveOrigin: スレッドの発言から、直近の起点を取り出す
  *       - buildOriginContext: 起点の文と反応別の指示から、AI へ渡す文脈を作る
  * 注意: 最小寄与人数 k が有効なテーマでは、課題・解決策の原文を AI に渡してはならない（issue #146）。
@@ -15,6 +17,7 @@
 
 import mongoose from "mongoose";
 import { OPINION_ORIGIN_INSTRUCTIONS } from "../constants/defaultPrompts.js";
+import ChatThread from "../models/ChatThread.js";
 import OtherOpinions from "../models/OtherOpinions.js";
 import Problem from "../models/Problem.js";
 import SharpQuestion from "../models/SharpQuestion.js";
@@ -155,6 +158,37 @@ export const findOriginStatement = async (
 };
 
 /**
+ * 起点の課題・解決策が、参加者自身の対話から抽出したものかどうか（issue #186）
+ *
+ * @param origin 起点の種類と ID（課題・解決策）
+ * @param userId 送信した参加者の ID
+ * @param themeId 送信先のテーマ ID
+ * @returns 起点の抽出元のスレッドが、同じテーマにある参加者自身のスレッドなら true
+ * 注意: 「この意見を直す・足す」の対話からの抽出は起点の項目を書き換えうるため、
+ *       他の参加者の意見を起点にさせないよう、送信のたびにサーバーで確かめる。
+ *       抽出元のスレッドは別のスレッド（テーマ全体のスレッドと論点のスレッドなど）でもよい。
+ */
+export const isOwnOpinion = async (
+  origin: { type: "problem" | "solution"; id: string },
+  userId: string,
+  themeId: string
+): Promise<boolean> => {
+  const opinion =
+    origin.type === "problem"
+      ? await Problem.findById(origin.id).lean()
+      : await Solution.findById(origin.id).lean();
+  if (!opinion || opinion.sourceOriginId == null) {
+    return false;
+  }
+  const ownThread = await ChatThread.exists({
+    _id: opinion.sourceOriginId,
+    userId,
+    themeId,
+  });
+  return ownThread !== null;
+};
+
+/**
  * スレッドの発言から、直近の起点を取り出す
  *
  * @param messages スレッドの発言（古い順）
@@ -170,7 +204,7 @@ export const findActiveOrigin = (
     .find((message) => message.role === "user" && message.origin)?.origin;
 
 /**
- * 起点の種類ごとの、AI へ渡す「起点の意見」の説明
+ * 起点の種類ごとの、AI へ渡す「起点の意見」の説明（他の人の意見に反応した場合）
  * 反応別の指示（OPINION_ORIGIN_INSTRUCTIONS）は「起点の意見」と呼んで指示するため、見出しはそろえ、説明だけを変える
  */
 const ORIGIN_SOURCE_DESCRIPTIONS: Record<OpinionOriginType, string> = {
@@ -179,6 +213,9 @@ const ORIGIN_SOURCE_DESCRIPTIONS: Record<OpinionOriginType, string> = {
   question: "複数の参加者の意見から作られた重要論点",
   otherOpinion: "重要論点に含まれなかった、複数の参加者の意見の要約",
 };
+
+/** 「この意見を直す・足す」で起点にした、参加者自身の意見の説明（issue #186） */
+const OWN_OPINION_DESCRIPTION = "参加者自身の意見を AI が要約したもの";
 
 /**
  * 起点の文と反応別の指示から、AI へ渡す文脈を作る
@@ -190,5 +227,10 @@ const ORIGIN_SOURCE_DESCRIPTIONS: Record<OpinionOriginType, string> = {
 export const buildOriginContext = (
   statement: string,
   origin: { type: OpinionOriginType; reaction: OpinionReaction }
-): string =>
-  `「起点の意見」（${ORIGIN_SOURCE_DESCRIPTIONS[origin.type]}）:\n${statement}\n\n${OPINION_ORIGIN_INSTRUCTIONS[origin.reaction]}\n`;
+): string => {
+  const description =
+    origin.reaction === "amend"
+      ? OWN_OPINION_DESCRIPTION
+      : ORIGIN_SOURCE_DESCRIPTIONS[origin.type];
+  return `「起点の意見」（${description}）:\n${statement}\n\n${OPINION_ORIGIN_INSTRUCTIONS[origin.reaction]}\n`;
+};

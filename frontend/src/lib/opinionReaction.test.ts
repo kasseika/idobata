@@ -25,6 +25,17 @@ describe("readPendingOpinionStart", () => {
     );
   });
 
+  it("自分の意見を「この意見を直す・足す」で起点にする指示も読み取ること", () => {
+    // コメント画面の自分の意見のカードから論点ページへ移動する場合（issue #186）
+    const amendStart = {
+      ...validStart,
+      origin: { ...validStart.origin, reaction: "amend" },
+    };
+    expect(readPendingOpinionStart({ opinionStart: amendStart })).toEqual(
+      amendStart
+    );
+  });
+
   it.each([
     ["状態がない", null],
     ["指示がない", { from: "comments" }],
