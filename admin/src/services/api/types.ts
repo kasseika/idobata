@@ -164,6 +164,8 @@ export interface SiteConfig {
   _id: string;
   title: string;
   aboutMessage: string;
+  /** ポータルの利用にログインを必須にするかどうか */
+  requireLogin: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -171,6 +173,7 @@ export interface SiteConfig {
 export interface UpdateSiteConfigPayload {
   title: string;
   aboutMessage: string;
+  requireLogin: boolean;
 }
 
 /** システム設定レスポンス（APIキーは実値を返さずマスク表示のみ） */
