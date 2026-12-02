@@ -128,8 +128,14 @@ export const OPINION_ORIGIN_TYPES = [
 ] as const;
 export type OpinionOriginType = (typeof OPINION_ORIGIN_TYPES)[number];
 
-/** 起点の意見への反応の種類。agree は「私もそう思う」、differ は「自分の場合は少し違う」 */
-export const OPINION_REACTIONS = ["agree", "differ"] as const;
+/**
+ * 起点の意見への反応の種類
+ *
+ * - agree: 「私もそう思う」（他の人の意見への反応）
+ * - differ: 「自分の場合は少し違う」（他の人の意見への反応）
+ * - amend: 「この意見を直す・足す」（参加者自身の課題・解決策への反応。issue #186）
+ */
+export const OPINION_REACTIONS = ["agree", "differ", "amend"] as const;
 export type OpinionReaction = (typeof OPINION_REACTIONS)[number];
 
 /** 起点にした意見への参照（課題・解決策に保存する。集計で重複を扱うために使う） */

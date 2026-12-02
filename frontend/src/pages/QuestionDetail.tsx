@@ -289,20 +289,18 @@ const QuestionDetail = () => {
                           userName={opinion.userName}
                           type={opinion.type}
                           userIconColor={opinion.userIconColor}
-                          // 自分の意見には「私もそう思う」等の反応ボタンを出さない（issue #177）
-                          onReact={
-                            opinion.isMine
-                              ? undefined
-                              : (reaction: OpinionReaction) =>
-                                  startChatFromOpinion(
-                                    {
-                                      type: opinion.originType,
-                                      id: opinion.id,
-                                      reaction,
-                                    },
-                                    opinion.text
-                                  )
+                          onReact={(reaction: OpinionReaction) =>
+                            startChatFromOpinion(
+                              {
+                                type: opinion.originType,
+                                id: opinion.id,
+                                reaction,
+                              },
+                              opinion.text
+                            )
                           }
+                          // 自分の意見には「私もそう思う」等の代わりに「この意見を直す・足す」を出す（issue #186）
+                          isMine={opinion.isMine === true}
                           reactionDisabled={isCommentDisabled || !chatManager}
                         />
                       ))}

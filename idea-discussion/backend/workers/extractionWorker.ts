@@ -5,6 +5,8 @@
  *       DB に保存してリンキングをトリガーする。
  * 注意: チャット抽出は additions（新規）と updates（既存更新）の両方を処理する。
  *       インポート抽出は additions のみを処理し、ImportedItem のステータスを更新する。
+ *       自分の意見を「この意見を直す・足す」で起点にした対話（issue #186）では、起点の項目が別のスレッドから
+ *       抽出したものでも既存項目として LLM に渡し、updates で書き換えられるようにする。
  *       動的モデル選択（Problem/Solution）は typeof Problem | typeof Solution で型付け。
  */
 
@@ -231,7 +233,7 @@ interface SavedDocument {
  * 新しい課題・解決策を保存し、重要論点への紐付けを起動する
  *
  * @param originOpinion 他の人の意見を起点に始めた対話から抽出した場合の、起点の意見への参照（issue #177）。
- *                      起点のない対話・インポートでは undefined
+ *                      起点のない対話・自分の意見を直す・足す対話・インポートでは undefined
  */
 async function saveAndLinkItem(
   itemData: ExtractionItem,
@@ -316,6 +318,31 @@ async function processExtraction(job: {
         Solution.find({ _id: { $in: existingSolutionIds } }),
       ]);
 
+      const activeOrigin = findActiveOrigin(thread.messages);
+      // 自分の意見を直す・足す対話では、起点の項目を更新できる既存項目に加える（issue #186）。
+      // 起点が送信者自身の意見であることは、送信 API で確かめてからスレッドに記録している
+      if (
+        activeOrigin?.reaction === "amend" &&
+        (activeOrigin.type === "problem" || activeOrigin.type === "solution")
+      ) {
+        const existingItems =
+          activeOrigin.type === "problem"
+            ? existingProblems
+            : existingSolutions;
+        const amendedItem =
+          activeOrigin.type === "problem"
+            ? await Problem.findById(activeOrigin.id)
+            : await Solution.findById(activeOrigin.id);
+        if (
+          amendedItem &&
+          !existingItems.some(
+            (item) => String(item._id) === String(amendedItem._id)
+          )
+        ) {
+          existingItems.push(amendedItem);
+        }
+      }
+
       // 2. Build prompt and call LLM for chat
       // チャット抽出のパイプライン設定（モデル・指針）を解決
       const { model: chatExtractionModel, prompt: chatExtractionGuidelines } =
@@ -351,11 +378,12 @@ async function processExtraction(job: {
       const additions = llmResponse.additions || [];
       const updates = llmResponse.updates || [];
 
-      // 他の人の意見を起点に始めた対話なら、新しく抽出したものに起点への参照を付ける（issue #177）
-      const activeOrigin = findActiveOrigin(thread.messages);
-      const originOpinion = activeOrigin
-        ? { type: activeOrigin.type, id: activeOrigin.id }
-        : undefined;
+      // 他の人の意見を起点に始めた対話なら、新しく抽出したものに起点への参照を付ける（issue #177）。
+      // 自分の意見を直す・足す対話では付けない。付けると自分の意見の重複として集計で扱われるため（issue #186）
+      const originOpinion =
+        activeOrigin && activeOrigin.reaction !== "amend"
+          ? { type: activeOrigin.type, id: activeOrigin.id }
+          : undefined;
 
       // 3. Process additions for chat
       const totalAdditions = additions.length;

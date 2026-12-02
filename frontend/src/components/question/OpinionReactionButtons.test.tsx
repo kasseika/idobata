@@ -4,6 +4,7 @@
  * 目的: 「私もそう思う」「自分の場合は少し違う」の2つのボタンを表示し、
  *       押したボタンに応じた反応の種類を呼び出し元へ渡すことを検証する。
  *       無効のとき（コメントを受け付けないテーマ）は押せないことも検証する。
+ *       参加者自身の意見（isMine）では「この意見を直す・足す」だけを出し、amend を渡すことも検証する（issue #186）。
  */
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -60,5 +61,23 @@ describe("OpinionReactionButtons", () => {
 
     expect(findButton("私もそう思う").disabled).toBe(true);
     expect(findButton("自分の場合は少し違う").disabled).toBe(true);
+  });
+
+  it("自分の意見では「この意見を直す・足す」だけを表示し、押すと amend を渡すこと", async () => {
+    const onReact = vi.fn();
+    await act(async () => {
+      root.render(<OpinionReactionButtons onReact={onReact} isMine />);
+    });
+
+    // 自分の意見への同意・違いは意味をなさないため、他の人の意見向けのボタンは出さない
+    expect(
+      [...container.querySelectorAll("button")].map((b) => b.textContent)
+    ).toEqual(["この意見を直す・足す"]);
+
+    await act(async () => {
+      findButton("この意見を直す・足す").click();
+    });
+
+    expect(onReact).toHaveBeenCalledWith("amend");
   });
 });

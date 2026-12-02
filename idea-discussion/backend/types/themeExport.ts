@@ -15,7 +15,7 @@
  */
 
 import { type Result, err, ok } from "neverthrow";
-import type { OpinionOriginType } from "./index.js";
+import type { OpinionOriginType, OpinionReaction } from "./index.js";
 
 /** サポートされているエクスポートバージョン一覧 */
 export const SUPPORTED_EXPORT_VERSIONS = ["1.0.0"] as const;
@@ -59,7 +59,7 @@ export interface ExportChatMessage {
   content: string;
   timestamp: string;
   /** 他の人の意見を起点に始めた発言の場合だけ持つ（issue #177） */
-  origin?: ExportOpinionOriginRef & { reaction: "agree" | "differ" };
+  origin?: ExportOpinionOriginRef & { reaction: OpinionReaction };
 }
 
 /** エクスポートされたチャットスレッド */

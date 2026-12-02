@@ -2,7 +2,7 @@
  * テーマの詳細を取得するフック
  *
  * 目的: テーマ、重要論点、課題・解決策、「その他の意見」を1回のリクエストで取得する。
- *       取得には端末の参加者の ID を付け、参加者自身の意見に isMine を付けてもらう（反応ボタンを隠すため。issue #177）。
+ *       取得には端末の参加者の ID を付け、参加者自身の意見に isMine を付けてもらう（自分の意見には「私もそう思う」等の代わりに「この意見を直す・足す」を出すため。issue #177, #186）。
  */
 import { useEffect, useState } from "react";
 import { apiClient } from "../services/api/apiClient";

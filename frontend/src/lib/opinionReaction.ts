@@ -1,15 +1,22 @@
 /**
- * 他の人の意見への反応（issue #177）
+ * 意見への反応（issue #177, #186）
  *
- * 目的: 参加者が他の人の意見（課題・解決策・重要論点・「その他の意見」）に反応して対話を始めるときの、
+ * 目的: 参加者が他の人の意見（課題・解決策・重要論点・「その他の意見」）に反応して対話を始めるとき、
+ *       または自分の課題・解決策を「この意見を直す・足す」で起点にするときの、
  *       起点の型と反応の表示文を1か所で定義する。
  * 注意: 反応の表示文は、バックエンドが参加者の発言として保存する文
  *       （idea-discussion/backend/constants/defaultPrompts.ts の OPINION_REACTION_MESSAGES）と同じにする。
  *       履歴を読み直したときと、送信直後の表示を揃えるため。
  */
 
-/** 反応の種類。agree は「私もそう思う」、differ は「自分の場合は少し違う」 */
-export type OpinionReaction = "agree" | "differ";
+/**
+ * 反応の種類（バックエンドの OPINION_REACTIONS と同じ）
+ * - agree: 「私もそう思う」（他の人の意見への反応）
+ * - differ: 「自分の場合は少し違う」（他の人の意見への反応）
+ * - amend: 「この意見を直す・足す」（参加者自身の課題・解決策への反応。issue #186）
+ */
+const OPINION_REACTIONS = ["agree", "differ", "amend"] as const;
+export type OpinionReaction = (typeof OPINION_REACTIONS)[number];
 
 /**
  * 起点にできる意見の種類（バックエンドの OPINION_ORIGIN_TYPES と同じ）
@@ -36,6 +43,7 @@ export interface OpinionOrigin {
 export const OPINION_REACTION_LABELS: Record<OpinionReaction, string> = {
   agree: "私もそう思う",
   differ: "自分の場合は少し違う",
+  amend: "この意見を直す・足す",
 };
 
 /**
@@ -69,6 +77,10 @@ const isOpinionOriginType = (value: unknown): value is OpinionOriginType =>
   typeof value === "string" &&
   (OPINION_ORIGIN_TYPES as readonly string[]).includes(value);
 
+const isOpinionReaction = (value: unknown): value is OpinionReaction =>
+  typeof value === "string" &&
+  (OPINION_REACTIONS as readonly string[]).includes(value);
+
 /**
  * ページ遷移の状態から、意見を起点に対話を始める指示を読み取る
  *
@@ -85,7 +97,7 @@ export const readPendingOpinionStart = (
   if (
     !isOpinionOriginType(type) ||
     typeof id !== "string" ||
-    (reaction !== "agree" && reaction !== "differ")
+    !isOpinionReaction(reaction)
   ) {
     return null;
   }

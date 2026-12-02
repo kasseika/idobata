@@ -23,10 +23,13 @@ const ids = vi.hoisted(() => ({
   problemId: "650000000000000000000201",
   solutionId: "650000000000000000000301",
   userId: "uuid-営業部の佐藤さんの端末",
+  ownProblemId: "650000000000000000000202",
+  ownThemeThreadId: "650000000000000000000098",
+  otherUserThreadId: "650000000000000000000097",
 }));
 
 vi.mock("../models/ChatThread.js", () => ({
-  default: { findById: vi.fn() },
+  default: { findById: vi.fn(), exists: vi.fn() },
 }));
 vi.mock("../models/Theme.js", () => ({ default: { findById: vi.fn() } }));
 vi.mock("../models/SharpQuestion.js", () => ({
@@ -75,6 +78,12 @@ const OTHER_PROBLEM =
 /** 他の参加者が書いた解決策 */
 const OTHER_SOLUTION = "四半期ごとに上司と短い振り返り面談を行うとよい。";
 
+/**
+ * 佐藤さん本人の課題（佐藤さんがテーマ全体のチャットで話した内容を AI が要約したもの）。
+ * 要約がずれているため、佐藤さんは「この意見を直す・足す」で対話を始める
+ */
+const OWN_PROBLEM = "評価の基準が部署ごとに違い、不公平に感じる。";
+
 type StoredMessage = {
   role: string;
   content: string;
@@ -93,11 +102,32 @@ const mockTheme = (minContributors: number | null) => {
 /** 課題・解決策の findById(...).lean() のモック。登録した ID だけを返す */
 const mockOpinions = (
   model: typeof Problem | typeof Solution,
-  docs: Record<string, { statement: string; themeId: string }>
+  docs: Record<
+    string,
+    { statement: string; themeId: string; sourceOriginId?: string }
+  >
 ) => {
   vi.mocked(model.findById).mockImplementation(((id: string) => ({
     lean: vi.fn().mockResolvedValue(docs[String(id)] ?? null),
   })) as never);
+};
+
+/**
+ * ChatThread.exists のモック。佐藤さんが持つスレッドの ID だけを、佐藤さんの userId とテーマで見つけられる
+ */
+const mockOwnThreads = (ownThreadIds: string[]) => {
+  vi.mocked(ChatThread.exists).mockImplementation(((filter: {
+    _id: unknown;
+    userId: unknown;
+    themeId: unknown;
+  }) =>
+    Promise.resolve(
+      ownThreadIds.includes(String(filter._id)) &&
+        filter.userId === ids.userId &&
+        String(filter.themeId) === ids.themeId
+        ? { _id: filter._id }
+        : null
+    )) as never);
 };
 
 /** 佐藤さん本人の、論点のスレッド */
@@ -160,8 +190,18 @@ beforeEach(() => {
   } as never);
   vi.mocked(QuestionLink.aggregate).mockResolvedValue([]);
   mockOpinions(Problem, {
-    [ids.problemId]: { statement: OTHER_PROBLEM, themeId: ids.themeId },
+    [ids.problemId]: {
+      statement: OTHER_PROBLEM,
+      themeId: ids.themeId,
+      sourceOriginId: ids.otherUserThreadId,
+    },
+    [ids.ownProblemId]: {
+      statement: OWN_PROBLEM,
+      themeId: ids.themeId,
+      sourceOriginId: ids.ownThemeThreadId,
+    },
   });
+  mockOwnThreads([ids.threadId, ids.ownThemeThreadId]);
   mockOpinions(Solution, {
     [ids.solutionId]: { statement: OTHER_SOLUTION, themeId: ids.themeId },
   });
@@ -261,6 +301,77 @@ describe("テーマ全体のスレッドで、意見を起点に対話を始め�
     const input = llmInput();
     expect(input).toContain(OTHER_SOLUTION);
     expect(input).toContain(OPINION_ORIGIN_INSTRUCTIONS.agree);
+  });
+});
+
+describe("自分の意見を「この意見を直す・足す」で起点にする（issue #186）", () => {
+  test("自分の課題で始めると、発言をそのラベルで保存し、起点を発言に記録すること", async () => {
+    // 前提: 佐藤さんの課題は、テーマ全体のスレッドから抽出された。補足は論点のスレッドで行う
+    const res = await send({
+      origin: { type: "problem", id: ids.ownProblemId, reaction: "amend" },
+    });
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const userMessage = thread.messages.find((m) => m.role === "user");
+    expect(userMessage?.content).toBe("この意見を直す・足す");
+    expect(String(userMessage?.origin?.id)).toBe(ids.ownProblemId);
+    expect(userMessage?.origin?.reaction).toBe("amend");
+  });
+
+  test("自分の課題で始めると、自分の意見の文と、直す・足すための指示を AI に渡すこと", async () => {
+    await send({
+      origin: { type: "problem", id: ids.ownProblemId, reaction: "amend" },
+    });
+
+    const input = llmInput();
+    expect(input).toContain(OWN_PROBLEM);
+    expect(input).toContain(OPINION_ORIGIN_INSTRUCTIONS.amend);
+    expect(input).not.toContain(OPINION_ORIGIN_INSTRUCTIONS.agree);
+    // 起点の意見を「他の参加者の意見」と説明しない（参加者自身の意見のため）
+    expect(input).not.toContain("他の参加者の意見");
+  });
+
+  test("他の人の課題を「この意見を直す・足す」で起点にした場合は 403 で拒否し、AI を呼ばず保存もしないこと", async () => {
+    // 他の人の意見を書き換えられないようにするため
+    const res = await send({
+      origin: { type: "problem", id: ids.problemId, reaction: "amend" },
+    });
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(callLLM).not.toHaveBeenCalled();
+    expect(thread.save).not.toHaveBeenCalled();
+  });
+
+  test("userId を付けずに「この意見を直す・足す」で起点にした場合は 403 で拒否すること", async () => {
+    const res = await send({
+      userId: undefined,
+      threadId: undefined,
+      origin: { type: "problem", id: ids.ownProblemId, reaction: "amend" },
+    });
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(callLLM).not.toHaveBeenCalled();
+  });
+
+  test("重要論点を「この意見を直す・足す」で起点にした場合は 400 で拒否すること", async () => {
+    // 直す・足す対象になるのは、参加者自身の課題・解決策だけである
+    const res = await send({
+      origin: { type: "question", id: ids.questionId, reaction: "amend" },
+    });
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(callLLM).not.toHaveBeenCalled();
+  });
+
+  test("k が有効なテーマでは、自分の課題でも起点にした送信を 403 で拒否すること", async () => {
+    mockTheme(5);
+
+    const res = await send({
+      origin: { type: "problem", id: ids.ownProblemId, reaction: "amend" },
+    });
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(callLLM).not.toHaveBeenCalled();
   });
 });
 

@@ -7,7 +7,8 @@
  *       あわせて、詳細を取り直してもチャットを作り直さないことを検証する
  *       （作り直すと、スレッドの購読が外れ、チャットの状態が初期化されるため）。
  *       さらに、意見カードの反応やコメント画面からの移動で、その意見を起点に対話を始めることを検証する（issue #177）。
- *       自分の意見（isMine）のカードには反応ボタンを出さないことも検証する。
+ *       自分の意見（isMine）のカードには「私もそう思う」等を出さず、「この意見を直す・足す」で
+ *       その意見を起点に対話を始めることも検証する（issue #186）。
  *       重要論点の文への反応で、その論点を起点に対話を始めることも検証する。
  * 前提: 詳細の取得（useQuestionDetail）・テーマの取得・認証・Socket.IO・チャットの管理はモックする。
  *       参加者の userId は、チャットを作るテストでだけ設定する。
@@ -268,8 +269,9 @@ describe("QuestionDetail のほかの人の意見", () => {
     );
   });
 
-  it("自分の意見のカードには、反応ボタンを出さないこと", () => {
+  it("自分の意見のカードには「私もそう思う」等を出さず、「この意見を直す・足す」で対話を始めること", () => {
     mocks.userId = "uuid-営業部の佐藤さんの端末";
+    mocks.startFromOpinion.mockReset();
     // 前提: 1件目は佐藤さん自身の対話から抽出された課題、2件目は他の参加者の課題
     const detail = buildDetail([
       "会議が長引いて結論が出ない",
@@ -287,10 +289,27 @@ describe("QuestionDetail のほかの人の意見", () => {
     const agreeButtons = [...container.querySelectorAll("button")].filter(
       (b) => b.textContent === "私もそう思う"
     );
-    // 他の参加者の課題のカードにだけ、反応ボタンが出る
+    // 他の参加者の課題のカードにだけ、「私もそう思う」が出る
     expect(agreeButtons).toHaveLength(1);
     expect(agreeButtons[0].closest(".rounded-2xl")?.textContent).toContain(
       "資料が当日配布で議論が浅くなる"
+    );
+    const amendButtons = [...container.querySelectorAll("button")].filter(
+      (b) => b.textContent === "この意見を直す・足す"
+    );
+    // 佐藤さん自身の課題のカードにだけ、「この意見を直す・足す」が出る
+    expect(amendButtons).toHaveLength(1);
+    expect(amendButtons[0].closest(".rounded-2xl")?.textContent).toContain(
+      "会議が長引いて結論が出ない"
+    );
+
+    act(() => {
+      amendButtons[0].click();
+    });
+
+    expect(mocks.startFromOpinion).toHaveBeenCalledWith(
+      { type: "problem", id: "problem-0", reaction: "amend" },
+      "会議が長引いて結論が出ない"
     );
   });
 

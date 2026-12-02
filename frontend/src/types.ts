@@ -96,7 +96,7 @@ export interface Problem {
   createdAt?: string;
   /**
    * 参加者自身の対話から抽出した意見か（issue #177）。
-   * テーマ詳細・重要論点の詳細の API だけが返す。true の意見には反応ボタンを出さない
+   * テーマ詳細・重要論点の詳細の API だけが返す。true の意見には「私もそう思う」等の代わりに「この意見を直す・足す」を出す（issue #186）
    */
   isMine?: boolean;
 }
@@ -109,7 +109,7 @@ export interface Solution {
   createdAt?: string;
   /**
    * 参加者自身の対話から抽出した意見か（issue #177）。
-   * テーマ詳細・重要論点の詳細の API だけが返す。true の意見には反応ボタンを出さない
+   * テーマ詳細・重要論点の詳細の API だけが返す。true の意見には「私もそう思う」等の代わりに「この意見を直す・足す」を出す（issue #186）
    */
   isMine?: boolean;
 }
