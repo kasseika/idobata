@@ -47,6 +47,7 @@ const sampleImportStats: ThemeImportStats = {
     reportExamples: 0,
     likes: 0,
     otherOpinions: 0,
+    themeDocuments: 0,
   },
 };
 
@@ -146,6 +147,31 @@ describe("ThemeImportDialog", () => {
       await waitFor(() => {
         expect(screen.getByText(/その他の意見/)).toBeInTheDocument();
         expect(screen.getByText(/3件/)).toBeInTheDocument();
+      });
+    });
+
+    test("テーマの参考資料を含むファイルでは、その件数もプレビューに表示されること", async () => {
+      render(<ThemeImportDialog {...defaultProps} />);
+
+      // 前提: 参考資料を2件含むファイルを選ぶ（issue #200）
+      const file = new File(
+        [
+          JSON.stringify({
+            theme: { title: "民主主義テーマ" },
+            themeDocuments: [
+              { fileName: "就業規則.md", text: "在宅勤務は週2日まで" },
+              { fileName: "昨年度の経緯.pdf", text: "手当は見送られた" },
+            ],
+          }),
+        ],
+        "テーマエクスポート.json",
+        { type: "application/json" }
+      );
+      fireEvent.change(getFileInput(), { target: { files: [file] } });
+
+      await waitFor(() => {
+        expect(screen.getByText(/参考資料/)).toBeInTheDocument();
+        expect(screen.getByText(/2件/)).toBeInTheDocument();
       });
     });
 

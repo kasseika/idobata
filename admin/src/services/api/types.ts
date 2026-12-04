@@ -287,6 +287,38 @@ export interface ImportCounts {
   likes: number;
   /** 「その他の意見」の版の数 */
   otherOpinions: number;
+  /** テーマの参考資料の数（issue #200） */
+  themeDocuments: number;
+}
+
+/** テーマの参考資料の形式（issue #200） */
+export type ThemeDocumentFileType = "pdf" | "docx" | "txt" | "md";
+
+/** テーマの参考資料（抽出したテキスト、または管理者が編集したテキストを持つ） */
+export interface ThemeDocument {
+  _id: string;
+  fileName: string;
+  fileType: ThemeDocumentFileType;
+  text: string;
+  /** テキストの文字数 */
+  charCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** テーマの参考資料の一覧 */
+export interface ThemeDocumentList {
+  documents: ThemeDocument[];
+  /** 登録済みの資料のテキストの合計文字数 */
+  totalChars: number;
+  /** テーマに登録できる合計文字数の上限 */
+  maxTotalChars: number;
+}
+
+/** 参考資料のテキスト編集の内容（意見募集中のテーマでは reason が必須） */
+export interface UpdateThemeDocumentPayload {
+  text: string;
+  reason?: string;
 }
 
 /** テーマインポート結果 */
