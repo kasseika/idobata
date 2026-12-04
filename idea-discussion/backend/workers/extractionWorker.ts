@@ -11,6 +11,7 @@
  */
 
 import { type Types, isValidObjectId } from "mongoose";
+import { EXTRACTION_ASSISTANT_STATEMENT_RULE } from "../constants/defaultPrompts.js";
 import ChatThread from "../models/ChatThread.js";
 import ImportedItem from "../models/ImportedItem.js";
 import Problem from "../models/Problem.js";
@@ -126,6 +127,8 @@ function buildExtractionPrompt(
         : "None";
 
     // Construct the prompt for chat
+    // AI の発言の扱いのルール（EXTRACTION_ASSISTANT_STATEMENT_RULE、issue #209）は Rules に入れ、
+    // 管理者が編集する Guidelines より優先させる（ルールの文面でも優先を明示している）
     prompt = `
 Conversation History:
 ---
@@ -167,6 +170,7 @@ Rules:
 - If no new problems/solutions or updates are found, return empty arrays.
 - Refer to existing items by their provided IDs when suggesting updates.
 - **重要**: 情報が不足している場合は、無理に問題や解決策を生成しないでください。良質なstatementを作成するための十分な情報がない場合は、空の配列を返してください。不確かな推測や曖昧な表現は避け、明確に表現できる場合のみ抽出してください。
+${EXTRACTION_ASSISTANT_STATEMENT_RULE}
 
 Output Format: Respond ONLY in JSON format with the following structure:
 {
