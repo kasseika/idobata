@@ -8,6 +8,7 @@
 import type { NextFunction, Request, Response } from "express";
 import mongoose from "mongoose";
 import ImportedItem from "../models/ImportedItem.js";
+import Theme from "../models/Theme.js";
 import { processExtraction } from "../workers/extractionWorker.js";
 
 /**
@@ -38,6 +39,21 @@ export const importGenericDataByTheme = async (
   }
 
   try {
+    // テーマの存在と状態を確かめる。管理者による取り込みなので、draft（下書き準備）と
+    // closed（締め切り後の取り込み）は許可し、archived（完全非公開）だけ拒否する（issue #245）
+    const theme = await Theme.findById(themeId).select("status").lean();
+    if (theme === null) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Theme not found" });
+    }
+    if (theme.status === "archived") {
+      return res.status(409).json({
+        success: false,
+        message: "Cannot import into an archived theme",
+      });
+    }
+
     // Create the item in the database with themeId
     const newItem = await ImportedItem.create({
       sourceType,

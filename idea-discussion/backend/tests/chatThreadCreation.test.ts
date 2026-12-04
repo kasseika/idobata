@@ -45,7 +45,9 @@ vi.mock("../models/Theme.js", () => ({
   default: {
     findById: vi.fn(() => ({
       select: () => ({
-        lean: vi.fn().mockResolvedValue({ minContributors: null }),
+        lean: vi
+          .fn()
+          .mockResolvedValue({ minContributors: null, status: "active" }),
       }),
     })),
   },

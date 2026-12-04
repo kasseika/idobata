@@ -120,12 +120,38 @@ vi.mock("../models/Theme.js", () => ({
   default: {
     findById: vi.fn(() => ({
       select: () => ({
-        lean: vi.fn().mockResolvedValue({ minContributors: null }),
+        lean: vi
+          .fn()
+          .mockResolvedValue({ minContributors: null, status: "active" }),
       }),
     })),
   },
 }));
 vi.mock("../models/SharpQuestion.js", () => ({
+  default: {
+    findById: vi.fn(() => ({
+      select: () => ({
+        lean: vi
+          .fn()
+          .mockResolvedValue({ themeId: "650000000000000000000001" }),
+      }),
+    })),
+  },
+}));
+// いいねの書き込み制限（themeParticipationGuard）は、対象の課題・解決策から属するテーマをたどる。
+// どの対象も、公開中のテーマに属するものとして扱う
+vi.mock("../models/Problem.js", () => ({
+  default: {
+    findById: vi.fn(() => ({
+      select: () => ({
+        lean: vi
+          .fn()
+          .mockResolvedValue({ themeId: "650000000000000000000001" }),
+      }),
+    })),
+  },
+}));
+vi.mock("../models/Solution.js", () => ({
   default: {
     findById: vi.fn(() => ({
       select: () => ({
