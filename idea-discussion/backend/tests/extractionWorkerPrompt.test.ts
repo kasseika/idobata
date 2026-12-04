@@ -230,5 +230,18 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
         EXTRACTION_ASSISTANT_STATEMENT_RULE
       );
     });
+
+    test("細部を補わないルール（チャット抽出用、issue #219）は渡さない", async () => {
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "tweet", sourceOriginId: 取り込みID },
+      } as never);
+
+      expect(getSentPrompt()).not.toContain(EXTRACTION_GROUNDING_RULE);
+    });
   });
 });
