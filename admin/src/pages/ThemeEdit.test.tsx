@@ -9,7 +9,7 @@
  *       - URL の ?tab= で、開いたときのタブを指定できる
  *       - タブを切り替えても、設定タブで入力中の内容は消えない
  *       - 分析ツールとチャットスレッド一覧へのリンクをヘッダーに置く
- *       - 作成画面から引き渡された参考資料を参考資料パネルに渡し、遷移の state からは消す（issue #236）
+ *       - 作成画面から引き渡された参考資料を参考資料パネルに渡し、パネルが添付を始めたら遷移の state を消して資料を手放す（issue #236）
  * 前提: apiClient はモックする。AIパイプライン・重要論点・参考資料・その他の意見のパネルは、
  *       それぞれのテストで検証するため、見出しだけを描く部品に置き換える。
  */
@@ -36,8 +36,15 @@ vi.mock("../components/theme/SharpQuestionsPanel", () => ({
   default: () => <p>重要論点パネルの内容</p>,
 }));
 vi.mock("../components/theme/ThemeDocumentsPanel", () => ({
-  // 作成画面から引き渡された資料を受け取ったかを確かめるため、ファイル名も描く
-  default: ({ pendingFiles }: { pendingFiles?: readonly File[] }) => (
+  // 作成画面から引き渡された資料を受け取ったかを確かめるため、ファイル名を描く。
+  // 添付を始めたことを知らせる操作は、ボタンで代わりに行う
+  default: ({
+    pendingFiles,
+    onPendingFilesTaken,
+  }: {
+    pendingFiles?: readonly File[];
+    onPendingFilesTaken?: () => void;
+  }) => (
     <div>
       <p>参考資料パネルの内容</p>
       <ul aria-label="パネルが受け取った資料">
@@ -45,6 +52,9 @@ vi.mock("../components/theme/ThemeDocumentsPanel", () => ({
           <li key={file.name}>{file.name}</li>
         ))}
       </ul>
+      <button type="button" onClick={onPendingFilesTaken}>
+        資料の添付を始める
+      </button>
     </div>
   ),
 }));
@@ -206,7 +216,7 @@ describe("作成画面から引き渡された参考資料（issue #236）", () 
     { type: "text/markdown" }
   );
 
-  test("引き渡された資料を参考資料パネルに渡し、再読み込みで二重に添付しないよう遷移の state から消す", async () => {
+  test("引き渡された資料を参考資料パネルに渡し、パネルが添付を始めるまでは遷移の state を残す", async () => {
     // 前提: 作成画面から、資料を持って設定タブへ移ってきた
     renderPage({
       pathname: `/themes/${theme._id}`,
@@ -218,11 +228,31 @@ describe("作成画面から引き渡された参考資料（issue #236）", () 
     expect(
       await screen.findByRole("list", { name: "パネルが受け取った資料" })
     ).toHaveTextContent("就業規則.md");
+    // 検証: 添付を始める前に再読み込みしても資料を失わないよう、state は残す
+    expect(screen.getByLabelText("遷移の state")).toHaveTextContent("あり");
+  });
+
+  test("パネルが添付を始めたら、二重に添付しないよう、遷移の state を消して資料を手放す", async () => {
+    // 前提: 作成画面から資料を持って移ってきて、パネルが添付を始めた
+    const user = userEvent.setup();
+    renderPage({
+      pathname: `/themes/${theme._id}`,
+      search: "?tab=settings",
+      state: { pendingDocumentFiles: [workRulesFile] },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "資料の添付を始める" })
+    );
+
     // 検証: 遷移の state は消え、選んでいたタブは URL に残る
     expect(screen.getByLabelText("遷移の state")).toHaveTextContent("なし");
     expect(screen.getByLabelText("現在のクエリ")).toHaveTextContent(
       "?tab=settings"
     );
+    // 検証: パネルを作り直しても添付し直さないよう、資料はもう渡さない
+    expect(
+      screen.getByRole("list", { name: "パネルが受け取った資料" })
+    ).toBeEmptyDOMElement();
   });
 
   test("遷移の state の形が想定と違うときは、エラーを記録し、資料を渡さない", async () => {

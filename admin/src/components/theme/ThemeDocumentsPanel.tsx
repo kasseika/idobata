@@ -48,6 +48,12 @@ interface ThemeDocumentsPanelProps {
    * パネルを開いたときに、選んだ順に1つずつ添付する。作成画面では下書きのときだけ選べるため、理由は送らない。
    */
   pendingFiles?: readonly File[];
+  /**
+   * 引き渡された資料の添付を始めたときに、一度だけ呼ばれる
+   *
+   * 親はここで資料を手放し、再読み込みやパネルの作り直しで二重に添付しないようにする。
+   */
+  onPendingFilesTaken?: () => void;
 }
 
 /** 引き渡された資料を添付できなかったときの、ファイル名と理由 */
@@ -104,6 +110,7 @@ const ThemeDocumentsPanel = ({
   themeId,
   themeStatus,
   pendingFiles = NO_PENDING_FILES,
+  onPendingFilesTaken,
 }: ThemeDocumentsPanelProps) => {
   const isReadOnly = themeStatus === "closed" || themeStatus === "archived";
   const requiresReason = themeStatus === "active";
@@ -183,6 +190,7 @@ const ThemeDocumentsPanel = ({
   useEffect(() => {
     if (hasStartedPendingUploads.current || pendingFiles.length === 0) return;
     hasStartedPendingUploads.current = true;
+    onPendingFilesTaken?.();
 
     /** 引き渡された資料を、選んだ順に1つずつ添付し、最後に一覧を読み直す */
     const uploadPendingFiles = async () => {
@@ -211,7 +219,7 @@ const ThemeDocumentsPanel = ({
       await load();
     };
     uploadPendingFiles();
-  }, [pendingFiles, themeId, load]);
+  }, [pendingFiles, themeId, load, onPendingFilesTaken]);
 
   /** 選んだファイルを添付する */
   const handleUpload = async () => {
@@ -557,10 +565,16 @@ const ThemeDocumentsPanel = ({
             </p>
           )}
           {pendingProgress && (
-            <output className="block text-sm text-muted-foreground">
-              作成時に選んだ資料を添付しています（{pendingProgress.current}/
-              {pendingProgress.total}）
-            </output>
+            <div className="text-sm">
+              <output className="block text-muted-foreground">
+                作成時に選んだ資料を添付しています（{pendingProgress.current}/
+                {pendingProgress.total}）
+              </output>
+              {/* 途中で離れると、添付できなかった資料を伝えられないため */}
+              <p className="text-amber-700">
+                添付が終わるまで、この画面を離れたり再読み込みしたりしないでください。
+              </p>
+            </div>
           )}
           {pendingFailures.length > 0 && (
             <div className="text-destructive text-sm" role="alert">

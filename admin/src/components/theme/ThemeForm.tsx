@@ -33,6 +33,7 @@ import MinContributorsField from "./MinContributorsField";
 import PipelineConfigEditor from "./PipelineConfigEditor";
 import {
   ACCEPTED_THEME_DOCUMENT_EXTENSIONS,
+  findThemeDocumentProblem,
   toPendingThemeDocumentsState,
 } from "./pendingThemeDocuments";
 import { usePipelineConfig } from "./usePipelineConfig";
@@ -217,8 +218,18 @@ const ThemeForm: FC<ThemeFormProps> = ({
       newErrors.minContributors = "最小寄与人数が不正です";
     }
 
-    // 意見募集中のテーマへの添付には変更理由が要るため、資料を一緒に添付できるのは下書きだけとする
-    if (documentFiles.length > 0 && formData.status !== "draft") {
+    // テーマだけ作られて資料の添付が失敗するのを防ぐため、添付できない資料があれば作成を止める
+    const problems = documentFiles.flatMap((file) => {
+      const problem = findThemeDocumentProblem(file);
+      return problem === null ? [] : [`${file.name}: ${problem}`];
+    });
+    if (problems.length > 0) {
+      newErrors.documentFiles = [
+        "添付できない資料があります。外してから作成してください。",
+        ...problems,
+      ].join("\n");
+    } else if (documentFiles.length > 0 && formData.status !== "draft") {
+      // 意見募集中のテーマへの添付には変更理由が要るため、資料を一緒に添付できるのは下書きだけとする
       newErrors.documentFiles =
         "参考資料を一緒に添付できるのは、下書きで作成するときだけです。資料を外すか、ステータスを下書きにしてください。";
     }
@@ -444,7 +455,14 @@ const ThemeForm: FC<ThemeFormProps> = ({
                 multiple
                 accept={ACCEPTED_THEME_DOCUMENT_EXTENSIONS}
                 onChange={(e) => {
-                  setDocumentFiles(Array.from(e.target.files ?? []));
+                  const picked = Array.from(e.target.files ?? []);
+                  // ブラウザによっては、ダイアログを取り消すと空の選択で change が起きる。
+                  // そのときに選んでいた資料を黙って消さないよう、何もしない
+                  if (picked.length === 0) return;
+                  // 続けて選んだ資料は、前に選んだ資料に加える。選んだ資料は下の一覧に出すため、
+                  // 入力欄は作り直して空にする（最後に選んだ分だけが入力欄に残ると紛らわしいため）
+                  setDocumentFiles((prev) => [...prev, ...picked]);
+                  setDocumentInputKey((key) => key + 1);
                   setErrors((prev) => ({ ...prev, documentFiles: "" }));
                 }}
                 className="text-sm"
@@ -476,7 +494,10 @@ const ThemeForm: FC<ThemeFormProps> = ({
               </ul>
             )}
             {errors.documentFiles && (
-              <p className="text-destructive text-sm mt-1" role="alert">
+              <p
+                className="text-destructive text-sm mt-1 whitespace-pre-line"
+                role="alert"
+              >
                 {errors.documentFiles}
               </p>
             )}

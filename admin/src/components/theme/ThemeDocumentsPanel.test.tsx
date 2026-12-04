@@ -843,17 +843,21 @@ describe("作成画面から引き渡された資料（issue #236）", () => {
       .mockResolvedValueOnce(ok(historyDocument))
       .mockResolvedValueOnce(ok(budgetDocument));
 
+    const onPendingFilesTaken = vi.fn();
     render(
       <ThemeDocumentsPanel
         themeId={THEME_ID}
         themeStatus="draft"
         pendingFiles={[historyFile, budgetFile]}
+        onPendingFilesTaken={onPendingFilesTaken}
       />
     );
     // 準備: 添付後の一覧には、添付した2つの資料が含まれる
     vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
       ok(listOf([historyDocument, budgetDocument]))
     );
+    // 検証: 添付を始めたことを、親（編集ページ）に1回だけ知らせる
+    expect(onPendingFilesTaken).toHaveBeenCalledTimes(1);
 
     // 検証: 添付した資料が一覧に出て、ソースガイドは生成中になる
     expect(await screen.findByText("予算の資料.txt")).toBeInTheDocument();
@@ -929,6 +933,12 @@ describe("作成画面から引き渡された資料（issue #236）", () => {
       await screen.findByText("作成時に選んだ資料を添付しています（1/2）")
     ).toBeInTheDocument();
     expect(screen.getByLabelText("追加する資料")).toBeDisabled();
+    // 検証: 途中で離れると失敗が伝わらないため、終わるまで画面に留まるよう案内する
+    expect(
+      screen.getByText(
+        "添付が終わるまで、この画面を離れたり再読み込みしたりしないでください。"
+      )
+    ).toBeInTheDocument();
 
     // 検証: すべて終わると、進み具合は消え、ファイルを選べるようになる
     vi.mocked(apiClient.uploadThemeDocument).mockResolvedValue(
@@ -948,21 +958,24 @@ describe("作成画面から引き渡された資料（issue #236）", () => {
     vi.mocked(apiClient.uploadThemeDocument).mockResolvedValue(
       ok(historyDocument)
     );
+    const onPendingFilesTaken = vi.fn();
     render(
       <StrictMode>
         <ThemeDocumentsPanel
           themeId={THEME_ID}
           themeStatus="draft"
           pendingFiles={[historyFile]}
+          onPendingFilesTaken={onPendingFilesTaken}
         />
       </StrictMode>
     );
 
-    // 検証: 添付は1回だけ
+    // 検証: 添付も、添付を始めた知らせも1回だけ
     await waitFor(() =>
       expect(screen.getByLabelText("追加する資料")).toBeEnabled()
     );
     expect(apiClient.uploadThemeDocument).toHaveBeenCalledTimes(1);
+    expect(onPendingFilesTaken).toHaveBeenCalledTimes(1);
   });
 
   test("資料が引き渡されていないときは、何も添付しないこと", async () => {
