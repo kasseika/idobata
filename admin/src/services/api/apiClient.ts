@@ -19,9 +19,12 @@ import type {
   SiteConfig,
   SystemConfig,
   Theme,
+  ThemeDocument,
+  ThemeDocumentList,
   ThemeImportStats,
   UpdateSiteConfigPayload,
   UpdateSystemConfigPayload,
+  UpdateThemeDocumentPayload,
   UpdateThemePayload,
   UpdateUserPayload,
   UserResponse,
@@ -43,10 +46,11 @@ export class ApiClient {
     options: RequestInit = {}
   ): Promise<ApiResult<T>> {
     const url = `${this.baseUrl}${endpoint}`;
-    const headers = {
-      "Content-Type": "application/json",
-      ...options.headers,
-    };
+    // FormData（ファイルの添付）では Content-Type を付けない。ブラウザが multipart の境界を付けるため
+    const headers =
+      options.body instanceof FormData
+        ? { ...options.headers }
+        : { "Content-Type": "application/json", ...options.headers };
 
     const token = localStorage.getItem("auth_token");
     if (token) {
@@ -91,6 +95,11 @@ export class ApiClient {
         }
 
         return err(new ApiError(errorType, message, response.status));
+      }
+
+      // 本文のない成功（204 No Content。削除など）は、本文を読まずに成功として返す
+      if (response.status === 204) {
+        return ok(undefined as T);
       }
 
       const data = await response.json();
@@ -374,6 +383,79 @@ export class ApiClient {
         body: JSON.stringify(payload),
       }
     );
+  }
+
+  /**
+   * テーマの参考資料の一覧を取得する（issue #200）
+   *
+   * @param themeId - テーマID
+   */
+  async getThemeDocuments(
+    themeId: string
+  ): Promise<ApiResult<ThemeDocumentList>> {
+    return this.request<ThemeDocumentList>(`/themes/${themeId}/documents`);
+  }
+
+  /**
+   * テーマに参考資料を添付する（issue #200）
+   *
+   * @param themeId - テーマID
+   * @param file - 添付するファイル（PDF・docx・txt・md）
+   * @param reason - 変更理由（意見募集中のテーマでは必須。下書きのテーマでは省略する）
+   */
+  async uploadThemeDocument(
+    themeId: string,
+    file: File,
+    reason?: string
+  ): Promise<ApiResult<ThemeDocument>> {
+    const body = new FormData();
+    body.append("file", file);
+    if (reason !== undefined) {
+      body.append("reason", reason);
+    }
+    return this.request<ThemeDocument>(`/themes/${themeId}/documents`, {
+      method: "POST",
+      body,
+    });
+  }
+
+  /**
+   * テーマの参考資料のテキストを編集する（issue #200）
+   *
+   * @param themeId - テーマID
+   * @param documentId - 参考資料のID
+   * @param payload - 編集後のテキストと、変更理由（意見募集中のテーマでは必須）
+   */
+  async updateThemeDocument(
+    themeId: string,
+    documentId: string,
+    payload: UpdateThemeDocumentPayload
+  ): Promise<ApiResult<ThemeDocument>> {
+    return this.request<ThemeDocument>(
+      `/themes/${themeId}/documents/${documentId}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  /**
+   * テーマの参考資料を削除する（issue #200）
+   *
+   * @param themeId - テーマID
+   * @param documentId - 参考資料のID
+   * @param reason - 変更理由（意見募集中のテーマでは必須。下書きのテーマでは省略する）
+   */
+  async deleteThemeDocument(
+    themeId: string,
+    documentId: string,
+    reason?: string
+  ): Promise<ApiResult<void>> {
+    return this.request<void>(`/themes/${themeId}/documents/${documentId}`, {
+      method: "DELETE",
+      body: JSON.stringify(reason === undefined ? {} : { reason }),
+    });
   }
 
   /**

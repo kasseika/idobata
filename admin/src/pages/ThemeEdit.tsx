@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { FC } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import OtherOpinionsPanel from "../components/theme/OtherOpinionsPanel";
+import ThemeDocumentsPanel from "../components/theme/ThemeDocumentsPanel";
 import ThemeForm from "../components/theme/ThemeForm";
 import { apiClient } from "../services/api/apiClient";
 import type { Theme } from "../services/api/types";
@@ -59,6 +60,9 @@ const ThemeEdit: FC = () => {
     <div>
       <h1 className="text-2xl font-bold mb-6">テーマ編集: {theme.title}</h1>
       <ThemeForm theme={theme} isEdit />
+
+      {/* テーマの参考資料（issue #200）。ThemeForm は保存後に一覧へ戻るため、取得時のステータスが保存済みの値になる */}
+      <ThemeDocumentsPanel themeId={theme._id} themeStatus={theme.status} />
 
       <OtherOpinionsPanel themeId={theme._id} />
 
