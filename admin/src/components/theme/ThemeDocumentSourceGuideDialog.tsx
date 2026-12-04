@@ -3,7 +3,7 @@
  *
  * 目的: LLM が生成したソースガイド（要約と主なトピック）を、管理者が確認して直せるようにする。
  *       保存した内容は、生成済みとして参加者に公開される。
- * 仕様: - 主なトピックは1行に1つ書く。空の行は無視する
+ * 仕様: - 主なトピックは1行に1つ書く。空の行は無視し、同じトピックは1つにまとめる
  *       - 要約が空、トピックが0件、または上限（MAX_SOURCE_GUIDE_TOPICS件）を超えるときは保存できない
  *       - 意見募集中のテーマでは変更理由が必須（理由は変更履歴に残る）
  * 注意: 保存の処理中は入力を変えられず、ダイアログも閉じられない（完了時に、送った内容と画面が食い違わないようにするため）。
@@ -36,12 +36,15 @@ interface ThemeDocumentSourceGuideDialogProps {
   onSaved: () => void;
 }
 
-/** 1行に1つ書いたトピックを、空の行を除いた配列にする */
-const parseTopics = (topicsText: string) =>
-  topicsText
-    .split("\n")
-    .map((topic) => topic.trim())
-    .filter((topic) => topic !== "");
+/** 1行に1つ書いたトピックを、空の行と重複を除いた配列にする（書いた順を保つ） */
+const parseTopics = (topicsText: string) => [
+  ...new Set(
+    topicsText
+      .split("\n")
+      .map((topic) => topic.trim())
+      .filter((topic) => topic !== "")
+  ),
+];
 
 const ThemeDocumentSourceGuideDialog = ({
   themeId,

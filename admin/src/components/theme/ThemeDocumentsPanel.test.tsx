@@ -754,4 +754,58 @@ describe("ソースガイド（issue #200）", () => {
       })
     ).not.toBeInTheDocument();
   });
+
+  test("再生成の処理中は「再生成」を押せないこと（二重に送って失敗と表示しないため）", async () => {
+    const user = userEvent.setup();
+    let resolveRegenerate: (value: unknown) => void = () => {};
+    vi.mocked(apiClient.regenerateThemeDocumentSourceGuide).mockReturnValue(
+      new Promise((resolve) => {
+        resolveRegenerate = resolve;
+      }) as never
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを再生成" })
+    );
+
+    expect(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを再生成" })
+    ).toBeDisabled();
+    expect(apiClient.regenerateThemeDocumentSourceGuide).toHaveBeenCalledTimes(
+      1
+    );
+    resolveRegenerate(ok(withGuide({ sourceGuideStatus: "generating" })));
+  });
+
+  test("同じトピックを重ねて書いたときは、1つにまとめて保存すること", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.updateThemeDocumentSourceGuide).mockResolvedValue(
+      ok(workRulesDocument)
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを編集" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    const topics = within(dialog).getByLabelText(/^主なトピック/);
+    await user.clear(topics);
+    await user.type(
+      topics,
+      "在宅勤務の日数{Enter}申請の期限{Enter} 在宅勤務の日数"
+    );
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+
+    expect(apiClient.updateThemeDocumentSourceGuide).toHaveBeenCalledWith(
+      THEME_ID,
+      workRulesDocument._id,
+      {
+        summary: "在宅勤務の日数を定めた規程です。",
+        topics: ["在宅勤務の日数", "申請の期限"],
+      }
+    );
+  });
 });

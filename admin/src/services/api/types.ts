@@ -294,7 +294,6 @@ export interface ImportCounts {
 /** テーマの参考資料の形式（issue #200） */
 export type ThemeDocumentFileType = "pdf" | "docx" | "txt" | "md";
 
-/** テーマの参考資料（抽出したテキスト、または管理者が編集したテキストを持つ） */
 /** 参考資料のソースガイド（LLM が生成し、管理者が編集できる要約と主なトピック） */
 export interface ThemeDocumentSourceGuide {
   summary: string;
@@ -314,6 +313,7 @@ export type ThemeDocumentSourceGuideStatus =
   | "ready"
   | "failed";
 
+/** テーマの参考資料（抽出したテキスト、または管理者が編集したテキストを持つ） */
 export interface ThemeDocument {
   _id: string;
   fileName: string;

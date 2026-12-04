@@ -106,6 +106,10 @@ const ThemeDocumentsPanel = ({
   const [guideTarget, setGuideTarget] = useState<ThemeDocument | null>(null);
   // 再生成の起動に失敗したときの理由
   const [regenerateError, setRegenerateError] = useState<string | null>(null);
+  // 再生成を起動している資料のID（二重に送らないため、処理中はボタンを押せなくする）
+  const [regeneratingIds, setRegeneratingIds] = useState<ReadonlySet<string>>(
+    new Set()
+  );
 
   /**
    * ソースガイドを再生成できるか
@@ -235,10 +239,16 @@ const ThemeDocumentsPanel = ({
   /** ソースガイドの再生成を起動し、生成中になった一覧を読み直す */
   const handleRegenerate = async (document: ThemeDocument) => {
     setRegenerateError(null);
+    setRegeneratingIds((ids) => new Set(ids).add(document._id));
     const result = await apiClient.regenerateThemeDocumentSourceGuide(
       themeId,
       document._id
     );
+    setRegeneratingIds((ids) => {
+      const next = new Set(ids);
+      next.delete(document._id);
+      return next;
+    });
     if (result.isErr()) {
       console.error(
         "Failed to regenerate source guide of theme document %s:",
@@ -258,9 +268,10 @@ const ThemeDocumentsPanel = ({
         <div className="mt-2 text-sm">
           <p>{document.sourceGuide.summary}</p>
           <ul className="mt-1 flex flex-wrap gap-1" aria-label="主なトピック">
-            {document.sourceGuide.topics.map((topic) => (
+            {document.sourceGuide.topics.map((topic, index) => (
               <li
-                key={topic}
+                // 同じトピックが重なってもキーが衝突しないよう、位置も含める
+                key={`${index}-${topic}`}
                 className="rounded bg-secondary px-2 py-0.5 text-xs text-secondary-foreground"
               >
                 {topic}
@@ -356,6 +367,7 @@ const ThemeDocumentsPanel = ({
                           type="button"
                           variant="outline"
                           aria-label={`${document.fileName} のソースガイドを再生成`}
+                          disabled={regeneratingIds.has(document._id)}
                           onClick={() => handleRegenerate(document)}
                         >
                           再生成

@@ -6,12 +6,13 @@
  *       参加者自身が確かめられるようにする。
  * 仕様: - 資料の一覧（資料名と要約）を表示し、資料を押すとドロワーで「ソースガイド」と「全文」を切り替えて読める
  *       - ドロワーは PC（幅 1280px 以上）では右から、それ以外では下から出す
- *       - 本文は「全文」を開いたときに取得する（一覧を軽くするため）
+ *       - 本文は「全文」を開いたときに取得する（一覧を軽くするため）。取得に失敗したら、開き直すと取り直す
+ *       - 本文の応答は、その資料をまだ開いている場合だけ反映する（遅れた応答で別の資料の本文を表示しないため）
  *       - 資料が0件のとき、または一覧の取得に失敗したときは、何も表示しない
  *         （資料はテーマの補足であり、取得の失敗でページ全体の表示を妨げないため）
  */
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import {
   type ReferenceDocumentSummary,
@@ -59,9 +60,15 @@ const ReferenceDocumentsSection = ({
     useState<ReferenceDocumentSummary | null>(null);
   const [tab, setTab] = useState<DrawerTab>("guide");
   const [fullText, setFullText] = useState<FullTextState>({ kind: "idle" });
+  // 今ドロワーで開いている資料のID。本文の応答が届いたときに、まだ同じ資料を開いているかを確かめる
+  const openDocumentIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    // テーマが変わったら、前のテーマの資料を表示しない
+    setDocuments([]);
+    setOpenDocument(null);
+    openDocumentIdRef.current = null;
     apiClient.getReferenceDocuments(themeId).then((result) => {
       if (cancelled) return;
       if (result.isOk()) {
@@ -81,27 +88,40 @@ const ReferenceDocumentsSection = ({
 
   /** 資料のドロワーを、ソースガイドを表示した状態で開く */
   const openDrawer = (document: ReferenceDocumentSummary) => {
+    openDocumentIdRef.current = document._id;
     setOpenDocument(document);
     setTab("guide");
     setFullText({ kind: "idle" });
   };
 
-  /** 「全文」に切り替え、まだ読み込んでいなければ本文を取得する */
+  /** ドロワーを閉じる */
+  const closeDrawer = () => {
+    openDocumentIdRef.current = null;
+    setOpenDocument(null);
+  };
+
+  /** 「全文」に切り替え、まだ読み込んでいなければ（または前回失敗していれば）本文を取得する */
   const showFullText = async () => {
     setTab("fullText");
-    if (openDocument === null || fullText.kind !== "idle") return;
+    if (
+      openDocument === null ||
+      fullText.kind === "loading" ||
+      fullText.kind === "loaded"
+    ) {
+      return;
+    }
+    const targetId = openDocument._id;
     setFullText({ kind: "loading" });
-    const result = await apiClient.getReferenceDocument(
-      themeId,
-      openDocument._id
-    );
+    const result = await apiClient.getReferenceDocument(themeId, targetId);
+    // 応答を待つ間に、ドロワーを閉じたり別の資料を開いたりしていたら反映しない
+    if (openDocumentIdRef.current !== targetId) return;
     if (result.isOk()) {
       setFullText({ kind: "loaded", text: result.value.text });
       return;
     }
     console.error(
       "Failed to fetch reference document %s:",
-      openDocument._id,
+      targetId,
       result.error
     );
     setFullText({ kind: "failed" });
@@ -175,7 +195,7 @@ const ReferenceDocumentsSection = ({
       <Sheet
         open={openDocument !== null}
         onOpenChange={(open) => {
-          if (!open) setOpenDocument(null);
+          if (!open) closeDrawer();
         }}
       >
         {openDocument && (
@@ -232,9 +252,10 @@ const ReferenceDocumentsSection = ({
                       主なトピック
                     </h3>
                     <ul className="flex flex-wrap gap-2">
-                      {openDocument.sourceGuide.topics.map((topic) => (
+                      {openDocument.sourceGuide.topics.map((topic, index) => (
                         <li
-                          key={topic}
+                          // 同じトピックが重なってもキーが衝突しないよう、位置も含める
+                          key={`${index}-${topic}`}
                           className="rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-700"
                         >
                           {topic}

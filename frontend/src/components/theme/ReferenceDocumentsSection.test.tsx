@@ -6,7 +6,9 @@
  *       - ソースガイドがまだない資料は、要約の代わりに準備中であることを表示すること
  *       - 資料が0件のとき、または取得に失敗したときは、何も表示しないこと
  *       - 資料を押すとドロワーが開き、ソースガイド（要約・主なトピック）を表示すること
- *       - 「全文」に切り替えると、資料の本文を取得して表示すること。取得に失敗したらその旨を表示すること
+ *       - 「全文」に切り替えると、資料の本文を取得して表示すること。取得に失敗したらその旨を表示し、取り直せること
+ *       - 遅れて届いた別の資料の本文を、開いている資料の本文として表示しないこと
+ *       - テーマが変わったら、前のテーマの資料を表示しないこと
  * 前提: apiClient はモックする。ドロワーは document.body に描画されるため、document.body から探す。
  */
 import { err, ok } from "neverthrow";
@@ -65,10 +67,20 @@ const flush = async () => {
   });
 };
 
-/** 文字列を含むボタンを document.body から探す */
+/** 文字列を含むボタンを document.body から探す（資料の一覧のボタンを資料名で探すため） */
 const findButton = (text: string) =>
   Array.from(document.body.querySelectorAll("button")).find((button) =>
     button.textContent?.includes(text)
+  );
+
+/**
+ * 表示文が完全に一致するボタンを document.body から探す
+ *
+ * 注意: タブ（「全文」など）は、資料の一覧のボタンの文（「…全文を読めます。」）にも含まれるため、完全一致で探す
+ */
+const findExactButton = (text: string) =>
+  Array.from(document.body.querySelectorAll("button")).find(
+    (button) => button.textContent === text
   );
 
 describe("ReferenceDocumentsSection", () => {
@@ -166,7 +178,7 @@ describe("ReferenceDocumentsSection", () => {
     await flush();
 
     act(() => {
-      findButton("全文")?.click();
+      findExactButton("全文")?.click();
     });
     await flush();
 
@@ -194,11 +206,130 @@ describe("ReferenceDocumentsSection", () => {
     await flush();
 
     act(() => {
-      findButton("全文")?.click();
+      findExactButton("全文")?.click();
     });
     await flush();
 
     const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain("資料の本文を読み込めませんでした。");
+  });
+
+  /** 後から結果を返せる Promise（応答が遅れる状況を作るため） */
+  const deferred = <T,>() => {
+    let resolve: (value: T) => void = () => {};
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  /** ドロワーを閉じる（閉じるボタンを押す） */
+  const closeDrawer = () => {
+    act(() => {
+      findExactButton("閉じる")?.click();
+    });
+  };
+
+  it("全文の取得に失敗した後、タブを切り替え直すと取り直して表示すること", async () => {
+    mocks.getReferenceDocuments.mockResolvedValue(
+      ok({ documents: [workRules] })
+    );
+    mocks.getReferenceDocument
+      .mockResolvedValueOnce(
+        err(new ApiError(ApiErrorType.NETWORK_ERROR, "Network error"))
+      )
+      .mockResolvedValueOnce(
+        ok({ ...workRules, text: "在宅勤務は週2日まで認められています。" })
+      );
+    await renderSection();
+    act(() => {
+      findButton("就業規則.md")?.click();
+    });
+    await flush();
+    act(() => {
+      findExactButton("全文")?.click();
+    });
+    await flush();
+
+    act(() => {
+      findExactButton("ソースガイド")?.click();
+    });
+    act(() => {
+      findExactButton("全文")?.click();
+    });
+    await flush();
+
+    expect(mocks.getReferenceDocument).toHaveBeenCalledTimes(2);
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain(
+      "在宅勤務は週2日まで認められています。"
+    );
+  });
+
+  it("遅れて届いた前の資料の本文を、後から開いた資料の本文として表示しないこと", async () => {
+    mocks.getReferenceDocuments.mockResolvedValue(
+      ok({ documents: [workRules, history] })
+    );
+    // 準備: 就業規則の本文の応答は、昨年度の経緯を開いた後に届く
+    const slowWorkRules = deferred<unknown>();
+    mocks.getReferenceDocument.mockImplementation(
+      (_themeId: string, documentId: string) =>
+        documentId === workRules._id
+          ? slowWorkRules.promise
+          : Promise.resolve(
+              ok({ ...history, text: "昨年度は予算の都合で見送られました。" })
+            )
+    );
+    await renderSection();
+    act(() => {
+      findButton("就業規則.md")?.click();
+    });
+    await flush();
+    act(() => {
+      findExactButton("全文")?.click();
+    });
+    closeDrawer();
+    act(() => {
+      findButton("昨年度の経緯.pdf")?.click();
+    });
+    await flush();
+
+    slowWorkRules.resolve(
+      ok({ text: "在宅勤務は週2日まで認められています。" })
+    );
+    await flush();
+    act(() => {
+      findExactButton("全文")?.click();
+    });
+    await flush();
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("昨年度の経緯.pdf");
+    expect(dialog?.textContent).toContain(
+      "昨年度は予算の都合で見送られました。"
+    );
+    expect(dialog?.textContent).not.toContain(
+      "在宅勤務は週2日まで認められています。"
+    );
+  });
+
+  it("テーマが変わり、新しいテーマの資料の取得に失敗したときは、前のテーマの資料を表示しないこと", async () => {
+    mocks.getReferenceDocuments.mockResolvedValueOnce(
+      ok({ documents: [workRules] })
+    );
+    await renderSection();
+    expect(container.textContent).toContain("就業規則.md");
+
+    mocks.getReferenceDocuments.mockResolvedValueOnce(
+      err(new ApiError(ApiErrorType.SERVER_ERROR, "Internal Server Error"))
+    );
+    act(() => {
+      root.render(
+        <ReferenceDocumentsSection themeId="650000000000000000000002" />
+      );
+    });
+    await flush();
+
+    expect(container.textContent).toBe("");
   });
 });
