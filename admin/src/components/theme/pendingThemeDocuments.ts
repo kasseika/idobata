@@ -51,6 +51,27 @@ export const findThemeDocumentProblem = (file: File): string | null => {
   return null;
 };
 
+/**
+ * 選んだ資料のうち、添付できないものをファイル名と理由つきで説明する（すべて添付できるときは null）
+ *
+ * 作成画面の2つの入口（「空から作る」と「資料から作る」）で、同じ文面で作成を止めるために使う。
+ *
+ * @param files - 選んだ資料
+ */
+export const describeThemeDocumentProblems = (files: File[]): string | null => {
+  const problems = files.flatMap((file) => {
+    const problem = findThemeDocumentProblem(file);
+    return problem === null ? [] : [`${file.name}: ${problem}`];
+  });
+  if (problems.length === 0) {
+    return null;
+  }
+  return [
+    "添付できない資料があります。外してから作成してください。",
+    ...problems,
+  ].join("\n");
+};
+
 /** 作成画面から編集画面へ渡す、画面遷移の state */
 interface PendingThemeDocumentsState {
   pendingDocumentFiles: File[];

@@ -11,9 +11,11 @@
  *       - 新規作成で既定値の読み込みに失敗したときは、エラーを表示する
  *       - 編集では、AIパイプラインを扱わない（編集ページの「AIパイプライン」タブで別に保存するため）。
  *         更新のときにパイプライン設定を送ると、タブで保存した新しい設定を古い値で上書きしてしまう
+ *       - 下書きのテーマの編集では、参考資料からタイトル・説明・タグの下書きを AI に作らせられる（issue #201）。
+ *         今の内容と並べて確認してから反映し、反映してもテーマは保存しない
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import React from "react";
@@ -29,6 +31,7 @@ vi.mock("../../services/api/apiClient", () => ({
     getPipelineDefaults: vi.fn(),
     createTheme: vi.fn(),
     updateTheme: vi.fn(),
+    generateThemeDraft: vi.fn(),
   },
 }));
 
@@ -105,6 +108,7 @@ const historyFile = new File(
 );
 
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.mocked(apiClient.getPipelineDefaults).mockResolvedValue(
     ok({ stages: [extractionStage] })
   );
@@ -284,5 +288,158 @@ describe("ThemeForm の編集", () => {
     expect(themeId).toBe(draftTheme._id);
     expect(payload.title).toBe("働き方と休み方の見直し");
     expect(payload).not.toHaveProperty("pipelineConfig");
+  });
+});
+
+describe("ThemeForm の編集での「AIで下書きを作る」（issue #201）", () => {
+  /** 参考資料から AI が作った下書き */
+  const aiDraft = {
+    title: "在宅勤務の制度の見直し",
+    description:
+      "在宅勤務の日数や申請の方法について、働き方の実情に合っているかを話し合います。",
+    tags: ["働き方", "在宅勤務"],
+  };
+
+  /** 下書きのテーマ（タグ「人事」つき）の編集フォームを開き、ダイアログで下書きを作る */
+  const openDialogAndGenerate = async (purpose?: string) => {
+    const user = userEvent.setup();
+    renderForm({ theme: { ...draftTheme, tags: ["人事"] }, isEdit: true });
+    await user.click(
+      await screen.findByRole("button", { name: "AIで下書きを作る" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    if (purpose !== undefined) {
+      await user.type(
+        within(dialog).getByLabelText(/参加者に聞きたいこと/),
+        purpose
+      );
+    }
+    await user.click(
+      within(dialog).getByRole("button", { name: "下書きを作る" })
+    );
+    return { user, dialog };
+  };
+
+  test("書いた「参加者に聞きたいこと」を添えて、このテーマの下書きを頼む", async () => {
+    vi.mocked(apiClient.generateThemeDraft).mockResolvedValue(ok(aiDraft));
+
+    await openDialogAndGenerate("在宅勤務の日数の上限を変えるべきか聞きたい");
+
+    expect(apiClient.generateThemeDraft).toHaveBeenCalledWith(
+      draftTheme._id,
+      "在宅勤務の日数の上限を変えるべきか聞きたい"
+    );
+  });
+
+  test("項目ごとに今の内容と AI の下書きを並べて表示し、反映するまでフォームは変えない", async () => {
+    vi.mocked(apiClient.generateThemeDraft).mockResolvedValue(ok(aiDraft));
+
+    const { dialog } = await openDialogAndGenerate();
+
+    // 検証: タイトル・説明・タグのそれぞれで、今の内容と下書きを並べる
+    const titleRow = await within(dialog).findByRole("group", {
+      name: "タイトル",
+    });
+    expect(titleRow).toHaveTextContent("働き方の見直し");
+    expect(titleRow).toHaveTextContent("在宅勤務の制度の見直し");
+    expect(
+      within(dialog).getByRole("group", { name: "説明" })
+    ).toHaveTextContent("在宅勤務の日数や申請の方法について");
+    const tagsRow = within(dialog).getByRole("group", { name: "タグ" });
+    expect(tagsRow).toHaveTextContent("人事");
+    expect(tagsRow).toHaveTextContent("働き方、在宅勤務");
+    // 検証: まだフォームは変わっていない
+    expect(
+      screen.getByLabelText(/^タイトル/, { selector: "input" })
+    ).toHaveValue("働き方の見直し");
+  });
+
+  test("反映すると、フォームのタイトル・説明・タグを下書きで更新し、保存はしない。更新を押すと下書きの内容を保存する", async () => {
+    vi.mocked(apiClient.generateThemeDraft).mockResolvedValue(ok(aiDraft));
+    vi.mocked(apiClient.updateTheme).mockResolvedValue(ok(draftTheme));
+
+    const { user, dialog } = await openDialogAndGenerate();
+    await user.click(
+      await within(dialog).findByRole("button", { name: "反映する" })
+    );
+
+    // 検証: ダイアログを閉じ、フォームの内容を下書きで置き換える。テーマはまだ保存しない
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/^タイトル/, { selector: "input" })
+    ).toHaveValue("在宅勤務の制度の見直し");
+    expect(screen.getByLabelText("説明")).toHaveValue(aiDraft.description);
+    expect(
+      screen.getByRole("button", { name: "タグ「働き方」を削除" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "タグ「人事」を削除" })
+    ).not.toBeInTheDocument();
+    expect(apiClient.updateTheme).not.toHaveBeenCalled();
+
+    // 検証: 「更新」を押すと、下書きの内容を保存する
+    await user.click(screen.getByRole("button", { name: "更新" }));
+    expect(apiClient.updateTheme).toHaveBeenCalledWith(
+      draftTheme._id,
+      expect.objectContaining({
+        title: aiDraft.title,
+        description: aiDraft.description,
+        tags: aiDraft.tags,
+      })
+    );
+  });
+
+  test("反映せずに閉じると、フォームの内容は変わらない", async () => {
+    vi.mocked(apiClient.generateThemeDraft).mockResolvedValue(ok(aiDraft));
+
+    const { user, dialog } = await openDialogAndGenerate();
+    await within(dialog).findByRole("group", { name: "タイトル" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "反映しない" })
+    );
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/^タイトル/, { selector: "input" })
+    ).toHaveValue("働き方の見直し");
+  });
+
+  test("下書きを作れなかったときは、理由をダイアログに表示し、反映できない", async () => {
+    vi.mocked(apiClient.generateThemeDraft).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "参考資料を添付してから、下書きを作ってください。",
+          409
+        )
+      )
+    );
+
+    const { dialog } = await openDialogAndGenerate();
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "参考資料を添付してから、下書きを作ってください。"
+    );
+    expect(
+      within(dialog).queryByRole("button", { name: "反映する" })
+    ).not.toBeInTheDocument();
+  });
+
+  test("意見募集中のテーマの編集では「AIで下書きを作る」を表示しない", async () => {
+    renderForm({ theme: { ...draftTheme, status: "active" }, isEdit: true });
+
+    await screen.findByLabelText(/^タイトル/, { selector: "input" });
+    expect(
+      screen.queryByRole("button", { name: "AIで下書きを作る" })
+    ).not.toBeInTheDocument();
+  });
+
+  test("新規作成では「AIで下書きを作る」を表示しない", async () => {
+    renderForm();
+
+    await screen.findByLabelText(/^タイトル/, { selector: "input" });
+    expect(
+      screen.queryByRole("button", { name: "AIで下書きを作る" })
+    ).not.toBeInTheDocument();
   });
 });

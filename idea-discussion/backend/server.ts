@@ -140,6 +140,7 @@ import systemConfigRoutes from "./routes/systemConfigRoutes.js";
 import themeChatRoutes from "./routes/themeChatRoutes.js";
 import themeDigestRoutes from "./routes/themeDigestRoutes.js";
 import themeDocumentRoutes from "./routes/themeDocumentRoutes.js";
+import themeDraftRoutes from "./routes/themeDraftRoutes.js";
 import themeEmbeddingRoutes from "./routes/themeEmbeddingRoutes.js";
 import themeGenerateQuestionsRoutes from "./routes/themeGenerateQuestionsRoutes.js";
 import themeImportRoutes from "./routes/themeImportRoutes.js";
@@ -156,6 +157,8 @@ import userRoutes from "./routes/userRoutes.js"; // Import user routes
 
 // Theme management routes
 app.use("/api/themes", themeRoutes);
+// 参考資料からテーマ設定の下書きを作る API（issue #201）
+app.use("/api/themes", themeDraftRoutes);
 
 app.use("/api/auth", authRoutes);
 

@@ -66,6 +66,17 @@ export interface OtherOpinions {
   groups: { summary: string }[];
 }
 
+/**
+ * 参考資料から AI が作ったテーマ設定の下書き（issue #201）
+ *
+ * 注意: 下書きは返されるだけで保存されていない。管理者が確認してフォームに反映し、「更新」で保存する。
+ */
+export interface ThemeDraft {
+  title: string;
+  description: string;
+  tags: string[];
+}
+
 export interface CreateThemePayload {
   title: string;
   description?: string;
