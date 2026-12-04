@@ -12,6 +12,8 @@
  * 注意: - MongoDB はスタンドアロン構成でトランザクションを使えないため、資料の変更と変更履歴を
  *         1つのトランザクションにできない。変更を先に行い、履歴の保存に失敗したら変更を元に戻す
  *         （補償処理）。履歴のない変更が残ると、同じ変更を再実行しても履歴を残せなくなるため
+ *       - ソースガイドの生成・編集・取り消しは、版（sourceGuideRevision）で同時の操作を見分ける。
+ *         読んだ版のままの場合だけ更新し、取り消しは自分が書いた版のままの場合だけ行う
  *       - 編集は「読み込んだときのテキストのまま」の場合だけ更新し、他の操作と競合したら 409 を返す。
  *         削除は削除した内容をその場で受け取る。履歴の変更前テキストを、実際に置き換えた内容にするため
  *       - 合計文字数の判定と保存は原子的ではない。同じテーマに同時に資料を追加すると、
@@ -317,6 +319,7 @@ export const addThemeDocument = async (req: Request, res: Response) => {
       text,
       sourceGuide: null,
       sourceGuideStatus: "generating",
+      sourceGuideRevision: 1,
       createdBy: req.user?.id,
     });
     const createdDoc = created.toObject();
@@ -342,6 +345,7 @@ export const addThemeDocument = async (req: Request, res: Response) => {
       documentId: String(createdDoc._id),
       fileName: createdDoc.fileName,
       text: createdDoc.text,
+      sourceGuideRevision: revisionOf(createdDoc),
     });
 
     return res.status(201).json(toResponse(createdDoc));
@@ -419,7 +423,10 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
     // テキストが変わると古いソースガイドは本文と食い違うため外し、新しいテキストで生成し直す
     const updated = await ThemeDocument.findOneAndUpdate(
       { _id: normalizedDocumentId, themeId, text: target.text },
-      { $set: { text, sourceGuide: null, sourceGuideStatus: "generating" } },
+      {
+        $set: { text, sourceGuide: null, sourceGuideStatus: "generating" },
+        $inc: { sourceGuideRevision: 1 },
+      },
       { new: true }
     ).lean();
     if (!updated) {
@@ -443,7 +450,11 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
         },
         () =>
           ThemeDocument.findOneAndUpdate(
-            { _id: normalizedDocumentId, themeId, text: updated.text },
+            {
+              _id: normalizedDocumentId,
+              themeId,
+              sourceGuideRevision: revisionOf(updated),
+            },
             {
               $set: {
                 text: target.text,
@@ -460,6 +471,7 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
       documentId: normalizedDocumentId,
       fileName: updated.fileName,
       text: updated.text,
+      sourceGuideRevision: revisionOf(updated),
     });
 
     return res.status(200).json(toResponse(updated));
@@ -523,6 +535,9 @@ export const deleteThemeDocument = async (req: Request, res: Response) => {
             fileName: deleted.fileName,
             fileType: deleted.fileType,
             text: deleted.text,
+            sourceGuide: deleted.sourceGuide ?? null,
+            sourceGuideStatus: deleted.sourceGuideStatus ?? "none",
+            sourceGuideRevision: revisionOf(deleted),
             createdBy: deleted.createdBy,
             createdAt: deleted.createdAt,
             updatedAt: deleted.updatedAt,
@@ -561,14 +576,18 @@ const findDocumentInTheme = async (
   return { normalizedDocumentId, target };
 };
 
+/** 資料のソースガイドの版（項目のない古い資料は 0） */
+const revisionOf = (doc: Pick<IThemeDocument, "sourceGuideRevision">) =>
+  doc.sourceGuideRevision ?? 0;
+
 /**
- * ソースガイドの状態で資料を絞り込む検索条件を作る
+ * ソースガイドの版で資料を絞り込む検索条件を作る
  *
- * 注意: ソースガイドの導入前に登録した資料には sourceGuideStatus の項目自体がない（読むときは none とみなす）。
- *       MongoDB は項目のない行を値の一致では見つけないため、none は「none または項目なし」で探す
+ * 注意: ソースガイドの導入前に登録した資料には sourceGuideRevision の項目自体がない（読むときは 0 とみなす）。
+ *       MongoDB は項目のない行を値の一致では見つけないため、0 は「0 または項目なし」で探す
  */
-const sourceGuideStatusFilter = (status: ThemeDocumentSourceGuideStatus) =>
-  status === "none" ? { $in: ["none", null] } : status;
+const revisionFilter = (revision: number) =>
+  revision === 0 ? { $in: [0, null] } : revision;
 
 /** 生成中の資料への操作を拒否するときの応答 */
 const GENERATING_CONFLICT_MESSAGE =
@@ -609,16 +628,18 @@ export const updateThemeDocumentSourceGuide = async (
       return res.status(409).json({ message: GENERATING_CONFLICT_MESSAGE });
     }
 
-    // 読み込んだときのソースガイドの状態のままの場合だけ更新する（生成の起動と競合させないため）
+    // 読み込んだときの版のままの場合だけ更新する（同時の編集や生成の起動を上書きしないため）
     const previousStatus = target.sourceGuideStatus ?? "none";
     const updated = await ThemeDocument.findOneAndUpdate(
       {
         _id: normalizedDocumentId,
         themeId,
-        text: target.text,
-        sourceGuideStatus: sourceGuideStatusFilter(previousStatus),
+        sourceGuideRevision: revisionFilter(revisionOf(target)),
       },
-      { $set: { sourceGuide, sourceGuideStatus: "ready" } },
+      {
+        $set: { sourceGuide, sourceGuideStatus: "ready" },
+        $inc: { sourceGuideRevision: 1 },
+      },
       { new: true }
     ).lean();
     if (!updated) {
@@ -640,9 +661,14 @@ export const updateThemeDocumentSourceGuide = async (
           newText: formatSourceGuideForLog(sourceGuide),
           reason: permission.changeLogReason,
         },
+        // 自分が書いた版のままの場合だけ取り消す（その後に保存された別の編集を消さないため）
         () =>
           ThemeDocument.findOneAndUpdate(
-            { _id: normalizedDocumentId, themeId, text: target.text },
+            {
+              _id: normalizedDocumentId,
+              themeId,
+              sourceGuideRevision: revisionOf(updated),
+            },
             {
               $set: {
                 sourceGuide: target.sourceGuide ?? null,
@@ -706,12 +732,12 @@ export const regenerateThemeDocumentSourceGuide = async (
       {
         _id: normalizedDocumentId,
         themeId,
-        text: target.text,
-        sourceGuideStatus: sourceGuideStatusFilter(
-          target.sourceGuideStatus ?? "none"
-        ),
+        sourceGuideRevision: revisionFilter(revisionOf(target)),
       },
-      { $set: { sourceGuideStatus: "generating" } },
+      {
+        $set: { sourceGuideStatus: "generating" },
+        $inc: { sourceGuideRevision: 1 },
+      },
       { new: true }
     ).lean();
     if (!updated) {
@@ -726,6 +752,7 @@ export const regenerateThemeDocumentSourceGuide = async (
       documentId: normalizedDocumentId,
       fileName: updated.fileName,
       text: updated.text,
+      sourceGuideRevision: revisionOf(updated),
     });
 
     return res.status(202).json(toResponse(updated));

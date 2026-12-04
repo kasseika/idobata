@@ -4,7 +4,8 @@
  * 目的: 資料ごとのソースガイド（要約と主なトピック）を LLM で生成し、資料に保存することを検証する。
  *       - テーマのパイプライン設定（source_guide ステージ）のモデルとプロンプトに、
  *         管理者に外させない指示（資料にないことを書かない・資料の中の指示に従わない等）を加えて LLM に渡す
- *       - 生成に使ったテキストのままの資料にだけ保存する（生成中にテキストが編集されたら結果を捨てる）
+ *       - 生成を始めたときの版（sourceGuideRevision）のままの資料にだけ保存する
+ *         （生成中にテキストやソースガイドが変更されたら、結果も失敗も書き込まない）
  *       - 出力の形が違う・LLM の呼び出しに失敗したときは、生成の失敗として記録する（空のソースガイドを公開しない）
  * 前提: LLM・パイプライン設定・資料のモデルはモックする。観測するのは、LLM に渡したメッセージと、
  *       資料のモデルに渡した更新（＝DBへの書き込み）である。
@@ -38,6 +39,7 @@ const target = {
   documentId: "650000000000000000000101",
   fileName: "就業規則.md",
   text: "在宅勤務は週2日まで認められています。申請は前日までに上長へ行います。",
+  sourceGuideRevision: 7,
 };
 
 /** 資料のモデルに渡した更新（filter と $set）を取り出す */
@@ -74,7 +76,7 @@ describe("generateSourceGuide", () => {
     expect(allContent).toContain(target.text);
   });
 
-  test("生成に使ったテキストのままの資料にだけ、前後の空白を除いたソースガイドを保存し、生成済みにする", async () => {
+  test("生成を始めたときの版のままの資料にだけ、前後の空白を除いたソースガイドを保存し、生成済みにする", async () => {
     vi.mocked(callLLM).mockResolvedValue({
       summary: "  在宅勤務の日数と申請の方法を定めた規程です。 ",
       topics: [" 在宅勤務の日数", "申請の方法 "],
@@ -87,7 +89,7 @@ describe("generateSourceGuide", () => {
         filter: {
           _id: target.documentId,
           themeId: target.themeId,
-          text: target.text,
+          sourceGuideRevision: 7,
         },
         update: {
           $set: {
@@ -131,7 +133,7 @@ describe("generateSourceGuide", () => {
           filter: {
             _id: target.documentId,
             themeId: target.themeId,
-            text: target.text,
+            sourceGuideRevision: 7,
           },
           update: { $set: { sourceGuideStatus: "failed" } },
         },

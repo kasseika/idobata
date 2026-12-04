@@ -435,6 +435,11 @@ export interface IThemeDocument extends BaseDocument {
   text: string;
   sourceGuide: ThemeDocumentSourceGuide | null;
   sourceGuideStatus: ThemeDocumentSourceGuideStatus;
+  /**
+   * ソースガイドの版。生成の開始・テキストの編集・ソースガイドの編集のたびに1つ進める。
+   * 生成の結果・編集・取り消しは、読んだ（書いた）版のままの資料にだけ書き込む（同時の操作で上書きしないため）
+   */
+  sourceGuideRevision: number;
   createdBy?: Types.ObjectId;
 }
 

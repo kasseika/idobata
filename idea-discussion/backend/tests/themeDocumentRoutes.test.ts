@@ -23,6 +23,7 @@ interface FakeThemeDocument {
   text: string;
   sourceGuide?: { summary: string; topics: string[] } | null;
   sourceGuideStatus?: string;
+  sourceGuideRevision?: number;
   createdBy?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -58,29 +59,33 @@ vi.mock("../models/Theme.js", () => ({
 }));
 
 vi.mock("../models/ThemeDocument.js", () => {
-  /** 検索条件（_id・themeId・text の完全一致。指定のない項目は問わない）に合う行かを判定する */
-  const matches = (
+  /**
+   * 検索条件に合う行かを判定する（指定のない項目は問わない）
+   *
+   * MongoDB と同じく、項目のない行は値の一致では見つからず、{ $in: [..., null] } なら見つかる
+   */
+  const matches = (doc: FakeThemeDocument, filter: Record<string, unknown>) =>
+    Object.entries(filter).every(([key, expected]) => {
+      const actual = (doc as unknown as Record<string, unknown>)[key];
+      if (
+        typeof expected === "object" &&
+        expected !== null &&
+        "$in" in expected
+      ) {
+        return (expected as { $in: unknown[] }).$in.includes(actual ?? null);
+      }
+      return actual === expected;
+    });
+  /** $set と $inc を行に適用する */
+  const applyUpdate = (
     doc: FakeThemeDocument,
-    filter: {
-      _id?: string;
-      themeId?: string;
-      text?: string;
-      sourceGuideStatus?: string | { $in: (string | null)[] };
-    }
+    update: { $set?: Partial<FakeThemeDocument>; $inc?: Record<string, number> }
   ) => {
-    // MongoDB と同じく、項目のない行は値の一致では見つからず、{ $in: [..., null] } なら見つかる
-    const statusFilter = filter.sourceGuideStatus;
-    const statusMatches =
-      statusFilter === undefined ||
-      (typeof statusFilter === "string"
-        ? doc.sourceGuideStatus === statusFilter
-        : statusFilter.$in.includes(doc.sourceGuideStatus ?? null));
-    return (
-      (filter._id === undefined || doc._id === filter._id) &&
-      (filter.themeId === undefined || doc.themeId === filter.themeId) &&
-      (filter.text === undefined || doc.text === filter.text) &&
-      statusMatches
-    );
+    Object.assign(doc, update.$set ?? {});
+    const record = doc as unknown as Record<string, number | undefined>;
+    for (const [key, amount] of Object.entries(update.$inc ?? {})) {
+      record[key] = (record[key] ?? 0) + amount;
+    }
   };
   return {
     default: {
@@ -115,13 +120,16 @@ vi.mock("../models/ThemeDocument.js", () => {
       ),
       findOneAndUpdate: vi.fn(
         (
-          filter: { _id: string; themeId: string; text?: string },
-          update: { $set: Partial<FakeThemeDocument> }
+          filter: Record<string, unknown>,
+          update: {
+            $set?: Partial<FakeThemeDocument>;
+            $inc?: Record<string, number>;
+          }
         ) => ({
           lean: async () => {
             const found = fakeDb.documents.find((doc) => matches(doc, filter));
             if (!found) return null;
-            Object.assign(found, update.$set);
+            applyUpdate(found, update);
             return { ...found };
           },
         })
@@ -726,6 +734,8 @@ describe("ソースガイド（issue #200）", () => {
       documentId: fakeDb.documents[0]._id,
       fileName: "就業規則.md",
       text: "在宅勤務は週2日まで",
+      // 生成の結果は、この版のままの資料にだけ保存される
+      sourceGuideRevision: 1,
     });
   });
 
@@ -735,6 +745,7 @@ describe("ソースガイド（issue #200）", () => {
       text: "在宅勤務は週2日まで",
       sourceGuide: readyGuide,
       sourceGuideStatus: "ready",
+      sourceGuideRevision: 3,
     });
 
     const res = await request(createApp())
@@ -753,6 +764,8 @@ describe("ソースガイド（issue #200）", () => {
       documentId: doc._id,
       fileName: doc.fileName,
       text: "在宅勤務は週3日まで",
+      // 編集前の版（3）から1つ進めた版で生成する
+      sourceGuideRevision: 4,
     });
   });
 
@@ -892,6 +905,65 @@ describe("ソースガイド（issue #200）", () => {
       });
     });
 
+    test("読み込んだ後に別の操作でソースガイドが変わっていたら 409 を返し、上書きしない", async () => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        sourceGuide: { summary: "別の管理者が保存した要約", topics: ["最新"] },
+        sourceGuideStatus: "ready",
+        sourceGuideRevision: 5,
+      });
+      // 準備: この編集が読み込む時点では、まだ1つ前の版が見えていた（その後に別の管理者が保存した）状況を再現する
+      vi.mocked(ThemeDocument.find).mockReturnValueOnce({
+        sort: () => ({
+          lean: async () => [
+            { ...doc, sourceGuide: readyGuide, sourceGuideRevision: 4 },
+          ],
+        }),
+      } as never);
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send(editedGuide);
+
+      expect(res.status).toBe(409);
+      expect(fakeDb.documents[0].sourceGuide).toEqual({
+        summary: "別の管理者が保存した要約",
+        topics: ["最新"],
+      });
+    });
+
+    test("変更履歴の保存に失敗しても、その間に別の管理者が保存した編集は取り消さない", async () => {
+      givenTheme("active");
+      const doc = givenDocument({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+        sourceGuideRevision: 2,
+      });
+      const laterGuide = {
+        summary: "後から別の管理者が保存した要約",
+        topics: ["後の編集"],
+      };
+      // 準備: この編集の変更履歴を保存している間に、別の管理者が次の版を保存し、その後で履歴の保存が失敗する
+      vi.mocked(ThemeDocumentChangeLog.create).mockImplementationOnce(
+        async () => {
+          Object.assign(fakeDb.documents[0], {
+            sourceGuide: laterGuide,
+            sourceGuideRevision: 4,
+          });
+          throw new Error("変更履歴の保存に失敗しました");
+        }
+      );
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send({ ...editedGuide, reason: "申請の期限を要約に加えるため" });
+
+      expect(res.status).toBe(500);
+      expect(fakeDb.documents[0].sourceGuide).toEqual(laterGuide);
+    });
+
     test("生成中の資料は編集できず 409 を返す（生成の結果と競合するため）", async () => {
       givenTheme("draft");
       const doc = givenDocument({
@@ -1011,6 +1083,7 @@ describe("ソースガイド（issue #200）", () => {
         documentId: doc._id,
         fileName: doc.fileName,
         text: "在宅勤務は週2日まで",
+        sourceGuideRevision: 1,
       });
     });
 

@@ -46,6 +46,8 @@ const themeDocumentSchema = new mongoose.Schema<IThemeDocument>(
       enum: THEME_DOCUMENT_SOURCE_GUIDE_STATUSES,
       default: "none",
     },
+    // ソースガイドの版（意味は types/index.ts の IThemeDocument を参照）
+    sourceGuideRevision: { type: Number, default: 0 },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "AdminUser",

@@ -5,8 +5,8 @@
  * 仕様: - モデルとプロンプトはテーマのパイプライン設定（source_guide ステージ）から解決し、
  *         管理者に外させない指示（SOURCE_GUIDE_INSTRUCTION）を常に加える
  *       - 出力の形を検証し、違えば生成の失敗として記録する（空や壊れたソースガイドを公開しない）
- *       - 保存は、生成に使ったテキストのままの資料にだけ行う。生成中にテキストが編集された場合は、
- *         新しいテキストの生成が別に起動しているため、古いテキストの結果を捨てる
+ *       - 保存は、生成を始めたときの版（sourceGuideRevision）のままの資料にだけ行う。生成中にテキストや
+ *         ソースガイドが変更された場合（テキストが元に戻った場合も含む）は、結果も失敗も書き込まない
  * 注意: 生成には数秒かかるため、API は scheduleSourceGuideGeneration で起動して応答を待たない。
  *       失敗は資料の sourceGuideStatus（failed）とログで知らせる。
  */
@@ -21,19 +21,25 @@ interface SourceGuideTarget {
   themeId: string;
   documentId: string;
   fileName: string;
-  /** 生成に使うテキスト。保存時に、資料のテキストがこれと同じであることを確かめる */
+  /** 生成に使うテキスト */
   text: string;
+  /** 生成を始めたときの版。保存時に、資料の版がこれと同じであることを確かめる */
+  sourceGuideRevision: number;
 }
 
 /**
- * 生成に使ったテキストのままの資料にだけ、更新を書き込む
+ * 生成を始めたときの版のままの資料にだけ、更新を書き込む
  */
-const updateIfTextUnchanged = (
+const updateIfCurrentRevision = (
   target: SourceGuideTarget,
   set: Record<string, unknown>
 ) =>
   ThemeDocument.findOneAndUpdate(
-    { _id: target.documentId, themeId: target.themeId, text: target.text },
+    {
+      _id: target.documentId,
+      themeId: target.themeId,
+      sourceGuideRevision: target.sourceGuideRevision,
+    },
     { $set: set }
   ).lean();
 
@@ -69,11 +75,11 @@ export const generateSourceGuide = async (
         target.themeId,
         target.documentId
       );
-      await updateIfTextUnchanged(target, { sourceGuideStatus: "failed" });
+      await updateIfCurrentRevision(target, { sourceGuideStatus: "failed" });
       return;
     }
 
-    await updateIfTextUnchanged(target, {
+    await updateIfCurrentRevision(target, {
       sourceGuide,
       sourceGuideStatus: "ready",
     });
@@ -84,7 +90,7 @@ export const generateSourceGuide = async (
       target.documentId,
       error
     );
-    await updateIfTextUnchanged(target, { sourceGuideStatus: "failed" });
+    await updateIfCurrentRevision(target, { sourceGuideStatus: "failed" });
   }
 };
 
