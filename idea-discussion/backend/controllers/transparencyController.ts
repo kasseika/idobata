@@ -12,6 +12,7 @@ import { PIPELINE_STAGES } from "../constants/pipelineStages.js";
 import PipelineConfigChangeLog from "../models/PipelineConfigChangeLog.js";
 import SiteConfig from "../models/SiteConfig.js";
 import Theme from "../models/Theme.js";
+import ThemeDocumentChangeLog from "../models/ThemeDocumentChangeLog.js";
 import {
   applyTemplateVariables,
   buildTemplateVariables,
@@ -100,10 +101,29 @@ export async function getThemeTransparency(req: Request, res: Response) {
       .lean()
       .then((logs) => logs.map(({ changedBy: _changedBy, ...rest }) => rest));
 
+    // 参考資料の変更履歴（issue #223）。公開するのは日時・資料名・変更の種類・理由だけ。
+    // changedBy と変更前後の全文は、公開前に取り除いた個人名などが残っている可能性があるため返さない。
+    // DBからの取得時に select で絞り、さらに map で明示的に取り出して余計な項目の混入を防ぐ
+    const documentChangeLogs = await ThemeDocumentChangeLog.find({
+      themeId: theme._id,
+    })
+      .select("action fileName reason changedAt")
+      .sort({ changedAt: 1 })
+      .lean()
+      .then((logs) =>
+        logs.map(({ action, fileName, reason, changedAt }) => ({
+          action,
+          fileName,
+          reason,
+          changedAt,
+        }))
+      );
+
     res.status(200).json({
       showTransparency,
       stages: responseStages,
       changeLogs,
+      documentChangeLogs,
     });
   } catch (error) {
     // Mongoose の CastError は不正な themeId 形式を示す

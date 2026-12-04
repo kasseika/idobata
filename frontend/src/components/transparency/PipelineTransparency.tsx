@@ -10,6 +10,8 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   type ChangeLog,
+  type DocumentChangeLog,
+  type ReferenceDocumentChangeAction,
   type TransparencyResponse,
   apiClient,
 } from "../../services/api/apiClient";
@@ -39,6 +41,41 @@ function ChangeLogSection({ changeLogs }: { changeLogs: ChangeLog[] }) {
             <p className="font-medium text-zinc-800 mb-1">
               [{new Date(log.changedAt).toLocaleString("ja-JP")}] {log.stageId}{" "}
               ステージ
+            </p>
+            <p className="text-zinc-600">理由: {log.reason}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** 参考資料の変更の種類の表示ラベル（キーが増えたら型エラーで気づけるよう Record にする） */
+const DOCUMENT_ACTION_LABELS: Record<ReferenceDocumentChangeAction, string> = {
+  add: "追加",
+  update: "更新",
+  delete: "削除",
+  update_source_guide: "ソースガイドの更新",
+};
+
+/**
+ * 参考資料の変更履歴（日時・資料名・変更の種類・理由）を表示するコンポーネント
+ */
+function DocumentChangeLogSection({ logs }: { logs: DocumentChangeLog[] }) {
+  return (
+    <div className="mt-6 border-t border-zinc-200 pt-4">
+      <h3 className="text-sm font-semibold text-zinc-700 mb-3">
+        参考資料の変更履歴
+      </h3>
+      <ul className="space-y-3">
+        {logs.map((log, index) => (
+          <li
+            key={log._id ?? `${log.fileName}-${log.changedAt}-${index}`}
+            className="text-sm text-zinc-600 bg-zinc-50 rounded p-3"
+          >
+            <p className="font-medium text-zinc-800 mb-1">
+              [{new Date(log.changedAt).toLocaleString("ja-JP")}] {log.fileName}
+              （{DOCUMENT_ACTION_LABELS[log.action]}）
             </p>
             <p className="text-zinc-600">理由: {log.reason}</p>
           </li>
@@ -111,6 +148,11 @@ export function PipelineTransparency({ themeId }: PipelineTransparencyProps) {
       {/* 変更ログ表示 */}
       {data.changeLogs && data.changeLogs.length > 0 && (
         <ChangeLogSection changeLogs={data.changeLogs} />
+      )}
+
+      {/* 参考資料の変更履歴表示 */}
+      {data.documentChangeLogs && data.documentChangeLogs.length > 0 && (
+        <DocumentChangeLogSection logs={data.documentChangeLogs} />
       )}
     </section>
   );

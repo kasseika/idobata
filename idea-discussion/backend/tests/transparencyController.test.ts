@@ -25,6 +25,11 @@ vi.mock("../models/PipelineConfigChangeLog.js", () => ({
     find: vi.fn(),
   },
 }));
+vi.mock("../models/ThemeDocumentChangeLog.js", () => ({
+  default: {
+    find: vi.fn(),
+  },
+}));
 
 import {
   getPipelineStages,
@@ -33,6 +38,7 @@ import {
 import PipelineConfigChangeLog from "../models/PipelineConfigChangeLog.js";
 import SiteConfig from "../models/SiteConfig.js";
 import Theme from "../models/Theme.js";
+import ThemeDocumentChangeLog from "../models/ThemeDocumentChangeLog.js";
 
 /**
  * モック用のリクエスト・レスポンス・nextオブジェクトを生成するヘルパー関数
@@ -131,6 +137,14 @@ describe("getPipelineStages", () => {
 describe("getThemeTransparency", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // デフォルト: 参考資料の変更履歴なし
+    (ThemeDocumentChangeLog.find as ReturnType<typeof vi.fn>).mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        sort: vi.fn().mockReturnValue({
+          lean: vi.fn().mockResolvedValue([]),
+        }),
+      }),
+    });
     // デフォルト: 変更ログなし
     (PipelineConfigChangeLog.find as ReturnType<typeof vi.fn>).mockReturnValue({
       sort: vi.fn().mockReturnValue({
@@ -504,5 +518,77 @@ describe("getThemeTransparency", () => {
     expect(chatStage.prompt).toBe(
       "テーマ「若者の就職支援」 - 就労機会を拡大します。"
     );
+  });
+
+  describe("参考資料の変更履歴（documentChangeLogs）", () => {
+    test("日時・資料名・変更の種類・理由だけを返し、変更者と変更前後の全文は含めない", async () => {
+      (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue({
+        _id: "テーマID100",
+        showTransparency: true,
+      });
+      const select = vi.fn().mockReturnValue({
+        sort: vi.fn().mockReturnValue({
+          lean: vi.fn().mockResolvedValue([
+            {
+              _id: "履歴ID001",
+              action: "update",
+              fileName: "市の総合計画.pdf",
+              reason: "最新版の計画に差し替えたため",
+              changedAt: new Date("2026-04-01T09:00:00.000Z"),
+              // 以下はDBに存在するが、公開してはならない項目
+              changedBy: "管理者ID001",
+              previousText: "山田太郎さんの意見を含む変更前の全文",
+              newText: "変更後の全文",
+              themeId: "テーマID100",
+              documentId: "資料ID001",
+            },
+          ]),
+        }),
+      });
+      (ThemeDocumentChangeLog.find as ReturnType<typeof vi.fn>).mockReturnValue(
+        { select }
+      );
+      const { req, res } = createMockReqRes({ themeId: "テーマID100" });
+
+      await getThemeTransparency(
+        req as unknown as Request,
+        res as unknown as Response
+      );
+
+      expect(ThemeDocumentChangeLog.find).toHaveBeenCalledWith({
+        themeId: "テーマID100",
+      });
+      // DBから取得する時点で公開項目だけに絞る
+      expect(select).toHaveBeenCalledWith("action fileName reason changedAt");
+      const response = res.json.mock.calls[0][0];
+      expect(response.documentChangeLogs).toEqual([
+        {
+          action: "update",
+          fileName: "市の総合計画.pdf",
+          reason: "最新版の計画に差し替えたため",
+          changedAt: new Date("2026-04-01T09:00:00.000Z"),
+        },
+      ]);
+      const serialized = JSON.stringify(response.documentChangeLogs);
+      expect(serialized).not.toContain("山田太郎");
+      expect(serialized).not.toContain("管理者ID001");
+    });
+
+    test("showTransparency=false のとき documentChangeLogs を返さず、履歴も取得しない", async () => {
+      (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue({
+        _id: "テーマID101",
+        showTransparency: false,
+      });
+      const { req, res } = createMockReqRes({ themeId: "テーマID101" });
+
+      await getThemeTransparency(
+        req as unknown as Request,
+        res as unknown as Response
+      );
+
+      const response = res.json.mock.calls[0][0];
+      expect(response).not.toHaveProperty("documentChangeLogs");
+      expect(ThemeDocumentChangeLog.find).not.toHaveBeenCalled();
+    });
   });
 });
