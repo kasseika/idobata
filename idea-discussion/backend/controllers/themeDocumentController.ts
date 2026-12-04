@@ -9,8 +9,13 @@
  *       - active: 変更理由（reason）が必須。変更が成功した後で ThemeDocumentChangeLog に履歴を残す
  *       - closed / archived: 変更できない（409）
  *       資料を追加・編集した後のテーマの合計文字数が MAX_THEME_DOCUMENT_TOTAL_CHARS を超える変更は拒否する。
- * 注意: 合計文字数の判定と保存は原子的ではない。同じテーマに同時に資料を追加すると、
- *       わずかに上限を超えうる。管理者だけが操作する画面であり、頻度も低いため許容する。
+ * 注意: - MongoDB はスタンドアロン構成でトランザクションを使えないため、資料の変更と変更履歴を
+ *         1つのトランザクションにできない。変更を先に行い、履歴の保存に失敗したら変更を元に戻す
+ *         （補償処理）。履歴のない変更が残ると、同じ変更を再実行しても履歴を残せなくなるため
+ *       - 編集は「読み込んだときのテキストのまま」の場合だけ更新し、他の操作と競合したら 409 を返す。
+ *         削除は削除した内容をその場で受け取る。履歴の変更前テキストを、実際に置き換えた内容にするため
+ *       - 合計文字数の判定と保存は原子的ではない。同じテーマに同時に資料を追加すると、
+ *         わずかに上限を超えうる。管理者だけが操作する画面であり、頻度も低いため許容する
  */
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
@@ -159,9 +164,26 @@ const describeTotalCharsExceeded = (
 };
 
 /**
- * 変更履歴を残す（変更が成功した後に呼ぶ。失敗した変更の履歴が残らないようにするため）
+ * 資料IDを検証し、ObjectId の16進表記（小文字）にそろえる
+ *
+ * 注意: ObjectId は大文字の16進表記も受け付けるため、そろえずに文字列で比べると同じ資料を見失う
+ *
+ * @returns 正しい資料IDなら16進表記、不正なら null
  */
-const recordChange = async (
+const normalizeDocumentId = (documentId: string): string | null =>
+  mongoose.Types.ObjectId.isValid(documentId)
+    ? new mongoose.Types.ObjectId(documentId).toHexString()
+    : null;
+
+/**
+ * 変更履歴を残す。保存に失敗したら、行った変更を元に戻してから例外を送出する
+ *
+ * 変更が成功した後に呼ぶ（失敗した変更の履歴が残らないようにするため）。
+ *
+ * @param rollback - 履歴の保存に失敗したときに、行った変更を元に戻す処理
+ * @throws 履歴の保存の失敗をそのまま送出する（呼び出し元で 500 を返す）
+ */
+const recordChangeOrRollback = async (
   req: Request,
   input: {
     themeId: string;
@@ -171,9 +193,26 @@ const recordChange = async (
     previousText?: string;
     newText?: string;
     reason: string;
-  }
+  },
+  rollback: () => Promise<unknown>
 ) => {
-  await ThemeDocumentChangeLog.create({ ...input, changedBy: req.user?.id });
+  try {
+    await ThemeDocumentChangeLog.create({ ...input, changedBy: req.user?.id });
+  } catch (logError) {
+    try {
+      await rollback();
+    } catch (rollbackError) {
+      // 元に戻せなかった場合は、履歴のない変更が残ることをログで知らせる（元の失敗は下で送出する）
+      console.error(
+        "[ThemeDocument] 変更履歴の保存に失敗し、変更も元に戻せませんでした: themeId=%s documentId=%s action=%s",
+        input.themeId,
+        String(input.documentId),
+        input.action,
+        rollbackError
+      );
+    }
+    throw logError;
+  }
 };
 
 /**
@@ -257,14 +296,18 @@ export const addThemeDocument = async (req: Request, res: Response) => {
     const createdDoc = created.toObject();
 
     if (permission.changeLogReason !== null) {
-      await recordChange(req, {
-        themeId,
-        documentId: createdDoc._id,
-        action: "add",
-        fileName: createdDoc.fileName,
-        newText: createdDoc.text,
-        reason: permission.changeLogReason,
-      });
+      await recordChangeOrRollback(
+        req,
+        {
+          themeId,
+          documentId: createdDoc._id,
+          action: "add",
+          fileName: createdDoc.fileName,
+          newText: createdDoc.text,
+          reason: permission.changeLogReason,
+        },
+        () => ThemeDocument.deleteOne({ _id: createdDoc._id, themeId })
+      );
     }
 
     return res.status(201).json(toResponse(createdDoc));
@@ -308,11 +351,12 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
       });
     }
 
-    if (!mongoose.Types.ObjectId.isValid(documentId)) {
+    const normalizedDocumentId = normalizeDocumentId(documentId);
+    if (normalizedDocumentId === null) {
       return res.status(404).json({ message: "参考資料が見つかりません。" });
     }
     const docs = await findDocumentsByTheme(themeId);
-    const target = docs.find((doc) => String(doc._id) === documentId);
+    const target = docs.find((doc) => String(doc._id) === normalizedDocumentId);
     if (!target) {
       return res.status(404).json({ message: "参考資料が見つかりません。" });
     }
@@ -333,25 +377,37 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
       return res.status(400).json({ message: exceededMessage });
     }
 
+    // 読み込んだときのテキストのままの場合だけ更新する（他の操作の変更を黙って上書きしないため）
     const updated = await ThemeDocument.findOneAndUpdate(
-      { _id: documentId, themeId },
+      { _id: normalizedDocumentId, themeId, text: target.text },
       { $set: { text } },
       { new: true }
     ).lean();
     if (!updated) {
-      return res.status(404).json({ message: "参考資料が見つかりません。" });
+      return res.status(409).json({
+        message:
+          "参考資料が他の操作で変更または削除されました。読み込み直してから編集してください。",
+      });
     }
 
     if (permission.changeLogReason !== null) {
-      await recordChange(req, {
-        themeId,
-        documentId: updated._id,
-        action: "update",
-        fileName: updated.fileName,
-        previousText: target.text,
-        newText: updated.text,
-        reason: permission.changeLogReason,
-      });
+      await recordChangeOrRollback(
+        req,
+        {
+          themeId,
+          documentId: updated._id,
+          action: "update",
+          fileName: updated.fileName,
+          previousText: target.text,
+          newText: updated.text,
+          reason: permission.changeLogReason,
+        },
+        () =>
+          ThemeDocument.findOneAndUpdate(
+            { _id: normalizedDocumentId, themeId, text: updated.text },
+            { $set: { text: target.text } }
+          ).lean()
+      );
     }
 
     return res.status(200).json(toResponse(updated));
@@ -383,34 +439,43 @@ export const deleteThemeDocument = async (req: Request, res: Response) => {
         .json({ message: permission.message });
     }
 
-    if (!mongoose.Types.ObjectId.isValid(documentId)) {
+    const normalizedDocumentId = normalizeDocumentId(documentId);
+    if (normalizedDocumentId === null) {
       return res.status(404).json({ message: "参考資料が見つかりません。" });
     }
-    const target = await ThemeDocument.findOne({
-      _id: documentId,
+    // 削除した内容をその場で受け取り、変更履歴の変更前テキストにする
+    const deleted = await ThemeDocument.findOneAndDelete({
+      _id: normalizedDocumentId,
       themeId,
     }).lean();
-    if (!target) {
-      return res.status(404).json({ message: "参考資料が見つかりません。" });
-    }
-
-    const { deletedCount } = await ThemeDocument.deleteOne({
-      _id: documentId,
-      themeId,
-    });
-    if (deletedCount === 0) {
+    if (!deleted) {
       return res.status(404).json({ message: "参考資料が見つかりません。" });
     }
 
     if (permission.changeLogReason !== null) {
-      await recordChange(req, {
-        themeId,
-        documentId: target._id,
-        action: "delete",
-        fileName: target.fileName,
-        previousText: target.text,
-        reason: permission.changeLogReason,
-      });
+      await recordChangeOrRollback(
+        req,
+        {
+          themeId,
+          documentId: deleted._id,
+          action: "delete",
+          fileName: deleted.fileName,
+          previousText: deleted.text,
+          reason: permission.changeLogReason,
+        },
+        // 同じ ID・作成日時で作り直し、削除前と同じ資料に戻す
+        () =>
+          ThemeDocument.create({
+            _id: deleted._id,
+            themeId: deleted.themeId,
+            fileName: deleted.fileName,
+            fileType: deleted.fileType,
+            text: deleted.text,
+            createdBy: deleted.createdBy,
+            createdAt: deleted.createdAt,
+            updatedAt: deleted.updatedAt,
+          })
+      );
     }
 
     return res.status(204).send();
