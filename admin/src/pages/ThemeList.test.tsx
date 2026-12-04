@@ -4,10 +4,11 @@
  * 目的: テーマのエクスポートが拒否された（403）場合に、拒否された理由を表示することを検証する（issue #146）。
  *       最小寄与人数 k が有効なテーマは、チャットの原文を含むためエクスポートできない。
  *       それ以外の失敗では、従来どおりの文言を表示することも確かめる。
- *       「新規テーマ作成」を押すと、仮のタイトルのテーマを作り、その編集画面の設定タブを開くことも検証する（issue #241）。
+ *       「新規テーマ作成」では、管理者がタイトルを入力して確定したときだけテーマを作り、
+ *       その編集画面の設定タブを開くことも検証する（何もせず戻ったときに空のテーマを残さないため。issue #241）。
  * 前提: apiClient と window.alert はモックする。
  */
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import React from "react";
@@ -22,7 +23,7 @@ vi.mock("../services/api/apiClient", () => ({
   apiClient: {
     getAllThemes: vi.fn(),
     exportTheme: vi.fn(),
-    createUntitledTheme: vi.fn(),
+    createTheme: vi.fn(),
   },
 }));
 
@@ -106,48 +107,139 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
       </MemoryRouter>
     );
 
-  test("押すと仮のタイトルのテーマを1つ作り、その編集画面の設定タブを開く", async () => {
-    vi.mocked(apiClient.createUntitledTheme).mockResolvedValue(
+  /** 「新規テーマ作成」を押して、タイトルを入力するダイアログを開く */
+  const openCreateDialog = async () => {
+    await userEvent.click(
+      await screen.findByRole("button", { name: "新規テーマ作成" })
+    );
+    return screen.findByRole("dialog", { name: "新規テーマ作成" });
+  };
+
+  /** 一覧に留まっている（テーマの画面へ移っていない）ことを確かめる */
+  const expectStayingOnList = () => {
+    expect(screen.getByTestId("current-location")).toHaveTextContent("/themes");
+    expect(screen.getByTestId("current-location")).not.toHaveTextContent(
+      "/themes/"
+    );
+  };
+
+  test("ボタンを押しただけではテーマを作らず、タイトルを入力するダイアログを開く", async () => {
+    renderList();
+
+    const dialog = await openCreateDialog();
+
+    expect(within(dialog).getByLabelText("タイトル")).toBeInTheDocument();
+    expect(apiClient.createTheme).not.toHaveBeenCalled();
+  });
+
+  test("タイトルを入力して「作成」を押すと、そのタイトルでテーマを1つ作り、編集画面の設定タブを開く", async () => {
+    vi.mocked(apiClient.createTheme).mockResolvedValue(
       ok({
         _id: "650000000000000000000007",
-        title: "無題のテーマ",
+        title: "在宅勤務の制度の見直し",
         status: "draft",
       })
     );
     renderList();
+    const dialog = await openCreateDialog();
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "新規テーマ作成" })
+    // 前後の空白は取り除いて送る
+    await userEvent.type(
+      within(dialog).getByLabelText("タイトル"),
+      "  在宅勤務の制度の見直し  "
     );
+    await userEvent.click(within(dialog).getByRole("button", { name: "作成" }));
 
-    expect(apiClient.createUntitledTheme).toHaveBeenCalledTimes(1);
+    expect(apiClient.createTheme).toHaveBeenCalledTimes(1);
+    expect(apiClient.createTheme).toHaveBeenCalledWith({
+      title: "在宅勤務の制度の見直し",
+    });
     expect(await screen.findByTestId("current-location")).toHaveTextContent(
       "/themes/650000000000000000000007?tab=settings"
     );
   });
 
-  test("テーマを作れなかったときは、理由を表示して一覧に留まる", async () => {
-    vi.mocked(apiClient.createUntitledTheme).mockResolvedValue(
+  test("タイトル欄で Enter を押しても作成できる", async () => {
+    vi.mocked(apiClient.createTheme).mockResolvedValue(
+      ok({
+        _id: "650000000000000000000008",
+        title: "通勤手当の見直し",
+        status: "draft",
+      })
+    );
+    renderList();
+    const dialog = await openCreateDialog();
+
+    await userEvent.type(
+      within(dialog).getByLabelText("タイトル"),
+      "通勤手当の見直し{Enter}"
+    );
+
+    expect(apiClient.createTheme).toHaveBeenCalledWith({
+      title: "通勤手当の見直し",
+    });
+  });
+
+  test("タイトルが空白だけのあいだは「作成」を押せない", async () => {
+    renderList();
+    const dialog = await openCreateDialog();
+    const createButton = within(dialog).getByRole("button", { name: "作成" });
+
+    expect(createButton).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText("タイトル"), "   ");
+    expect(createButton).toBeDisabled();
+  });
+
+  test("「キャンセル」で閉じると、テーマを作らずに一覧に留まる", async () => {
+    renderList();
+    const dialog = await openCreateDialog();
+    await userEvent.type(
+      within(dialog).getByLabelText("タイトル"),
+      "在宅勤務の制度の見直し"
+    );
+
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "キャンセル" })
+    );
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(apiClient.createTheme).not.toHaveBeenCalled();
+    expectStayingOnList();
+  });
+
+  test("テーマを作れなかったときは、理由をダイアログに表示し、入力を残して一覧に留まる", async () => {
+    vi.mocked(apiClient.createTheme).mockResolvedValue(
       err(
         new ApiError(
           ApiErrorType.UNKNOWN_ERROR,
-          "同じタイトルのテーマが同時に作られました。もう一度お試しください。",
+          "同じタイトルのテーマがあります。別のタイトルを入力してください。",
           409
         )
       )
     );
     renderList();
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: "新規テーマ作成" })
+    const dialog = await openCreateDialog();
+    await userEvent.type(
+      within(dialog).getByLabelText("タイトル"),
+      "在宅勤務の制度の見直し"
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "同じタイトルのテーマが同時に作られました。もう一度お試しください。"
+    await userEvent.click(within(dialog).getByRole("button", { name: "作成" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "同じタイトルのテーマがあります。別のタイトルを入力してください。"
     );
-    expect(screen.getByTestId("current-location")).toHaveTextContent("/themes");
-    expect(screen.getByTestId("current-location")).not.toHaveTextContent(
-      "/themes/"
+    // 管理者がタイトルを直して作り直せるよう、入力は残す
+    expect(within(dialog).getByLabelText("タイトル")).toHaveValue(
+      "在宅勤務の制度の見直し"
     );
+    expectStayingOnList();
+
+    // タイトルを直し始めたら、前のタイトルについての理由は消す
+    await userEvent.type(
+      within(dialog).getByLabelText("タイトル"),
+      "（第2期）"
+    );
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
   });
 });

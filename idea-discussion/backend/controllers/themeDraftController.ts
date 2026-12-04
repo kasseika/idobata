@@ -1,17 +1,14 @@
 /**
- * テーマの新規作成と、テーマ設定の下書きを作るコントローラー（issue #201, #241）
+ * テーマ設定の下書きを作るコントローラー（issue #201, #241）
  *
- * 目的: 管理画面のテーマの作成と編集を支える。
- *       - createUntitledTheme: 仮のタイトル（「無題のテーマ」）で draft のテーマを作る。
- *         管理画面の「新規作成」はこのテーマを作って編集画面を開き、設定は編集画面で行う
+ * 目的: 管理画面のテーマの編集を支える。
  *       - createThemeDraft: フォームに入力中のタイトル・説明・タグ、テーマの参考資料、
  *         「参加者に聞きたいこと」から、タイトル・説明・タグの下書きを AI に作らせて返す
  * 仕様: 下書きはどのステータスのテーマでも作れる（タイトル・説明・タグはどのステータスでも編集できるため）。
  *       参考資料・説明・「参加者に聞きたいこと」のどれもないときは作らない（材料なしで想像で書かせないため）。
- *       仮のタイトルは材料に含めない。
+ *       仮のタイトル（以前の新規作成で作られた「無題のテーマ」）は材料に含めない。
  *       下書きは返すだけで保存しない。管理者が確認して、テーマの更新 API で保存する。
- * 注意: 仮のタイトルの番号は、既存のタイトルを読んでから決める。同時に作ると同じタイトルになりうるが、
- *       タイトルの一意制約で後の方が失敗する（409）。管理者だけが操作し頻度も低いため、再試行はしない。
+ * 注意: テーマの新規作成は、管理者がタイトルを入力して POST /api/themes で行う（themeController の createTheme）。
  */
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
@@ -19,51 +16,10 @@ import {
   MAX_THEME_DRAFT_PURPOSE_CHARS,
   UNTITLED_THEME_TITLE_PATTERN,
   parseThemeDraftCurrent,
-  pickUntitledThemeTitle,
 } from "../constants/themeDraft.js";
 import Theme from "../models/Theme.js";
 import ThemeDocument from "../models/ThemeDocument.js";
 import { generateThemeDraft } from "../services/themeDraftGenerator.js";
-
-/** MongoDB の一意制約違反のエラーコード */
-const DUPLICATE_KEY_ERROR_CODE = 11000;
-
-/** 値が MongoDB の一意制約違反のエラーかを判定する */
-const isDuplicateKeyError = (error: unknown): boolean =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  error.code === DUPLICATE_KEY_ERROR_CODE;
-
-/**
- * 仮のタイトルで draft のテーマを作る
- *
- * タイトルは「無題のテーマ」。使われていれば、空いている一番小さい番号を付ける（「無題のテーマ 2」など）。
- */
-export const createUntitledTheme = async (_req: Request, res: Response) => {
-  try {
-    const existing = await Theme.find({
-      title: { $regex: UNTITLED_THEME_TITLE_PATTERN },
-    })
-      .select("title")
-      .lean();
-    const title = pickUntitledThemeTitle(existing.map((theme) => theme.title));
-    const theme = await Theme.create({ title, status: "draft" });
-    return res.status(201).json(theme);
-  } catch (error) {
-    if (isDuplicateKeyError(error)) {
-      return res.status(409).json({
-        message:
-          "同じタイトルのテーマが同時に作られました。もう一度お試しください。",
-      });
-    }
-    console.error(
-      "[ThemeDraft] 仮のタイトルのテーマを作れませんでした:",
-      error
-    );
-    return res.status(500).json({ message: "テーマの作成に失敗しました。" });
-  }
-};
 
 /**
  * テーマの情報から、タイトル・説明・タグの下書きを作って返す

@@ -30,6 +30,16 @@ import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
 import { deleteThemeWithRelatedData } from "../services/themeDeletionService.js";
 import { parseThemeInput } from "../utils/parseThemeInput.js";
 
+/** MongoDB の一意制約違反のエラーコード */
+const DUPLICATE_KEY_ERROR_CODE = 11000;
+
+/** 値が MongoDB の一意制約違反のエラーかを判定する */
+const isDuplicateKeyError = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  error.code === DUPLICATE_KEY_ERROR_CODE;
+
 /**
  * テーマの最新の「その他の意見」を、画面に返す形で取得する（issue #147）
  *
@@ -182,6 +192,13 @@ export const createTheme = async (req: Request, res: Response) => {
     const savedTheme = await theme.save();
     return res.status(201).json(savedTheme);
   } catch (error) {
+    // タイトルは一意。管理者がタイトルを入力して作るため、重なったときは入力し直せる理由を返す
+    if (isDuplicateKeyError(error)) {
+      return res.status(409).json({
+        message:
+          "同じタイトルのテーマがあります。別のタイトルを入力してください。",
+      });
+    }
     console.error("Error creating theme:", error);
     return res.status(500).json({
       message: "Error creating theme",

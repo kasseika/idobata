@@ -2,13 +2,15 @@
  * テーマ一覧ページ
  *
  * テーマの一覧と、インポート・エクスポート・新規作成の入口を置く。
- * 「新規テーマ作成」は、仮のタイトル（「無題のテーマ」）の下書きのテーマを作り、その編集画面の設定タブを開く（issue #241）。
- * 設定は編集画面で行う。作成フォームは置かない。
+ * 「新規テーマ作成」は、タイトルを入力するダイアログを開く。管理者がタイトルを確定したときだけ
+ * 下書きのテーマを作り、その編集画面の設定タブを開く（issue #241）。
+ * 何もせず閉じたときはテーマを作らない（空のテーマを残さないため）。説明などの設定は編集画面で行う。
  */
 import React from "react";
 import { useEffect, useState } from "react";
 import type { FC } from "react";
 import { useNavigate } from "react-router-dom";
+import ThemeCreateDialog from "../components/theme/ThemeCreateDialog";
 import ThemeExportDialog from "../components/theme/ThemeExportDialog";
 import ThemeImportDialog from "../components/theme/ThemeImportDialog";
 import ThemeTable from "../components/theme/ThemeTable";
@@ -33,23 +35,12 @@ const ThemeList: FC = () => {
   const [exportTargetId, setExportTargetId] = useState<string | null>(null);
   const [exportLoading, setExportLoading] = useState(false);
 
-  // 新規作成の状態（作成中か、作れなかったときの理由）
-  const [isCreating, setIsCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
+  // 新規作成のダイアログの状態
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
 
-  /** 仮のタイトルのテーマを作り、その編集画面の設定タブを開く */
-  const handleCreateTheme = async () => {
-    setIsCreating(true);
-    setCreateError(null);
-    const result = await apiClient.createUntitledTheme();
-    result.match(
-      (theme) => navigate(`/themes/${theme._id}?tab=settings`),
-      (error) => {
-        console.error("Failed to create untitled theme:", error);
-        setCreateError(error.message);
-        setIsCreating(false);
-      }
-    );
+  /** 作ったテーマの編集画面の設定タブを開く */
+  const handleThemeCreated = (theme: Theme) => {
+    navigate(`/themes/${theme._id}?tab=settings`);
   };
 
   const fetchThemes = async () => {
@@ -162,17 +153,11 @@ const ThemeList: FC = () => {
           <Button variant="outline" onClick={() => setShowImportDialog(true)}>
             テーマをインポート
           </Button>
-          <Button onClick={handleCreateTheme} disabled={isCreating}>
+          <Button onClick={() => setShowCreateDialog(true)}>
             新規テーマ作成
           </Button>
         </div>
       </div>
-
-      {createError && (
-        <div className="bg-red-100 text-red-700 p-4 rounded mb-4" role="alert">
-          {createError}
-        </div>
-      )}
 
       {loading ? (
         <div className="text-center py-4">読み込み中...</div>
@@ -185,6 +170,12 @@ const ThemeList: FC = () => {
           onExport={handleExport}
         />
       )}
+
+      <ThemeCreateDialog
+        open={showCreateDialog}
+        onCreated={handleThemeCreated}
+        onClose={() => setShowCreateDialog(false)}
+      />
 
       <ThemeImportDialog
         open={showImportDialog}
