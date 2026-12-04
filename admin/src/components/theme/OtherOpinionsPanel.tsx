@@ -130,7 +130,7 @@ const OtherOpinionsPanel = ({ themeId }: OtherOpinionsPanelProps) => {
   };
 
   return (
-    <div className="mt-8 border-t pt-6">
+    <div>
       <h2 className="text-xl font-bold mb-2">その他の意見</h2>
       <p className="text-sm text-muted-foreground mb-4">
         重要論点に拾われなかった意見を、趣旨の近いものごとに要約します。重要論点を生成した後に実行してください。
