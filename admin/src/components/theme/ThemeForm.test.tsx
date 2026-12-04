@@ -3,6 +3,7 @@
  *
  * 目的: 新規作成と編集で、フォームが扱う設定の範囲が違うことを検証する。
  *       - 新規作成では、AIパイプラインの設定も一緒に作成する
+ *       - 新規作成に成功すると、作成したテーマの編集画面の設定タブを開く（続けて参考資料を追加できるようにするため）
  *       - 新規作成で既定値の読み込みに失敗したときは、エラーを表示する
  *       - 編集では、AIパイプラインを扱わない（編集ページの「AIパイプライン」タブで別に保存するため）。
  *         更新のときにパイプライン設定を送ると、タブで保存した新しい設定を古い値で上書きしてしまう
@@ -12,7 +13,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import React from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { apiClient } from "../../services/api/apiClient";
 import { ApiError, ApiErrorType } from "../../services/api/apiError";
@@ -55,6 +56,17 @@ const renderForm = (props: { theme?: Theme; isEdit?: boolean } = {}) =>
     </MemoryRouter>
   );
 
+/** 画面の遷移先を検証するため、現在の URL（パスとクエリ）を表示する */
+const CurrentLocation = () => {
+  const location = useLocation();
+  return (
+    <div data-testid="current-location">
+      {location.pathname}
+      {location.search}
+    </div>
+  );
+};
+
 beforeEach(() => {
   vi.mocked(apiClient.getPipelineDefaults).mockResolvedValue(
     ok({ stages: [extractionStage] })
@@ -83,6 +95,26 @@ describe("ThemeForm の新規作成", () => {
           extraction: { prompt: "会話から課題を漏れなく抜き出してください。" },
         },
       })
+    );
+  });
+
+  test("作成に成功すると、作成したテーマの編集画面の設定タブを開く", async () => {
+    // 前提: 新規作成画面からタイトルを入れて作成し、作成したテーマが返る
+    const user = userEvent.setup();
+    vi.mocked(apiClient.createTheme).mockResolvedValue(ok(draftTheme));
+    render(
+      <MemoryRouter initialEntries={["/themes/new"]}>
+        <ThemeForm />
+        <CurrentLocation />
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText(/タイトル/), "働き方の見直し");
+    await user.click(screen.getByRole("button", { name: "作成" }));
+
+    // 検証: 参考資料をすぐ追加できるよう、一覧ではなく作成したテーマの設定タブへ移る
+    expect(await screen.findByTestId("current-location")).toHaveTextContent(
+      "/themes/650000000000000000000001?tab=settings"
     );
   });
 
