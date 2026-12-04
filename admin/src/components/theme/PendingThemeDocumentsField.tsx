@@ -8,6 +8,7 @@
  * - 選んだ資料は一覧で表示し、「選んだ資料を外す」でまとめて外せる
  *
  * 注意: 選んだ資料と、添付できない理由の判定は呼び出し側が持つ。この欄は表示と選択の操作だけを受け持つ。
+ *       作成中は disabled にして、資料を変えられないようにすること（作成の完了時に引き渡す資料と、表示がずれないため）。
  */
 import { useId, useState } from "react";
 import type { FC } from "react";
@@ -21,12 +22,15 @@ interface PendingThemeDocumentsFieldProps {
   onFilesChange: (files: File[]) => void;
   /** 欄の下に出すエラー（なければ表示しない） */
   error?: string;
+  /** true のとき、資料の選択と「選んだ資料を外す」をできなくする */
+  disabled?: boolean;
 }
 
 const PendingThemeDocumentsField: FC<PendingThemeDocumentsFieldProps> = ({
   files,
   onFilesChange,
   error,
+  disabled = false,
 }) => {
   const inputId = useId();
   // ファイル入力は値を直接空にできないため、key を変えて作り直す
@@ -46,6 +50,7 @@ const PendingThemeDocumentsField: FC<PendingThemeDocumentsFieldProps> = ({
           id={inputId}
           type="file"
           multiple
+          disabled={disabled}
           accept={ACCEPTED_THEME_DOCUMENT_EXTENSIONS}
           onChange={(e) => {
             const picked = Array.from(e.target.files ?? []);
@@ -64,6 +69,7 @@ const PendingThemeDocumentsField: FC<PendingThemeDocumentsFieldProps> = ({
             type="button"
             variant="outline"
             size="sm"
+            disabled={disabled}
             onClick={() => {
               onFilesChange([]);
               setInputKey((key) => key + 1);

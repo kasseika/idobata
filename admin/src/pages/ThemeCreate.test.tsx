@@ -8,9 +8,12 @@
  *         （添付は設定タブの参考資料パネルが行う。issue #236 と同じ仕組み）
  *       - 資料を選んでいない・添付できない資料があるときは、テーマを作らずに理由を表示する
  *       - テーマを作れなかったときは、理由を表示して画面に留まる
+ *       - 作り方を切り替えて戻っても、入力した内容と選んだ資料は残る
+ *       - 作成中は、作り方の切り替えと資料の変更をできなくする（表示と違う資料を引き渡したり、
+ *         作成の完了で切り替え後の画面から勝手に移ったりしないため）
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import React from "react";
@@ -71,6 +74,13 @@ const CurrentLocation = () => {
   );
 };
 
+/** 「資料から作る」のフォームの区分（選ばれていないときは隠れていて見つからない） */
+const documentsForm = () =>
+  screen.getByRole("region", { name: "資料から作る" });
+
+/** 「空から作る」のフォームの区分 */
+const blankForm = () => screen.getByRole("region", { name: "空から作る" });
+
 const renderPage = () =>
   render(
     <MemoryRouter initialEntries={["/themes/new"]}>
@@ -91,7 +101,12 @@ describe("ThemeCreate の作り方の選択", () => {
     renderPage();
 
     expect(screen.getByRole("radio", { name: /空から作る/ })).toBeChecked();
-    expect(screen.getByLabelText(/タイトル/)).toBeInTheDocument();
+    expect(
+      within(blankForm()).getByRole("textbox", { name: /タイトル/ })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "資料から作る" })
+    ).not.toBeInTheDocument();
   });
 
   test("「資料から作る」を選ぶと、タイトルの入力欄はなく、資料を選ぶ欄を表示する", async () => {
@@ -100,8 +115,12 @@ describe("ThemeCreate の作り方の選択", () => {
 
     await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
 
-    expect(screen.queryByLabelText(/タイトル/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText("添付する資料")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: /タイトル/ })
+    ).not.toBeInTheDocument();
+    expect(
+      within(documentsForm()).getByLabelText("添付する資料")
+    ).toBeInTheDocument();
   });
 });
 
@@ -115,11 +134,13 @@ describe("ThemeCreate の「資料から作る」", () => {
     renderPage();
 
     await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
-    await user.upload(screen.getByLabelText("添付する資料"), [
+    await user.upload(within(documentsForm()).getByLabelText("添付する資料"), [
       workRulesFile,
       historyFile,
     ]);
-    await user.click(screen.getByRole("button", { name: "作成" }));
+    await user.click(
+      within(documentsForm()).getByRole("button", { name: "作成" })
+    );
 
     // 検証: 仮のタイトルのテーマを1つ作り、そのテーマの設定タブへ資料を2つとも引き渡す
     expect(apiClient.createUntitledTheme).toHaveBeenCalledTimes(1);
@@ -139,7 +160,9 @@ describe("ThemeCreate の「資料から作る」", () => {
     renderPage();
 
     await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
-    await user.click(screen.getByRole("button", { name: "作成" }));
+    await user.click(
+      within(documentsForm()).getByRole("button", { name: "作成" })
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "参考資料を1つ以上選んでください。"
@@ -156,11 +179,13 @@ describe("ThemeCreate の「資料から作る」", () => {
     renderPage();
 
     await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
-    await user.upload(screen.getByLabelText("添付する資料"), [
+    await user.upload(within(documentsForm()).getByLabelText("添付する資料"), [
       spreadsheetFile,
       workRulesFile,
     ]);
-    await user.click(screen.getByRole("button", { name: "作成" }));
+    await user.click(
+      within(documentsForm()).getByRole("button", { name: "作成" })
+    );
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
@@ -183,8 +208,13 @@ describe("ThemeCreate の「資料から作る」", () => {
     renderPage();
 
     await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
-    await user.upload(screen.getByLabelText("添付する資料"), workRulesFile);
-    await user.click(screen.getByRole("button", { name: "作成" }));
+    await user.upload(
+      within(documentsForm()).getByLabelText("添付する資料"),
+      workRulesFile
+    );
+    await user.click(
+      within(documentsForm()).getByRole("button", { name: "作成" })
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "同じタイトルのテーマが同時に作られました。もう一度お試しください。"
@@ -192,5 +222,72 @@ describe("ThemeCreate の「資料から作る」", () => {
     expect(screen.getByTestId("current-location")).toHaveTextContent(
       "/themes/new"
     );
+    // 検証: 作り直せるよう、作り方の切り替えと資料の変更はまたできるようになる
+    expect(screen.getByRole("radio", { name: /空から作る/ })).toBeEnabled();
+    expect(
+      within(documentsForm()).getByLabelText("添付する資料")
+    ).toBeEnabled();
+  });
+
+  test("作成中は、作り方の切り替えと資料の変更をできなくする", async () => {
+    // 前提: テーマの作成の応答がまだ返ってこない
+    const user = userEvent.setup();
+    vi.mocked(apiClient.createUntitledTheme).mockReturnValue(
+      new Promise(() => {})
+    );
+    renderPage();
+
+    await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
+    await user.upload(
+      within(documentsForm()).getByLabelText("添付する資料"),
+      workRulesFile
+    );
+    await user.click(
+      within(documentsForm()).getByRole("button", { name: "作成" })
+    );
+
+    expect(screen.getByRole("radio", { name: /空から作る/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /資料から作る/ })).toBeDisabled();
+    expect(
+      within(documentsForm()).getByLabelText("添付する資料")
+    ).toBeDisabled();
+    expect(
+      within(documentsForm()).getByRole("button", { name: "選んだ資料を外す" })
+    ).toBeDisabled();
+  });
+});
+
+describe("ThemeCreate の作り方の切り替え", () => {
+  test("「空から作る」で入力した内容は、「資料から作る」に切り替えて戻っても残る", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(
+      within(blankForm()).getByRole("textbox", { name: /タイトル/ }),
+      "働き方の見直し"
+    );
+    await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
+    await user.click(screen.getByRole("radio", { name: /空から作る/ }));
+
+    expect(
+      within(blankForm()).getByRole("textbox", { name: /タイトル/ })
+    ).toHaveValue("働き方の見直し");
+  });
+
+  test("「資料から作る」で選んだ資料は、「空から作る」に切り替えて戻っても残る", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
+    await user.upload(
+      within(documentsForm()).getByLabelText("添付する資料"),
+      workRulesFile
+    );
+    await user.click(screen.getByRole("radio", { name: /空から作る/ }));
+    await user.click(screen.getByRole("radio", { name: /資料から作る/ }));
+
+    expect(
+      within(documentsForm()).getByRole("list", { name: "選んだ資料" })
+    ).toHaveTextContent("就業規則.md");
   });
 });

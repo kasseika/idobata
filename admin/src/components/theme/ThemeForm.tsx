@@ -96,12 +96,15 @@ interface ThemeFormProps {
    *       その場で API を呼び出す区分だけを置くこと。
    */
   afterSections?: ReactNode;
+  /** 保存中かどうかが変わったときに呼ぶ（新規作成画面が、保存中に作り方を切り替えられないようにするため） */
+  onSubmittingChange?: (isSubmitting: boolean) => void;
 }
 
 const ThemeForm: FC<ThemeFormProps> = ({
   theme,
   isEdit = false,
   afterSections,
+  onSubmittingChange,
 }) => {
   const navigate = useNavigate();
   // 保存バーのボタンはフォームの外にあるため、form 属性でこのフォームに結び付ける
@@ -129,6 +132,10 @@ const ThemeForm: FC<ThemeFormProps> = ({
   const [isDraftDialogOpen, setIsDraftDialogOpen] = useState(false);
   // AIパイプラインは新規作成のときだけ扱う。編集では既定値も読み込まない
   const pipeline = usePipelineConfig(undefined, { enabled: !isEdit });
+
+  useEffect(() => {
+    onSubmittingChange?.(isSubmitting);
+  }, [isSubmitting, onSubmittingChange]);
 
   useEffect(() => {
     if (isEdit && theme) {

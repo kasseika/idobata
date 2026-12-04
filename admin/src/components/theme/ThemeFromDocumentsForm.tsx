@@ -7,8 +7,10 @@
  *
  * 注意: テーマだけ作られて資料が添付されないのを防ぐため、資料を選んでいない・添付できない資料があるときは作成しない。
  *       中身が空のテーマを自動で消すことはしない。不要になったテーマは、テーマ一覧から管理者が削除する。
+ *       作成中は資料を変えられないようにし、作成中かどうかを onSubmittingChange で呼び出し側に知らせる
+ *       （呼び出し側は、作成中に作り方を切り替えられないようにする）。
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FC, FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiClient } from "../../services/api/apiClient";
@@ -19,7 +21,14 @@ import {
   toPendingThemeDocumentsState,
 } from "./pendingThemeDocuments";
 
-const ThemeFromDocumentsForm: FC = () => {
+interface ThemeFromDocumentsFormProps {
+  /** 作成中かどうかが変わったときに呼ぶ */
+  onSubmittingChange?: (isSubmitting: boolean) => void;
+}
+
+const ThemeFromDocumentsForm: FC<ThemeFromDocumentsFormProps> = ({
+  onSubmittingChange,
+}) => {
   const navigate = useNavigate();
   const [documentFiles, setDocumentFiles] = useState<File[]>([]);
   // 資料の欄に出すエラー（資料を選んでいない・添付できない資料がある）
@@ -27,6 +36,10 @@ const ThemeFromDocumentsForm: FC = () => {
   // テーマを作れなかったときのエラー
   const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    onSubmittingChange?.(isSubmitting);
+  }, [isSubmitting, onSubmittingChange]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -82,6 +95,7 @@ const ThemeFromDocumentsForm: FC = () => {
               setDocumentError("");
             }}
             error={documentError}
+            disabled={isSubmitting}
           />
         </div>
       </section>
