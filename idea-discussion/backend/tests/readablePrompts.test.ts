@@ -5,6 +5,7 @@
  *       - チャットからの抽出: 1件の文を 120 字以内にし、発言者を「ユーザー」と書かない
  *       - 重要論点の生成: 「詳しく書く」指示をやめ、文字数の指定（50〜100 文字）とそろえる。
  *         理想像の妥当性を問う質問で、極端な理想像を立てない
+ *       - インポートからの抽出: 既定の指針の例に、投稿に書かれていない場や経緯を示さない（issue #224）
  * 前提: 観測するのは、モックした LLM（callLLM）が受け取るメッセージの内容である。
  *       DB・リンキング・Socket はモックしている。
  */
@@ -136,5 +137,17 @@ describe("重要論点の生成", () => {
 
     expect(defaultPrompt).not.toContain("詳細に記述");
     expect(defaultPrompt).toContain("極端");
+  });
+});
+
+describe("インポートからの課題・解決策の抽出（issue #224）", () => {
+  test("既定の指針で、書ける内容がなければ二文目を省いてよいとし、例に投稿に無い場や「〜から抽出された」の型を示さないこと", () => {
+    // 前提: 例の語句や型は小さなモデルに写されやすく、短い投稿で投稿の場や経緯を作る原因になる
+    const defaultPrompt =
+      getPipelineStageById("extraction_import")?.defaultPrompt ?? "";
+
+    expect(defaultPrompt).toContain("一文でよい");
+    expect(defaultPrompt).not.toContain("フォーラム");
+    expect(defaultPrompt).not.toContain("から抽出された");
   });
 });

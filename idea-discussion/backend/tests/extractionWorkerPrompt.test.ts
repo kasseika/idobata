@@ -275,5 +275,21 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
       expect(rulePosition).toBeGreaterThan(prompt.indexOf("Rules:"));
       expect(rulePosition).toBeLessThan(prompt.indexOf("Output Format"));
     });
+
+    test("推測での抽出を許す指示をせず、出力形式で二文構成を求めない（issue #224）", async () => {
+      // 前提: 設定した指針には「二文構成」の語が含まれないため、プロンプトに現れればコード側の記述である
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "tweet", sourceOriginId: 取り込みID },
+      } as never);
+
+      const prompt = getSentPrompt();
+      expect(prompt).not.toContain("strongly implied");
+      expect(prompt).not.toContain("二文構成");
+    });
   });
 });
