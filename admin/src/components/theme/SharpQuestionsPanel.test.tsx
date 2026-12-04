@@ -5,7 +5,6 @@
  *       - 論点ごとに「気になる」の数を表示すること（付いていない論点は 0）
  *       - 数の読み込みに失敗したときは、0 と誤解させずにエラーを表示すること
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
- *       ThemeForm は編集モード（isEdit）で描画する。重要論点一覧は編集モードでだけ表示される。
  */
 import { act, render, screen, within } from "@testing-library/react";
 import { err, ok } from "neverthrow";
@@ -15,11 +14,10 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { apiClient } from "../../services/api/apiClient";
 import { ApiError, ApiErrorType } from "../../services/api/apiError";
 import type { Question, Theme } from "../../services/api/types";
-import ThemeForm from "./ThemeForm";
+import SharpQuestionsPanel from "./SharpQuestionsPanel";
 
 vi.mock("../../services/api/apiClient", () => ({
   apiClient: {
-    getPipelineDefaults: vi.fn(),
     getQuestionsByTheme: vi.fn(),
     getQuestionLikeCounts: vi.fn(),
   },
@@ -49,10 +47,10 @@ const evaluationQuestion: Question = {
   updatedAt: "2026-11-11T09:00:00.000Z",
 };
 
-const renderThemeForm = () =>
+const renderPanel = () =>
   render(
     <MemoryRouter>
-      <ThemeForm theme={theme} isEdit />
+      <SharpQuestionsPanel themeId={theme._id} />
     </MemoryRouter>
   );
 
@@ -65,22 +63,19 @@ const findQuestionRow = async (tagLine: string) => {
 };
 
 beforeEach(() => {
-  vi.mocked(apiClient.getPipelineDefaults).mockResolvedValue(
-    ok({ stages: [] })
-  );
   vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
     ok([workStyleQuestion, evaluationQuestion])
   );
 });
 
-describe("ThemeForm の重要論点一覧の「気になる」", () => {
+describe("SharpQuestionsPanel の重要論点一覧の「気になる」", () => {
   test("論点ごとに「気になる」の数を表示する", async () => {
     // 前提: 在宅と出社の論点に3件、評価の論点には0件
     vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(
       ok({ [workStyleQuestion._id]: 3, [evaluationQuestion._id]: 0 })
     );
 
-    renderThemeForm();
+    renderPanel();
 
     // 検証: 一覧に「気になる」の列があり、各行に論点の数が出る
     expect(
@@ -131,11 +126,11 @@ describe("ThemeForm の重要論点一覧の「気になる」", () => {
       }
     );
 
-    const { rerender } = renderThemeForm();
+    const { rerender } = renderPanel();
     await screen.findByText("在宅と出社の両立");
     rerender(
       <MemoryRouter>
-        <ThemeForm theme={benefitsTheme} isEdit />
+        <SharpQuestionsPanel themeId={benefitsTheme._id} />
       </MemoryRouter>
     );
     const lunchRow = await findQuestionRow("社員食堂");
@@ -156,7 +151,7 @@ describe("ThemeForm の重要論点一覧の「気になる」", () => {
       err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
     );
 
-    renderThemeForm();
+    renderPanel();
 
     // 検証: エラーを表示し、論点の行に 0 を出さない
     expect(

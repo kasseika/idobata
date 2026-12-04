@@ -2,6 +2,7 @@
  * 参考資料パネル（issue #200）
  *
  * 目的: テーマ編集画面で、チャットAIが前提として参照する参考資料を添付・閲覧・編集・削除できるようにする。
+ *       テーマ編集画面では「設定」タブのフォームの下に置く。各操作はその場で保存され、フォームの「更新」とは関係しない。
  * 仕様: テーマの保存済みステータスによって、できる操作が変わる（バックエンドの制限と同じ）。
  *       - draft: 理由なしで添付・テキストの編集・削除ができる
  *       - active: すべての変更に変更理由が必要。理由は変更履歴に残る
@@ -406,9 +407,15 @@ const ThemeDocumentsPanel = ({
   };
 
   return (
-    <div className="mt-8 border-t pt-6">
-      <div className="flex items-center justify-between mb-2">
-        <h2 className="text-xl font-bold">参考資料</h2>
+    <section className="rounded-lg border border-border p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-lg font-semibold">参考資料</h2>
+          {/* テーマのフォームと同じタブに置くため、「更新」とは別に保存されることを示す */}
+          <span className="text-sm bg-muted text-muted-foreground px-2 py-0.5 rounded-full">
+            変更はすぐ反映されます
+          </span>
+        </div>
         <Button
           type="button"
           variant="outline"
@@ -677,7 +684,7 @@ const ThemeDocumentsPanel = ({
           </DialogContent>
         )}
       </Dialog>
-    </div>
+    </section>
   );
 };
 
