@@ -5,15 +5,19 @@
  *       - 下書きのテーマでは、ステージのプロンプトを変えて保存でき、送るのはパイプライン設定だけである
  *       - 保存に失敗したときは、エラーを表示する
  *       - 公開中のテーマでは通常の編集と保存はできず、緊急修正で変更できる
- *       - 既定値の読み込みに失敗したときは、エラーを表示する
+ *       - 既定値の読み込みに失敗したときは、エラーを表示し、保存できないようにする
+ *       - 保存中は編集できない（保存した内容と画面の内容を食い違わせないため）
+ *       - 緊急修正はダイアログで行い、送信中は二重送信も閉じることもできない
+ *       - 緊急修正に失敗した後に入力を直すと、前のエラーを消す
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import React from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { apiClient } from "../../services/api/apiClient";
+import type { ApiResult } from "../../services/api/apiClient";
 import { ApiError, ApiErrorType } from "../../services/api/apiError";
 import type { PipelineStageDefault, Theme } from "../../services/api/types";
 import ThemePipelinePanel from "./ThemePipelinePanel";
@@ -180,5 +184,156 @@ describe("ThemePipelinePanel", () => {
         "パイプライン設定の読み込みに失敗しました。ページを再読み込みしてください。"
       )
     ).toBeInTheDocument();
+  });
+});
+
+describe("ThemePipelinePanel の保存中・読み込み失敗", () => {
+  test("保存中は、プロンプトを編集できない", async () => {
+    // 前提: 保存の応答がまだ届いていない
+    const user = userEvent.setup();
+    let resolveUpdate: (result: ApiResult<Theme>) => void = () => {};
+    vi.mocked(apiClient.updateTheme).mockReturnValue(
+      new Promise((resolve) => {
+        resolveUpdate = resolve;
+      })
+    );
+    render(<ThemePipelinePanel theme={draftTheme} />);
+
+    const promptInput = await openExtractionStage(user);
+    await user.type(promptInput, "追記");
+    await user.click(
+      screen.getByRole("button", { name: "AIパイプラインを保存" })
+    );
+
+    // 検証: 応答が届くまでは編集できない
+    expect(promptInput).toBeDisabled();
+
+    await act(async () => {
+      resolveUpdate(ok(draftTheme));
+    });
+    // 検証: 応答が届いたら、また編集できる
+    expect(promptInput).toBeEnabled();
+  });
+
+  test("既定値の読み込みに失敗したときは、保存できない", async () => {
+    vi.mocked(apiClient.getPipelineDefaults).mockResolvedValue(
+      err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
+    );
+
+    render(<ThemePipelinePanel theme={draftTheme} />);
+    await screen.findByText(
+      "パイプライン設定の読み込みに失敗しました。ページを再読み込みしてください。"
+    );
+
+    expect(
+      screen.getByRole("button", { name: "AIパイプラインを保存" })
+    ).toBeDisabled();
+  });
+});
+
+describe("ThemePipelinePanel の緊急修正ダイアログ", () => {
+  /** 抽出ステージのプロンプトの緊急修正ダイアログを開き、そのダイアログを返す */
+  const openPromptEmergencyDialog = async (
+    user: ReturnType<typeof userEvent.setup>
+  ) => {
+    await openExtractionStage(user);
+    // プロンプト欄の横の「緊急修正」（2つ目）を押す
+    const [, promptEmergencyButton] = screen.getAllByRole("button", {
+      name: "緊急修正",
+    });
+    await user.click(promptEmergencyButton);
+    return screen.getByRole("dialog", { name: "緊急修正" });
+  };
+
+  test("緊急修正はダイアログで開き、Esc キーで閉じられる", async () => {
+    const user = userEvent.setup();
+    render(<ThemePipelinePanel theme={activeTheme} />);
+
+    const dialog = await openPromptEmergencyDialog(user);
+    expect(dialog).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+
+    // 検証: 送信していなければ Esc で閉じられる
+    expect(
+      screen.queryByRole("dialog", { name: "緊急修正" })
+    ).not.toBeInTheDocument();
+  });
+
+  test("送信中は、二重に送ることも、ダイアログを閉じることもできない", async () => {
+    // 前提: 緊急修正の応答がまだ届いていない
+    const user = userEvent.setup();
+    let resolveEmergency: (result: ApiResult<Theme>) => void = () => {};
+    vi.mocked(apiClient.emergencyUpdatePipelineConfig).mockReturnValue(
+      new Promise((resolve) => {
+        resolveEmergency = resolve;
+      })
+    );
+    render(<ThemePipelinePanel theme={activeTheme} />);
+
+    const dialog = await openPromptEmergencyDialog(user);
+    await user.type(
+      within(dialog).getByLabelText(/変更理由/),
+      "プロンプトの誤字を修正"
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "修正を適用" })
+    );
+
+    // 検証: 送信中は適用もキャンセルも押せず、Esc でも閉じない
+    expect(
+      within(dialog).getByRole("button", { name: "適用中..." })
+    ).toBeDisabled();
+    expect(
+      within(dialog).getByRole("button", { name: "キャンセル" })
+    ).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(
+      screen.getByRole("dialog", { name: "緊急修正" })
+    ).toBeInTheDocument();
+    expect(apiClient.emergencyUpdatePipelineConfig).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveEmergency(
+        ok({
+          ...activeTheme,
+          pipelineConfig: { extraction: { prompt: revisedPrompt } },
+        })
+      );
+    });
+
+    // 検証: 応答が届いたらダイアログを閉じ、完了を表示する
+    expect(
+      screen.queryByRole("dialog", { name: "緊急修正" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("緊急修正が完了しました。変更はログに記録されました。")
+    ).toBeInTheDocument();
+  });
+
+  test("失敗した後に変更理由を直すと、前のエラーを消す", async () => {
+    // 前提: 緊急修正がサーバーエラーで失敗する
+    const user = userEvent.setup();
+    vi.mocked(apiClient.emergencyUpdatePipelineConfig).mockResolvedValue(
+      err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
+    );
+    render(<ThemePipelinePanel theme={activeTheme} />);
+
+    const dialog = await openPromptEmergencyDialog(user);
+    const reasonInput = within(dialog).getByLabelText(/変更理由/);
+    await user.type(reasonInput, "誤字を修正");
+    await user.click(
+      within(dialog).getByRole("button", { name: "修正を適用" })
+    );
+    expect(
+      await within(dialog).findByText(/緊急修正に失敗しました/)
+    ).toBeInTheDocument();
+
+    await user.type(reasonInput, "（再送）");
+
+    // 検証: 入力を直したら、前のエラーは消える
+    expect(
+      within(dialog).queryByText(/緊急修正に失敗しました/)
+    ).not.toBeInTheDocument();
   });
 });

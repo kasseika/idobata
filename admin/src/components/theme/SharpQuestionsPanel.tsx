@@ -12,6 +12,9 @@ import type { FC } from "react";
 import { apiClient } from "../../services/api/apiClient";
 import type { Question } from "../../services/api/types";
 
+/** 重要論点の生成を始めてから、一覧を読み直すまでの待ち時間（ミリ秒） */
+const QUESTIONS_REFRESH_DELAY_MS = 5000;
+
 interface SharpQuestionsPanelProps {
   /** 重要論点を扱うテーマの ID */
   themeId: string;
@@ -30,8 +33,9 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const [isGeneratingDebateAnalysis, setIsGeneratingDebateAnalysis] = useState<
     Record<string, boolean>
   >({});
-  const [isGeneratingVisualReport, setIsGeneratingVisualReport] =
-    useState(false);
+  const [isGeneratingVisualReport, setIsGeneratingVisualReport] = useState<
+    Record<string, boolean>
+  >({});
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [questionsError, setQuestionsError] = useState<string | null>(null);
   // 重要論点ごとの「気になる」の数（issue #178）。未取得・取得失敗のときは null
@@ -39,20 +43,35 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     null
   );
   const [likeCountsError, setLikeCountsError] = useState<string | null>(null);
-  // 最新の「気になる」の読み込みの番号。古い読み込みの応答で、新しい結果を上書きしないために使う
-  const latestLikeCountsRequestRef = useRef(0);
+  // 最新の読み込み（論点一覧と「気になる」の数）の番号。古い読み込みの応答で、新しい結果を上書きしないために使う
+  const latestLoadRequestRef = useRef(0);
+  // 表示中のテーマ。生成の応答が届いた時点で、別のテーマに切り替わっていないかを確かめるために使う
+  const currentThemeIdRef = useRef(themeId);
+  // 生成後の再読み込みのタイマー。テーマを切り替えたら取り消す
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    currentThemeIdRef.current = themeId;
     fetchQuestions(themeId);
+    return () => {
+      // 前のテーマの再読み込みが、切り替え後に走らないようにする
+      if (refreshTimerRef.current !== null) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+    };
   }, [themeId]);
 
   const fetchQuestions = async (themeId: string) => {
     setIsLoadingQuestions(true);
     setQuestionsError(null);
-    // 論点一覧の読み込みを始めた時点で、それより前の「気になる」の読み込みを無効にする
-    const likeCountsRequestId = ++latestLikeCountsRequestRef.current;
+    // 論点一覧の読み込みを始めた時点で、それより前の読み込み（論点一覧・「気になる」の数）を無効にする
+    const requestId = ++latestLoadRequestRef.current;
 
     const result = await apiClient.getQuestionsByTheme(themeId);
+    if (requestId !== latestLoadRequestRef.current) {
+      return;
+    }
 
     if (result.isErr()) {
       console.error("Failed to fetch questions:", result.error);
@@ -63,7 +82,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
 
     setQuestions(result.value);
     setIsLoadingQuestions(false);
-    await fetchLikeCounts(themeId, likeCountsRequestId);
+    await fetchLikeCounts(themeId, requestId);
   };
 
   /**
@@ -75,7 +94,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
    */
   const fetchLikeCounts = async (themeId: string, requestId: number) => {
     const result = await apiClient.getQuestionLikeCounts(themeId);
-    if (requestId !== latestLikeCountsRequestRef.current) {
+    if (requestId !== latestLoadRequestRef.current) {
       return;
     }
     setLikeCountsError(null);
@@ -94,6 +113,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     setSuccessMessage(null);
 
     const result = await apiClient.generateQuestions(themeId);
+    // 応答を待つ間に別のテーマへ切り替わった場合は、切り替え後の画面に結果を出さない
+    if (currentThemeIdRef.current !== themeId) {
+      return;
+    }
 
     if (result.isErr()) {
       console.error("Failed to generate questions:", result.error);
@@ -106,29 +129,34 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       "重要論点の生成を開始しました。しばらくすると重要論点リストに表示されます。"
     );
 
-    setTimeout(() => {
+    if (refreshTimerRef.current !== null) {
+      clearTimeout(refreshTimerRef.current);
+    }
+    refreshTimerRef.current = setTimeout(() => {
+      refreshTimerRef.current = null;
       fetchQuestions(themeId);
-    }, 5000);
+    }, QUESTIONS_REFRESH_DELAY_MS);
 
     setIsGeneratingQuestions(false);
   };
 
-  const handleGenerateVisualReport = async () => {
-    if (!selectedQuestionId) return;
-
-    setIsGeneratingVisualReport(true);
+  /**
+   * 指定した論点のイラストまとめ（ビジュアルレポート）の生成を始める
+   *
+   * 注意: 論点の ID は引数で受け取る。選択中の行（selectedQuestionId）から読むと、
+   *       同じクリックで選択を書き換えても古い値を読んでしまうため（issue #227）
+   */
+  const handleGenerateVisualReport = async (questionId: string) => {
+    setIsGeneratingVisualReport((prev) => ({ ...prev, [questionId]: true }));
     setQuestionsError(null);
     setSuccessMessage(null);
 
-    const result = await apiClient.generateVisualReport(
-      themeId,
-      selectedQuestionId
-    );
+    const result = await apiClient.generateVisualReport(themeId, questionId);
 
     if (result.isErr()) {
       console.error("Failed to generate visual report:", result.error);
       setQuestionsError("ビジュアルレポートの生成に失敗しました。");
-      setIsGeneratingVisualReport(false);
+      setIsGeneratingVisualReport((prev) => ({ ...prev, [questionId]: false }));
       return;
     }
 
@@ -136,7 +164,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       "ビジュアルレポートの生成を開始しました。しばらくすると重要論点の詳細画面で確認できます。"
     );
 
-    setIsGeneratingVisualReport(false);
+    setIsGeneratingVisualReport((prev) => ({ ...prev, [questionId]: false }));
   };
 
   const handleGenerateReport = async (
@@ -402,6 +430,8 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                     className={`hover:bg-muted/50 cursor-pointer ${selectedQuestionId === question._id ? "bg-muted/30" : ""}`}
                     onClick={() => setSelectedQuestionId(question._id)}
                     onKeyDown={(e) => {
+                      // 行の中のボタンで押したキーは、ボタンの操作として通す（ここで止めない）
+                      if (e.target !== e.currentTarget) return;
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         setSelectedQuestionId(question._id);
@@ -457,14 +487,14 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedQuestionId(question._id);
-                          handleGenerateVisualReport();
+                          handleGenerateVisualReport(question._id);
                         }}
-                        disabled={isGeneratingVisualReport}
+                        disabled={isGeneratingVisualReport[question._id]}
+                        aria-label={`「${question.tagLine}」のイラストまとめを更新する`}
                         className="px-3 py-1 bg-primary text-primary-foreground rounded-full text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:bg-primary/90"
                         type="button"
                       >
-                        {isGeneratingVisualReport &&
-                        selectedQuestionId === question._id ? (
+                        {isGeneratingVisualReport[question._id] ? (
                           <span className="flex items-center">
                             <svg
                               className="animate-spin -ml-1 mr-1 h-3 w-3"
@@ -503,6 +533,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           handleGenerateDebateAnalysis(question._id, e);
                         }}
                         disabled={isGeneratingDebateAnalysis[question._id]}
+                        aria-label={`「${question.tagLine}」の論点まとめを更新する`}
                         className="px-3 py-1 bg-primary text-primary-foreground rounded-full text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:bg-primary/90"
                         type="button"
                       >
@@ -545,6 +576,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           handleGenerateReport(question._id, e);
                         }}
                         disabled={isGeneratingReports[question._id]}
+                        aria-label={`「${question.tagLine}」の市民意見レポートを更新する`}
                         className="px-3 py-1 bg-primary text-primary-foreground rounded-full text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:bg-primary/90"
                         type="button"
                       >

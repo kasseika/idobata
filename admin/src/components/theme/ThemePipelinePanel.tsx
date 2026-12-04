@@ -7,6 +7,8 @@
  * 注意: 編集できるのは、保存済みのステータスが下書きのテーマだけである。
  *       公開中のテーマは、各欄の「緊急修正」から理由を添えて変更する（理由はログに残り、透明性ページで公開される）。
  *       終了・アーカイブのテーマは変更できない。
+ *       保存中は編集できない。送った内容と画面の内容が食い違ったまま「保存しました」と出さないため。
+ *       緊急修正の送信中はダイアログを閉じられない。閉じて開き直したダイアログに、前の応答が届かないようにするため。
  */
 import React, { useState } from "react";
 import type { FC } from "react";
@@ -17,6 +19,14 @@ import type {
 } from "../../services/api/types";
 import { THEME_STATUS_LABELS } from "../../utils/themeStatus";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 import ModelOptions from "./ModelOptions";
 import PipelineConfigEditor from "./PipelineConfigEditor";
 import type { PipelineField } from "./PipelineConfigEditor";
@@ -27,7 +37,7 @@ type Notice =
   | { kind: "success"; text: string }
   | { kind: "error"; text: string };
 
-/** 緊急修正のモーダルで編集中の内容 */
+/** 緊急修正のダイアログで編集中の内容 */
 interface EmergencyDraft {
   stageId: string;
   field: PipelineField;
@@ -50,9 +60,12 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
   const [emergencyDraft, setEmergencyDraft] = useState<EmergencyDraft | null>(
     null
   );
+  const [isApplyingEmergency, setIsApplyingEmergency] = useState(false);
   const [emergencyError, setEmergencyError] = useState<string | null>(null);
 
   const handleSave = async () => {
+    // 既定値を読み込めていないと、既定値と同じ項目を除けず、保存する内容が正しくならない
+    if (!pipeline.isReady || isSaving) return;
     setIsSaving(true);
     setNotice(null);
     const result = await apiClient.updateTheme(theme._id, {
@@ -73,8 +86,8 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
     setIsSaving(false);
   };
 
-  /** 緊急修正のモーダルを、いまの値を入れた状態で開く */
-  const openEmergencyModal = (stageId: string, field: PipelineField) => {
+  /** 緊急修正のダイアログを、いまの値を入れた状態で開く */
+  const openEmergencyDialog = (stageId: string, field: PipelineField) => {
     setEmergencyError(null);
     setEmergencyDraft({
       stageId,
@@ -84,8 +97,23 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
     });
   };
 
+  /** 緊急修正の入力を書き換える。前回の失敗のエラーは、入力を直した時点で消す */
+  const updateEmergencyDraft = (changes: Partial<EmergencyDraft>) => {
+    setEmergencyError(null);
+    setEmergencyDraft((prev) => (prev ? { ...prev, ...changes } : prev));
+  };
+
+  /** ダイアログの開閉。送信中は閉じさせない */
+  const handleEmergencyOpenChange = (open: boolean) => {
+    if (!open && !isApplyingEmergency) {
+      setEmergencyDraft(null);
+    }
+  };
+
   const handleEmergencySubmit = async () => {
-    if (!emergencyDraft) return;
+    if (!emergencyDraft || isApplyingEmergency) return;
+    setIsApplyingEmergency(true);
+    setEmergencyError(null);
     const payload: EmergencyUpdatePipelineConfigPayload = {
       stageId: emergencyDraft.stageId,
       reason: emergencyDraft.reason,
@@ -98,9 +126,10 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
       theme._id,
       payload
     );
+    setIsApplyingEmergency(false);
     if (result.isErr()) {
       console.error("Failed to apply emergency update:", result.error);
-      // モーダルを開いたまま、入力をやり直せるようにする
+      // ダイアログを開いたまま、入力をやり直せるようにする
       setEmergencyError(`緊急修正に失敗しました: ${result.error.message}`);
       return;
     }
@@ -149,29 +178,38 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
 
       <PipelineConfigEditor
         pipeline={pipeline}
-        isLocked={isLocked}
+        isLocked={isLocked || isSaving}
         onEmergencyEdit={
-          savedStatus === "active" ? openEmergencyModal : undefined
+          savedStatus === "active" ? openEmergencyDialog : undefined
         }
       />
 
       {!isLocked && (
         <div className="flex justify-end border-t pt-4">
-          <Button type="button" onClick={handleSave} disabled={isSaving}>
+          <Button
+            type="button"
+            onClick={handleSave}
+            disabled={!pipeline.isReady || isSaving}
+          >
             {isSaving ? "保存中..." : "AIパイプラインを保存"}
           </Button>
         </div>
       )}
 
-      {emergencyDraft && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-background border border-border rounded-lg p-6 max-w-lg w-full mx-4 shadow-lg">
-            <h3 className="text-lg font-semibold mb-2">緊急修正</h3>
-            <p className="text-sm text-muted-foreground mb-4">
-              公開中テーマの{fieldLabel}
-              を変更します。変更理由はログに記録され、透明性ページで公開されます。
-            </p>
-            <div className="mb-4">
+      <Dialog
+        open={emergencyDraft !== null}
+        onOpenChange={handleEmergencyOpenChange}
+      >
+        {emergencyDraft && (
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>緊急修正</DialogTitle>
+              <DialogDescription>
+                公開中テーマの{fieldLabel}
+                を変更します。変更理由はログに記録され、透明性ページで公開されます。
+              </DialogDescription>
+            </DialogHeader>
+            <div>
               <label
                 htmlFor="emergencyNewValue"
                 className="block text-sm font-medium mb-1"
@@ -184,11 +222,9 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
                   id="emergencyNewValue"
                   value={emergencyDraft.newValue}
                   onChange={(e) =>
-                    setEmergencyDraft({
-                      ...emergencyDraft,
-                      newValue: e.target.value,
-                    })
+                    updateEmergencyDraft({ newValue: e.target.value })
                   }
+                  disabled={isApplyingEmergency}
                   className="w-full h-10 px-3 py-2 border border-input rounded-md bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                 >
                   <ModelOptions currentModel={emergencyDraft.newValue} />
@@ -198,18 +234,16 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
                   id="emergencyNewValue"
                   value={emergencyDraft.newValue}
                   onChange={(e) =>
-                    setEmergencyDraft({
-                      ...emergencyDraft,
-                      newValue: e.target.value,
-                    })
+                    updateEmergencyDraft({ newValue: e.target.value })
                   }
+                  disabled={isApplyingEmergency}
                   className="w-full px-3 py-2 border border-input rounded focus:outline-none focus:ring-2 focus:ring-ring text-sm"
                   rows={6}
                   placeholder="新しいプロンプトを入力"
                 />
               )}
             </div>
-            <div className="mb-4">
+            <div>
               <label
                 htmlFor="emergencyReason"
                 className="block text-sm font-medium mb-1"
@@ -221,26 +255,25 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
                 id="emergencyReason"
                 value={emergencyDraft.reason}
                 onChange={(e) =>
-                  setEmergencyDraft({
-                    ...emergencyDraft,
-                    reason: e.target.value,
-                  })
+                  updateEmergencyDraft({ reason: e.target.value })
                 }
+                disabled={isApplyingEmergency}
                 className="w-full px-3 py-2 border border-input rounded focus:outline-none focus:ring-2 focus:ring-ring text-sm"
                 rows={3}
                 placeholder="例: プロンプトの誤字を修正"
               />
             </div>
             {emergencyError && (
-              <p className="mb-4 text-sm text-destructive" role="alert">
+              <p className="text-sm text-destructive" role="alert">
                 {emergencyError}
               </p>
             )}
-            <div className="flex gap-2 justify-end">
+            <DialogFooter>
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => setEmergencyDraft(null)}
+                onClick={() => handleEmergencyOpenChange(false)}
+                disabled={isApplyingEmergency}
               >
                 キャンセル
               </Button>
@@ -248,16 +281,17 @@ const ThemePipelinePanel: FC<ThemePipelinePanelProps> = ({ theme }) => {
                 type="button"
                 onClick={handleEmergencySubmit}
                 disabled={
+                  isApplyingEmergency ||
                   !emergencyDraft.reason.trim() ||
                   !emergencyDraft.newValue.trim()
                 }
               >
-                修正を適用
+                {isApplyingEmergency ? "適用中..." : "修正を適用"}
               </Button>
-            </div>
-          </div>
-        </div>
-      )}
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 };

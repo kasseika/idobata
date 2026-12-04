@@ -43,6 +43,11 @@ export interface PipelineConfigState {
   stages: PipelineStageDefault[];
   /** 既定値の読み込みに失敗したときのメッセージ */
   loadError: string | null;
+  /**
+   * 既定値の読み込みに成功したか。成功するまでは保存しないこと
+   * （ステージが0件でも、読み込みに成功していれば true になる）
+   */
+  isReady: boolean;
   /** 編集中の設定（既定値を補ったもの） */
   config: PipelineConfig;
   /** ステージのモデルまたはプロンプトを書き換える */
@@ -69,6 +74,7 @@ export const usePipelineConfig = (
 ): PipelineConfigState => {
   const [stages, setStages] = useState<PipelineStageDefault[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [isReady, setIsReady] = useState(false);
   const [config, setConfig] = useState<PipelineConfig>(savedConfig ?? {});
 
   useEffect(() => {
@@ -90,6 +96,7 @@ export const usePipelineConfig = (
       }
       setStages(result.value.stages);
       setConfig((prev) => fillDefaults(prev, result.value.stages));
+      setIsReady(true);
     };
     loadStages();
     return () => {
@@ -126,6 +133,7 @@ export const usePipelineConfig = (
   return {
     stages,
     loadError,
+    isReady,
     config,
     updateStage,
     resetStage,
