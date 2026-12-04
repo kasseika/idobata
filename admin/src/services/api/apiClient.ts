@@ -124,13 +124,16 @@ export class ApiClient {
   }
 
   /**
-   * 仮のタイトル（「無題のテーマ」）で下書きのテーマを作る（issue #201, #241）
+   * 管理者が入力したタイトルで、下書き（draft）のテーマを作る（issue #241）
    *
-   * テーマ一覧の「新規テーマ作成」で使う。設定は、作ったテーマの編集画面で行う。
-   * 同じタイトルのテーマがあれば、サーバーが番号を付ける（「無題のテーマ 2」など）。
+   * テーマ一覧の「新規テーマ作成」で使う。説明などの設定は、作ったテーマの編集画面で行う。
+   * 注意: タイトルは一意。同じタイトルのテーマがあれば、サーバーが 409 と理由を返す。
    */
-  async createUntitledTheme(): Promise<ApiResult<Theme>> {
-    return this.request<Theme>("/themes/untitled", { method: "POST" });
+  async createTheme(payload: { title: string }): Promise<ApiResult<Theme>> {
+    return this.request<Theme>("/themes", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 
   /**

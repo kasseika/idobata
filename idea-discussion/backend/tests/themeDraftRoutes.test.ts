@@ -1,16 +1,14 @@
 /**
- * テーマの新規作成と、テーマ設定の下書きを AI に作らせるAPIのテスト（issue #201, #241）
+ * テーマ設定の下書きを AI に作らせるAPIのテスト（issue #201, #241）
  *
- * 目的: 2つのAPIの振る舞いを、HTTP の応答として検証する。
- *       - POST /api/themes/untitled: 仮のタイトル「無題のテーマ」で draft のテーマを作る。
- *         同じタイトルのテーマがあれば「無題のテーマ 2」「無題のテーマ 3」…と、空いている一番小さい番号を付ける
+ * 目的: APIの振る舞いを、HTTP の応答として検証する。
  *       - POST /api/themes/:themeId/draft: フォームに入力中のタイトル・説明・タグ、テーマの参考資料（あれば）、
  *         任意の「参加者に聞きたいこと」から、タイトル・説明・タグの下書きを AI に作らせて返す。テーマは保存しない
  *         - どのステータスのテーマでも使える
  *         - 参考資料・説明・「参加者に聞きたいこと」のどれもないときは作らない（材料なしで想像で書かせないため）
  *         - 仮のタイトル（「無題のテーマ」）は、材料として AI に渡さない
  *         - AI の出力の形が違う・呼び出しに失敗したときは 502 を返す（壊れた下書きを返さない）
- *       - どちらも管理者（admin）だけが使える
+ *       - 管理者（admin）だけが使える
  * 前提: 実際のルーターとコントローラーを使い、Mongoose のモデルと LLM の呼び出しをモックする。
  *       JWT の検証と管理者ユーザーの取得もモックする。
  */
@@ -42,25 +40,11 @@ const fakeDb = vi.hoisted(() => ({
 
 vi.mock("../models/Theme.js", () => ({
   default: {
-    find: vi.fn((filter: { title: { $regex: RegExp } }) => ({
-      select: () => ({
-        lean: async () =>
-          [...fakeDb.themes.values()].filter((theme) =>
-            filter.title.$regex.test(theme.title)
-          ),
-      }),
-    })),
     findById: vi.fn((id: string) => ({
       select: () => ({
         lean: async () => fakeDb.themes.get(id) ?? null,
       }),
     })),
-    create: vi.fn(async (fields: { title: string; status: string }) => {
-      const _id = `65000000000000000000${String(fakeDb.nextId++).padStart(4, "0")}`;
-      const theme = { _id, ...fields };
-      fakeDb.themes.set(_id, theme);
-      return theme;
-    }),
   },
 }));
 
@@ -162,77 +146,6 @@ beforeEach(() => {
   fakeDb.themes.clear();
   fakeDb.documents = [];
   fakeDb.nextId = 100;
-});
-
-describe("POST /api/themes/untitled（仮のタイトルでテーマを作る）", () => {
-  test("同じタイトルのテーマがなければ、「無題のテーマ」の draft のテーマを作って返す", async () => {
-    givenTheme("在宅勤務の制度の見直し", "active");
-
-    const res = await request(createApp())
-      .post("/api/themes/untitled")
-      .set("Authorization", adminAuth);
-
-    expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ title: "無題のテーマ", status: "draft" });
-    // 作ったテーマが保存されている
-    expect(fakeDb.themes.get(res.body._id)).toMatchObject({
-      title: "無題のテーマ",
-      status: "draft",
-    });
-  });
-
-  test("「無題のテーマ」と「無題のテーマ 2」があれば、「無題のテーマ 3」で作る", async () => {
-    givenTheme("無題のテーマ");
-    givenTheme("無題のテーマ 2");
-
-    const res = await request(createApp())
-      .post("/api/themes/untitled")
-      .set("Authorization", adminAuth);
-
-    expect(res.status).toBe(201);
-    expect(res.body.title).toBe("無題のテーマ 3");
-  });
-
-  test("番号に空きがあれば、空いている一番小さい番号を使う", async () => {
-    // 「無題のテーマ 2」は削除された後の状態
-    givenTheme("無題のテーマ");
-    givenTheme("無題のテーマ 3");
-
-    const res = await request(createApp())
-      .post("/api/themes/untitled")
-      .set("Authorization", adminAuth);
-
-    expect(res.body.title).toBe("無題のテーマ 2");
-  });
-
-  test("「無題のテーマ」がなければ、他の番号のテーマがあっても「無題のテーマ」で作る", async () => {
-    givenTheme("無題のテーマ 2");
-
-    const res = await request(createApp())
-      .post("/api/themes/untitled")
-      .set("Authorization", adminAuth);
-
-    expect(res.body.title).toBe("無題のテーマ");
-  });
-
-  test("「無題のテーマ」で始まるだけの別のタイトルは、番号の判定に数えない", async () => {
-    givenTheme("無題のテーマ（総務部）");
-
-    const res = await request(createApp())
-      .post("/api/themes/untitled")
-      .set("Authorization", adminAuth);
-
-    expect(res.body.title).toBe("無題のテーマ");
-  });
-
-  test("管理者でなければ 403 を返し、テーマを作らない", async () => {
-    const res = await request(createApp())
-      .post("/api/themes/untitled")
-      .set("Authorization", editorAuth);
-
-    expect(res.status).toBe(403);
-    expect(fakeDb.themes.size).toBe(0);
-  });
 });
 
 describe("POST /api/themes/:themeId/draft（テーマの情報から下書きを作る）", () => {

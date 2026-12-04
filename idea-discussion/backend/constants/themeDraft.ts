@@ -1,14 +1,19 @@
 /**
  * テーマの仮のタイトルと、AI が作るテーマ設定の下書きの定数と検証（issue #201, #241）
  *
- * 目的: 新規作成で使う仮のタイトルの決め方と、AI が作る下書き（タイトル・説明・タグ）の
+ * 目的: 仮のタイトルの判定と、AI が作る下書き（タイトル・説明・タグ）の
  *       指示・上限・形の検証を1か所にまとめる。
  * 注意: 下書きは管理者が確認してから保存するため、ここではテーマを保存しない。
  *       タグの上限は、管理画面のタグ入力欄とテーマのモデル（models/Theme.ts の tags の maxlength）に合わせる。
  */
 
-/** 新規作成で作るテーマの仮のタイトル。重なるときは後ろに番号を付ける */
-export const UNTITLED_THEME_TITLE = "無題のテーマ";
+/**
+ * 以前の新規作成で作られたテーマの仮のタイトル（重なるときは後ろに番号が付いた）
+ *
+ * 注意: 今の新規作成は管理者がタイトルを入力して作るため、このタイトルでは作らない。
+ *       既に作られた仮のタイトルのテーマを、下書きの材料から外す判定にだけ使う。
+ */
+const UNTITLED_THEME_TITLE = "無題のテーマ";
 
 /** 「このテーマで参加者に何を聞きたいか」の文字数の上限 */
 export const MAX_THEME_DRAFT_PURPOSE_CHARS = 1000;
@@ -132,24 +137,3 @@ const escapeRegExp = (value: string): string =>
 export const UNTITLED_THEME_TITLE_PATTERN = new RegExp(
   `^${escapeRegExp(UNTITLED_THEME_TITLE)}(?: [0-9]+)?$`
 );
-
-/**
- * 使われていない仮のタイトルのうち、一番小さい番号のものを返す
- *
- * 「無題のテーマ」が空いていればそれを、使われていれば「無題のテーマ 2」から順に空いている番号を返す。
- *
- * @param existingTitles - 仮のタイトルの形をした、既存のテーマのタイトル
- */
-export const pickUntitledThemeTitle = (existingTitles: string[]): string => {
-  const used = new Set(existingTitles);
-  if (!used.has(UNTITLED_THEME_TITLE)) {
-    return UNTITLED_THEME_TITLE;
-  }
-  // 番号は 2 から始める。既存の数より1つ多く試せば、必ず空きが見つかる
-  for (let number = 2; ; number++) {
-    const candidate = `${UNTITLED_THEME_TITLE} ${number}`;
-    if (!used.has(candidate)) {
-      return candidate;
-    }
-  }
-};
