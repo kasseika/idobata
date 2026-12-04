@@ -1,7 +1,14 @@
+/**
+ * テーマ一覧ページ
+ *
+ * テーマの一覧と、インポート・エクスポート・新規作成の入口を置く。
+ * 「新規テーマ作成」は、仮のタイトル（「無題のテーマ」）の下書きのテーマを作り、その編集画面の設定タブを開く（issue #241）。
+ * 設定は編集画面で行う。作成フォームは置かない。
+ */
 import React from "react";
 import { useEffect, useState } from "react";
 import type { FC } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import ThemeExportDialog from "../components/theme/ThemeExportDialog";
 import ThemeImportDialog from "../components/theme/ThemeImportDialog";
 import ThemeTable from "../components/theme/ThemeTable";
@@ -11,6 +18,7 @@ import { ApiErrorType } from "../services/api/apiError";
 import type { Theme, ThemeImportStats } from "../services/api/types";
 
 const ThemeList: FC = () => {
+  const navigate = useNavigate();
   const [themes, setThemes] = useState<Theme[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -24,6 +32,25 @@ const ThemeList: FC = () => {
   const [showExportDialog, setShowExportDialog] = useState(false);
   const [exportTargetId, setExportTargetId] = useState<string | null>(null);
   const [exportLoading, setExportLoading] = useState(false);
+
+  // 新規作成の状態（作成中か、作れなかったときの理由）
+  const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  /** 仮のタイトルのテーマを作り、その編集画面の設定タブを開く */
+  const handleCreateTheme = async () => {
+    setIsCreating(true);
+    setCreateError(null);
+    const result = await apiClient.createUntitledTheme();
+    result.match(
+      (theme) => navigate(`/themes/${theme._id}?tab=settings`),
+      (error) => {
+        console.error("Failed to create untitled theme:", error);
+        setCreateError(error.message);
+        setIsCreating(false);
+      }
+    );
+  };
 
   const fetchThemes = async () => {
     setLoading(true);
@@ -135,11 +162,17 @@ const ThemeList: FC = () => {
           <Button variant="outline" onClick={() => setShowImportDialog(true)}>
             テーマをインポート
           </Button>
-          <Link to="/themes/new">
-            <Button>新規テーマ作成</Button>
-          </Link>
+          <Button onClick={handleCreateTheme} disabled={isCreating}>
+            新規テーマ作成
+          </Button>
         </div>
       </div>
+
+      {createError && (
+        <div className="bg-red-100 text-red-700 p-4 rounded mb-4" role="alert">
+          {createError}
+        </div>
+      )}
 
       {loading ? (
         <div className="text-center py-4">読み込み中...</div>

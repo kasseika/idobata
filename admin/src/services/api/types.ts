@@ -67,28 +67,15 @@ export interface OtherOpinions {
 }
 
 /**
- * 参考資料から AI が作ったテーマ設定の下書き（issue #201）
+ * テーマ設定の下書き・今の内容の形（タイトル・説明・タグ）（issue #201, #241）
  *
+ * AI が作った下書きと、下書きを頼むときに送るフォームの今の内容の両方に使う。
  * 注意: 下書きは返されるだけで保存されていない。管理者が確認してフォームに反映し、「更新」で保存する。
  */
 export interface ThemeDraft {
   title: string;
   description: string;
   tags: string[];
-}
-
-export interface CreateThemePayload {
-  title: string;
-  description?: string;
-  /** テーマのライフサイクルステータス。未指定の場合は "draft" */
-  status?: ThemeStatus;
-  customPrompt?: string;
-  tags?: string[];
-  pipelineConfig?: Record<string, PipelineStageConfig>;
-  /** 最小寄与人数 k。null は無効。draft 以外のテーマでは送っても無視される */
-  minContributors?: number | null;
-  /** 埋め込みベクトル生成に使用するモデル。省略時はデフォルトモデル（openai/text-embedding-3-small）を使用 */
-  embeddingModel?: string;
 }
 
 export interface UpdateThemePayload {

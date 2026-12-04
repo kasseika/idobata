@@ -6,7 +6,6 @@ import type {
   ChatThreadListResponse,
   ClusteringParams,
   ClusteringResult,
-  CreateThemePayload,
   CreateUserPayload,
   EmergencyUpdatePipelineConfigPayload,
   InitializeAdminResponse,
@@ -124,17 +123,10 @@ export class ApiClient {
     return this.request<Theme>(`/themes/${id}`);
   }
 
-  async createTheme(theme: CreateThemePayload): Promise<ApiResult<Theme>> {
-    return this.request<Theme>("/themes", {
-      method: "POST",
-      body: JSON.stringify(theme),
-    });
-  }
-
   /**
-   * 仮のタイトル（「無題のテーマ」）で下書きのテーマを作る（issue #201）
+   * 仮のタイトル（「無題のテーマ」）で下書きのテーマを作る（issue #201, #241）
    *
-   * 「資料から作る」で、参考資料を添付する前にテーマIDを得るために使う。
+   * テーマ一覧の「新規テーマ作成」で使う。設定は、作ったテーマの編集画面で行う。
    * 同じタイトルのテーマがあれば、サーバーが番号を付ける（「無題のテーマ 2」など）。
    */
   async createUntitledTheme(): Promise<ApiResult<Theme>> {
@@ -142,20 +134,22 @@ export class ApiClient {
   }
 
   /**
-   * テーマの参考資料から、タイトル・説明・タグの下書きを AI に作らせる（issue #201）
+   * テーマの情報から、タイトル・説明・タグの下書きを AI に作らせる（issue #201, #241）
    *
-   * 注意: 下書きは保存されない。下書きのテーマで、参考資料が1つ以上あるときだけ作れる。
+   * 材料は、フォームに入力中の今の内容・テーマの参考資料・参加者に聞きたいこと。
+   * 注意: 下書きは保存されない。参考資料・説明・参加者に聞きたいことのどれもないときは、サーバーが理由を返す。
    *
    * @param themeId - 下書きを作るテーマのID
-   * @param purpose - 参加者に聞きたいこと（任意。空文字なら書いていない扱い）
+   * @param request.current - フォームに入力中のタイトル・説明・タグ（保存前の値）
+   * @param request.purpose - 参加者に聞きたいこと（任意。空文字なら書いていない扱い）
    */
   async generateThemeDraft(
     themeId: string,
-    purpose: string
+    request: { current: ThemeDraft; purpose: string }
   ): Promise<ApiResult<ThemeDraft>> {
     return this.request<ThemeDraft>(`/themes/${themeId}/draft`, {
       method: "POST",
-      body: JSON.stringify({ purpose }),
+      body: JSON.stringify(request),
     });
   }
 

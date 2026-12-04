@@ -65,12 +65,10 @@ export interface PipelineConfigState {
 }
 
 /**
- * @param savedConfig - テーマに保存済みの設定（新規作成では undefined）
- * @param options.enabled - false のときは既定値を読み込まない（設定欄を表示しない画面向け）
+ * @param savedConfig - テーマに保存済みの設定（未設定なら undefined）
  */
 export const usePipelineConfig = (
-  savedConfig: PipelineConfig | undefined,
-  { enabled }: { enabled: boolean } = { enabled: true }
+  savedConfig: PipelineConfig | undefined
 ): PipelineConfigState => {
   const [stages, setStages] = useState<PipelineStageDefault[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -78,7 +76,6 @@ export const usePipelineConfig = (
   const [config, setConfig] = useState<PipelineConfig>(savedConfig ?? {});
 
   useEffect(() => {
-    if (!enabled) return;
     // 画面を離れた後に応答が届いても、状態を書き換えない
     let isCancelled = false;
     const loadStages = async () => {
@@ -102,7 +99,7 @@ export const usePipelineConfig = (
     return () => {
       isCancelled = true;
     };
-  }, [enabled]);
+  }, []);
 
   const updateStage: PipelineConfigState["updateStage"] = (
     stageId,
