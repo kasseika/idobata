@@ -28,3 +28,14 @@ const HIDDEN_FROM_PARTICIPANTS_STATUSES: readonly string[] = [
  */
 export const isHiddenFromParticipants = (status: string): boolean =>
   HIDDEN_FROM_PARTICIPANTS_STATUSES.includes(status);
+
+/**
+ * このステータスのテーマが、参加者の書き込み（チャット投稿・いいね）を受け付けるかどうかを返す
+ *
+ * @param status - テーマの status フィールドの値
+ * @returns 公開中（active）のときだけ true
+ * 注意: 準備中・受付終了・アーカイブ済みは、いずれも書き込みを受け付けない。
+ *       拒否するときの応答（404 か 409 か）は middleware/themeParticipationGuard.ts が決める。
+ */
+export const isAcceptingParticipation = (status: string): boolean =>
+  status === "active";
