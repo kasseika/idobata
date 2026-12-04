@@ -295,6 +295,25 @@ export interface ImportCounts {
 export type ThemeDocumentFileType = "pdf" | "docx" | "txt" | "md";
 
 /** テーマの参考資料（抽出したテキスト、または管理者が編集したテキストを持つ） */
+/** 参考資料のソースガイド（LLM が生成し、管理者が編集できる要約と主なトピック） */
+export interface ThemeDocumentSourceGuide {
+  summary: string;
+  topics: string[];
+}
+
+/**
+ * ソースガイドの生成の状態
+ * - none: まだ生成していない（ソースガイドの導入前に登録した資料・インポートした資料）
+ * - generating: 生成中
+ * - ready: 生成済み（参加者に公開している）
+ * - failed: 生成に失敗した
+ */
+export type ThemeDocumentSourceGuideStatus =
+  | "none"
+  | "generating"
+  | "ready"
+  | "failed";
+
 export interface ThemeDocument {
   _id: string;
   fileName: string;
@@ -302,8 +321,16 @@ export interface ThemeDocument {
   text: string;
   /** テキストの文字数 */
   charCount: number;
+  sourceGuide: ThemeDocumentSourceGuide | null;
+  sourceGuideStatus: ThemeDocumentSourceGuideStatus;
   createdAt: string;
   updatedAt: string;
+}
+
+/** ソースガイドの編集の内容（意見募集中のテーマでは reason が必須） */
+export interface UpdateThemeDocumentSourceGuidePayload
+  extends ThemeDocumentSourceGuide {
+  reason?: string;
 }
 
 /** テーマの参考資料の一覧 */

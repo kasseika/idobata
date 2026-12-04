@@ -25,6 +25,7 @@ import type {
   UpdateSiteConfigPayload,
   UpdateSystemConfigPayload,
   UpdateThemeDocumentPayload,
+  UpdateThemeDocumentSourceGuidePayload,
   UpdateThemePayload,
   UpdateUserPayload,
   UserResponse,
@@ -456,6 +457,43 @@ export class ApiClient {
       method: "DELETE",
       body: JSON.stringify(reason === undefined ? {} : { reason }),
     });
+  }
+
+  /**
+   * 参考資料のソースガイドを編集する（issue #200）。保存した内容は参加者に公開される
+   *
+   * @param themeId - テーマID
+   * @param documentId - 参考資料のID
+   * @param payload - 要約・主なトピックと、変更理由（意見募集中のテーマでは必須）
+   */
+  async updateThemeDocumentSourceGuide(
+    themeId: string,
+    documentId: string,
+    payload: UpdateThemeDocumentSourceGuidePayload
+  ): Promise<ApiResult<ThemeDocument>> {
+    return this.request<ThemeDocument>(
+      `/themes/${themeId}/documents/${documentId}/source-guide`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  /**
+   * 参考資料のソースガイドを生成し直す（issue #200）。完了を待たずに、生成中の資料を返す
+   *
+   * @param themeId - テーマID
+   * @param documentId - 参考資料のID
+   */
+  async regenerateThemeDocumentSourceGuide(
+    themeId: string,
+    documentId: string
+  ): Promise<ApiResult<ThemeDocument>> {
+    return this.request<ThemeDocument>(
+      `/themes/${themeId}/documents/${documentId}/source-guide/regenerate`,
+      { method: "POST" }
+    );
   }
 
   /**

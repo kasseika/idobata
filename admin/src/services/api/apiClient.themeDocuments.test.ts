@@ -192,3 +192,58 @@ describe("apiClient.deleteThemeDocument", () => {
     });
   });
 });
+
+describe("apiClient.updateThemeDocumentSourceGuide", () => {
+  test("要約・トピック・変更理由を JSON で PUT すること", async () => {
+    const fetchMock = mockFetch(
+      new Response(JSON.stringify(workRulesDocument), { status: 200 })
+    );
+
+    await apiClient.updateThemeDocumentSourceGuide(THEME_ID, DOCUMENT_ID, {
+      summary: "在宅勤務の日数と申請の方法を定めた規程です。",
+      topics: ["在宅勤務の日数", "申請の方法"],
+      reason: "申請の期限を要約に加えるため",
+    });
+
+    const { url, init } = lastFetchCall(fetchMock);
+    expect(url).toMatch(
+      new RegExp(
+        `/api/themes/${THEME_ID}/documents/${DOCUMENT_ID}/source-guide$`
+      )
+    );
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({
+      summary: "在宅勤務の日数と申請の方法を定めた規程です。",
+      topics: ["在宅勤務の日数", "申請の方法"],
+      reason: "申請の期限を要約に加えるため",
+    });
+  });
+});
+
+describe("apiClient.regenerateThemeDocumentSourceGuide", () => {
+  test("再生成を POST し、受け付け（202）を成功として扱うこと", async () => {
+    const fetchMock = mockFetch(
+      new Response(
+        JSON.stringify({
+          ...workRulesDocument,
+          sourceGuideStatus: "generating",
+        }),
+        { status: 202 }
+      )
+    );
+
+    const result = await apiClient.regenerateThemeDocumentSourceGuide(
+      THEME_ID,
+      DOCUMENT_ID
+    );
+
+    expect(result._unsafeUnwrap().sourceGuideStatus).toBe("generating");
+    const { url, init } = lastFetchCall(fetchMock);
+    expect(url).toMatch(
+      new RegExp(
+        `/api/themes/${THEME_ID}/documents/${DOCUMENT_ID}/source-guide/regenerate$`
+      )
+    );
+    expect(init.method).toBe("POST");
+  });
+});

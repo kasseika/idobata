@@ -20,6 +20,7 @@ import MinContributorsNotice from "./MinContributorsNotice";
 import OtherOpinionsSection, {
   type OtherOpinionGroup,
 } from "./OtherOpinionsSection";
+import ReferenceDocumentsSection from "./ReferenceDocumentsSection";
 import ThemeCard from "./ThemeCard";
 
 interface ThemeDetailTemplateProps {
@@ -210,6 +211,9 @@ const ThemeDetailTemplate = forwardRef<
             tags={theme.tags}
           />
         </div>
+
+        {/* テーマの参考資料（issue #200）。テーマの前提なので、テーマの説明の直後に置く */}
+        <ReferenceDocumentsSection themeId={theme._id} />
 
         <div className="mb-8">
           <SectionHeading title={`重要論点（${keyQuestions.length}件）`} />

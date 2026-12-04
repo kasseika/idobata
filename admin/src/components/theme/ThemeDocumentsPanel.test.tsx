@@ -28,6 +28,8 @@ vi.mock("../../services/api/apiClient", () => ({
     uploadThemeDocument: vi.fn(),
     updateThemeDocument: vi.fn(),
     deleteThemeDocument: vi.fn(),
+    updateThemeDocumentSourceGuide: vi.fn(),
+    regenerateThemeDocumentSourceGuide: vi.fn(),
   },
 }));
 
@@ -40,6 +42,11 @@ const workRulesDocument: ThemeDocument = {
   fileType: "md",
   text: "担当者: 山田太郎\n在宅勤務は週2日まで認められています。",
   charCount: 28,
+  sourceGuide: {
+    summary: "在宅勤務の日数を定めた規程です。",
+    topics: ["在宅勤務の日数", "担当者"],
+  },
+  sourceGuideStatus: "ready",
   createdAt: "2026-12-01T09:00:00.000Z",
   updatedAt: "2026-12-01T09:00:00.000Z",
 };
@@ -485,5 +492,266 @@ describe("処理中の操作", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     );
+  });
+});
+
+describe("ソースガイド（issue #200）", () => {
+  /** ソースガイドの状態を変えた就業規則 */
+  const withGuide = (overrides: Partial<ThemeDocument>): ThemeDocument => ({
+    ...workRulesDocument,
+    ...overrides,
+  });
+
+  test("注意書きで、資料のテキストとソースガイドが参加者に公開されることを伝えること", async () => {
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    expect(
+      screen.getByText(/資料のテキストとソースガイドは、参加者にも公開されます/)
+    ).toBeInTheDocument();
+  });
+
+  test("生成済みのソースガイドの要約と主なトピックを表示すること", async () => {
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+
+    expect(
+      await screen.findByText("在宅勤務の日数を定めた規程です。")
+    ).toBeInTheDocument();
+    expect(screen.getByText("在宅勤務の日数")).toBeInTheDocument();
+    expect(screen.getByText("担当者")).toBeInTheDocument();
+  });
+
+  test.each([
+    ["generating", "ソースガイドを生成しています。"],
+    ["failed", "ソースガイドの生成に失敗しました。"],
+    ["none", "ソースガイドはまだありません。"],
+  ] as const)(
+    "生成済みでない（%s）ときは、その状態を表示すること",
+    async (sourceGuideStatus, message) => {
+      vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+        ok(listOf([withGuide({ sourceGuide: null, sourceGuideStatus })]))
+      );
+
+      render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+
+      expect(await screen.findByText(message)).toBeInTheDocument();
+    }
+  );
+
+  test("生成中の資料は、ソースガイドの編集も再生成もできないこと", async () => {
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(
+        listOf([
+          withGuide({ sourceGuide: null, sourceGuideStatus: "generating" }),
+        ])
+      )
+    );
+
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    expect(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを編集" })
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole("button", {
+        name: "就業規則.md のソースガイドを再生成",
+      })
+    ).not.toBeInTheDocument();
+  });
+
+  test("「再読み込み」で一覧を取り直し、生成が終わった結果を表示すること", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValueOnce(
+      ok(
+        listOf([
+          withGuide({ sourceGuide: null, sourceGuideStatus: "generating" }),
+        ])
+      )
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("ソースガイドを生成しています。");
+
+    await user.click(screen.getByRole("button", { name: "再読み込み" }));
+
+    expect(
+      await screen.findByText("在宅勤務の日数を定めた規程です。")
+    ).toBeInTheDocument();
+  });
+
+  test("下書きのテーマでは「再生成」で生成をやり直し、一覧を読み直すこと", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.regenerateThemeDocumentSourceGuide).mockResolvedValue(
+      ok(withGuide({ sourceGuideStatus: "generating" }))
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(listOf([withGuide({ sourceGuideStatus: "generating" })]))
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを再生成" })
+    );
+
+    expect(apiClient.regenerateThemeDocumentSourceGuide).toHaveBeenCalledWith(
+      THEME_ID,
+      workRulesDocument._id
+    );
+    expect(
+      await screen.findByText("ソースガイドを生成しています。")
+    ).toBeInTheDocument();
+  });
+
+  test("再生成に失敗したときは、バックエンドが返した理由を表示すること", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.regenerateThemeDocumentSourceGuide).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "ソースガイドを生成しています。生成が終わってから操作してください。",
+          409
+        )
+      )
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを再生成" })
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "生成が終わってから操作してください。"
+    );
+  });
+
+  test("意見募集中のテーマでは、公開中のソースガイドは再生成できず、まだないときだけ再生成できること", async () => {
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(
+        listOf([
+          workRulesDocument,
+          withGuide({
+            _id: "650000000000000000000102",
+            fileName: "昨年度の経緯.md",
+            sourceGuide: null,
+            sourceGuideStatus: "failed",
+          }),
+        ])
+      )
+    );
+
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="active" />);
+    await screen.findByText("就業規則.md");
+
+    expect(
+      screen.queryByRole("button", {
+        name: "就業規則.md のソースガイドを再生成",
+      })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "昨年度の経緯.md のソースガイドを再生成",
+      })
+    ).toBeEnabled();
+  });
+
+  test("下書きのテーマでは、要約とトピック（1行に1つ）を編集して理由なしで保存し、一覧を読み直すこと", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.updateThemeDocumentSourceGuide).mockResolvedValue(
+      ok(workRulesDocument)
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを編集" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    const summary = within(dialog).getByLabelText("要約");
+    const topics = within(dialog).getByLabelText(/^主なトピック/);
+    expect(summary).toHaveValue("在宅勤務の日数を定めた規程です。");
+    expect(topics).toHaveValue("在宅勤務の日数\n担当者");
+    await user.clear(summary);
+    await user.type(summary, "在宅勤務の日数と申請の期限を定めた規程です。");
+    await user.clear(topics);
+    // 空の行は無視する
+    await user.type(topics, "在宅勤務の日数{Enter}{Enter}申請の期限");
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+
+    expect(apiClient.updateThemeDocumentSourceGuide).toHaveBeenCalledWith(
+      THEME_ID,
+      workRulesDocument._id,
+      {
+        summary: "在宅勤務の日数と申請の期限を定めた規程です。",
+        topics: ["在宅勤務の日数", "申請の期限"],
+      }
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+    expect(apiClient.getThemeDocuments).toHaveBeenCalledTimes(2);
+  });
+
+  test("意見募集中のテーマでは、変更理由を入力するまでソースガイドを保存できず、入力した理由を送ること", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.updateThemeDocumentSourceGuide).mockResolvedValue(
+      ok(workRulesDocument)
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="active" />);
+    await screen.findByText("就業規則.md");
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを編集" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("要約"), "追記");
+    expect(within(dialog).getByRole("button", { name: "保存" })).toBeDisabled();
+
+    await user.type(
+      within(dialog).getByLabelText(/^変更理由/),
+      "担当者名をトピックから外すため"
+    );
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+
+    expect(apiClient.updateThemeDocumentSourceGuide).toHaveBeenCalledWith(
+      THEME_ID,
+      workRulesDocument._id,
+      {
+        summary: "在宅勤務の日数を定めた規程です。追記",
+        topics: ["在宅勤務の日数", "担当者"],
+        reason: "担当者名をトピックから外すため",
+      }
+    );
+  });
+
+  test("要約が空、またはトピックが1つもないときは保存できないこと", async () => {
+    const user = userEvent.setup();
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md のソースガイドを編集" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.clear(within(dialog).getByLabelText(/^主なトピック/));
+
+    expect(within(dialog).getByRole("button", { name: "保存" })).toBeDisabled();
+  });
+
+  test("意見募集を終えたテーマでは、ソースガイドを表示するが、編集も再生成もできないこと", async () => {
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="closed" />);
+
+    expect(
+      await screen.findByText("在宅勤務の日数を定めた規程です。")
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "就業規則.md のソースガイドを編集" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: "就業規則.md のソースガイドを再生成",
+      })
+    ).not.toBeInTheDocument();
   });
 });
