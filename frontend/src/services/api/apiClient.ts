@@ -57,6 +57,22 @@ export interface ChangeLog {
   newPrompt?: string;
 }
 
+/** 参考資料の変更の種類（バックエンドの THEME_DOCUMENT_CHANGE_ACTIONS と同じ値） */
+export type ReferenceDocumentChangeAction =
+  | "add"
+  | "update"
+  | "delete"
+  | "update_source_guide";
+
+/** 透明性ページで公開する参考資料の変更履歴（変更者・変更前後の全文は含まれない） */
+export interface DocumentChangeLog {
+  _id?: string;
+  action: ReferenceDocumentChangeAction;
+  fileName: string;
+  reason: string;
+  changedAt: string;
+}
+
 /** 参考資料のソースガイド（資料の要約と主なトピック。issue #200） */
 export interface ReferenceDocumentSourceGuide {
   summary: string;
@@ -86,6 +102,8 @@ export interface TransparencyResponse {
   stages: PipelineStage[];
   /** showTransparency=false の場合は含まれない */
   changeLogs?: ChangeLog[];
+  /** 参考資料の変更履歴。showTransparency=false の場合は含まれない */
+  documentChangeLogs?: DocumentChangeLog[];
 }
 import { ApiError, ApiErrorType } from "./apiError";
 import { HttpClient, type HttpResult } from "./httpClient";
