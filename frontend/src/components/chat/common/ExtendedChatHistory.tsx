@@ -1,5 +1,5 @@
 import { CheckCircle2, ChevronDown } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { cn } from "../../../lib/utils";
 import {
   Message,
@@ -7,6 +7,7 @@ import {
   SystemNotification,
   UserMessage,
 } from "../../../types";
+import { useOptionalReferenceDocuments } from "../../theme/ReferenceDocumentsProvider";
 import { StreamingText } from "./StreamingText";
 
 /**
@@ -66,6 +67,55 @@ function NotificationLine({
   );
 }
 
+/** 参考資料名を囲むカギ括弧付きの表記（『資料名』）に一致する正規表現 */
+const REFERENCE_DOCUMENT_MENTION = /『([^』]+)』/g;
+
+/**
+ * AI の発言を表示する。テーマの参考資料に登録された『資料名』は、参考資料のドロワーを開くボタンにする（issue #222）
+ *
+ * 注意: 参考資料の一覧に無い名前や、参考資料の Provider の外では、文章のまま表示する。
+ */
+function SystemMessageContent({ content }: { content: string }) {
+  const referenceDocuments = useOptionalReferenceDocuments();
+  if (
+    referenceDocuments === null ||
+    referenceDocuments.documents.length === 0
+  ) {
+    return <>{content}</>;
+  }
+
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  for (const match of content.matchAll(REFERENCE_DOCUMENT_MENTION)) {
+    const target = referenceDocuments.documents.find(
+      (document) => document.fileName === match[1]
+    );
+    if (!target) continue;
+    parts.push(content.slice(lastIndex, match.index));
+    parts.push(
+      <button
+        key={`${match.index}-${target._id}`}
+        type="button"
+        onClick={() => referenceDocuments.openDocument(target)}
+        aria-label={`参考資料『${target.fileName}』を開く`}
+        className="text-blue-600 underline underline-offset-2 hover:text-blue-800"
+      >
+        {match[0]}
+      </button>
+    );
+    lastIndex = match.index + match[0].length;
+  }
+  parts.push(content.slice(lastIndex));
+  return (
+    <>
+      {parts.map((part, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: 並びが変わらない固定の分割結果のため
+        <Fragment key={index}>{part}</Fragment>
+      ))}
+    </>
+  );
+}
+
 interface ExtendedChatHistoryProps {
   messages: Message[];
 }
@@ -120,6 +170,8 @@ function ExtendedChatHistory({ messages }: ExtendedChatHistoryProps) {
                 <div className="text-sm xl:text-base whitespace-pre-wrap leading-tight xl:leading-normal">
                   {msg.isStreaming ? (
                     <StreamingText content={msg.content} />
+                  ) : msg instanceof SystemMessage ? (
+                    <SystemMessageContent content={msg.content} />
                   ) : (
                     msg.content
                   )}

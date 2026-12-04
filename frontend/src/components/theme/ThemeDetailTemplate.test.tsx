@@ -28,10 +28,20 @@ vi.mock("../transparency/PipelineTransparency", () => ({
   PipelineTransparency: () => null,
 }));
 vi.mock("../common/BreadcrumbView", () => ({ default: () => null }));
-// 参考資料のセクションは、受け取ったテーマIDを書き出すだけの部品に置き換える
+// 参考資料の Provider は、受け取ったテーマIDを書き出して子を描画するだけの部品に置き換える
+vi.mock("./ReferenceDocumentsProvider", () => ({
+  default: ({
+    themeId,
+    children,
+  }: { themeId: string; children: React.ReactNode }) => (
+    <div data-testid="reference-documents-provider" data-theme-id={themeId}>
+      {children}
+    </div>
+  ),
+}));
 vi.mock("./ReferenceDocumentsSection", () => ({
-  default: ({ themeId }: { themeId: string }) => (
-    <div data-testid="reference-documents">参考資料のセクション: {themeId}</div>
+  default: () => (
+    <div data-testid="reference-documents">参考資料のセクション</div>
   ),
 }));
 
@@ -218,12 +228,16 @@ describe("ThemeDetailTemplate の寄せられた意見", () => {
   it("テーマの参考資料のセクションを、テーマIDを渡してテーマカードの直後に置くこと（issue #200）", async () => {
     await renderTemplate({});
 
-    const section = container.querySelector(
-      '[data-testid="reference-documents"]'
+    // 資料の取得とドロワーを持つ Provider にテーマIDを渡し、その中にセクションを置く
+    const provider = container.querySelector(
+      '[data-testid="reference-documents-provider"]'
     );
-    expect(section?.textContent).toBe(
-      "参考資料のセクション: 650000000000000000000001"
+    expect(provider?.getAttribute("data-theme-id")).toBe(
+      "650000000000000000000001"
     );
+    expect(
+      provider?.querySelector('[data-testid="reference-documents"]')
+    ).not.toBeNull();
     // テーマ説明（テーマカード）の後、重要論点・寄せられた意見より前に置く
     const text = container.textContent ?? "";
     expect(text.indexOf("お菓子の好み")).toBeLessThan(

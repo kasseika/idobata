@@ -33,7 +33,15 @@ vi.mock("../../hooks/useMediaQuery", () => ({
 }));
 
 import { ApiError, ApiErrorType } from "../../services/api/apiError";
+import ReferenceDocumentsProvider from "./ReferenceDocumentsProvider";
 import ReferenceDocumentsSection from "./ReferenceDocumentsSection";
+
+/** 資料の取得とドロワーを持つ Provider の中に Section を置く（ThemeDetailTemplate と同じ構成） */
+const renderWithProvider = (themeId: string) => (
+  <ReferenceDocumentsProvider themeId={themeId}>
+    <ReferenceDocumentsSection />
+  </ReferenceDocumentsProvider>
+);
 
 const THEME_ID = "650000000000000000000001";
 
@@ -104,7 +112,7 @@ describe("ReferenceDocumentsSection", () => {
 
   const renderSection = async () => {
     act(() => {
-      root.render(<ReferenceDocumentsSection themeId={THEME_ID} />);
+      root.render(renderWithProvider(THEME_ID));
     });
     await flush();
   };
@@ -324,9 +332,7 @@ describe("ReferenceDocumentsSection", () => {
       err(new ApiError(ApiErrorType.SERVER_ERROR, "Internal Server Error"))
     );
     act(() => {
-      root.render(
-        <ReferenceDocumentsSection themeId="650000000000000000000002" />
-      );
+      root.render(renderWithProvider("650000000000000000000002"));
     });
     await flush();
 

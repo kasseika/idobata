@@ -20,6 +20,7 @@ import MinContributorsNotice from "./MinContributorsNotice";
 import OtherOpinionsSection, {
   type OtherOpinionGroup,
 } from "./OtherOpinionsSection";
+import ReferenceDocumentsProvider from "./ReferenceDocumentsProvider";
 import ReferenceDocumentsSection from "./ReferenceDocumentsSection";
 import ThemeCard from "./ThemeCard";
 
@@ -179,153 +180,156 @@ const ThemeDetailTemplate = forwardRef<
     }, [userId]);
 
     return (
-      <div className="container mx-auto px-6 py-8">
-        <div>
-          <BreadcrumbView items={breadcrumbItems} />
-        </div>
-
-        {/* 募集終了バナー */}
-        {showClosedBanner && (
-          <Alert variant="warning" className="mb-6">
-            <AlertDescription>
-              このテーマの意見募集は終了しています。過去の内容は引き続き閲覧できます。
-            </AlertDescription>
-          </Alert>
-        )}
-
-        {/* 上部のテキストセクション */}
-        <div className="mb-8 space-y-2">
-          <h2 className="text-2xl-bold text-zinc-800">
-            次のテーマについてAIと対話しましょう
-          </h2>
-          <p className="text-md text-zinc-800">
-            対話内容はAIによって自動要約されテーマごとのレポートにまとめられます。
-          </p>
-        </div>
-
-        {/* テーマカードセクション */}
-        <div className="mb-8">
-          <ThemeCard
-            title={theme.title}
-            description={theme.description}
-            tags={theme.tags}
-          />
-        </div>
-
-        {/* テーマの参考資料（issue #200）。テーマの前提なので、テーマの説明の直後に置く */}
-        <ReferenceDocumentsSection themeId={theme._id} />
-
-        <div className="mb-8">
-          <SectionHeading title={`重要論点（${keyQuestions.length}件）`} />
-          <div className="space-y-4">
-            {keyQuestions.map((question) => (
-              <KeyQuestionCard
-                key={question.id}
-                question={question.question}
-                tagLine={question.tagLine}
-                tags={question.tags}
-                voteCount={question.voteCount}
-                issueCount={question.issueCount}
-                solutionCount={question.solutionCount}
-                themeId={theme._id}
-                qid={question.id.toString()}
-              />
-            ))}
+      // 参考資料の一覧とドロワーは、セクションとチャット（資料名のリンク）で共有する（issue #222）
+      <ReferenceDocumentsProvider themeId={theme._id}>
+        <div className="container mx-auto px-6 py-8">
+          <div>
+            <BreadcrumbView items={breadcrumbItems} />
           </div>
-        </div>
 
-        <OtherOpinionsSection
-          groups={otherOpinionGroups}
-          onReact={
-            createReactHandler
-              ? (group, reaction) =>
-                  createReactHandler(
-                    "otherOpinion",
-                    group.id,
-                    group.summary
-                  )(reaction)
-              : undefined
-          }
-          reactionDisabled={disabled}
-        />
+          {/* 募集終了バナー */}
+          {showClosedBanner && (
+            <Alert variant="warning" className="mb-6">
+              <AlertDescription>
+                このテーマの意見募集は終了しています。過去の内容は引き続き閲覧できます。
+              </AlertDescription>
+            </Alert>
+          )}
 
-        {/* k が有効なテーマでは、個々の意見の一覧の代わりにお知らせを表示する（issue #146） */}
-        {typeof theme.minContributors === "number" ? (
-          <MinContributorsNotice
-            minContributors={theme.minContributors}
-            hiddenQuestionCount={hiddenQuestionCount}
-          />
-        ) : (
-          <div className="mb-12">
-            <SectionHeading title="寄せられた意見" />
+          {/* 上部のテキストセクション */}
+          <div className="mb-8 space-y-2">
+            <h2 className="text-2xl-bold text-zinc-800">
+              次のテーマについてAIと対話しましょう
+            </h2>
+            <p className="text-md text-zinc-800">
+              対話内容はAIによって自動要約されテーマごとのレポートにまとめられます。
+            </p>
+          </div>
 
-            <div className="flex border-b border-border mb-4">
-              <button
-                className={`flex-1 py-2 px-4 text-base font-bold ${
-                  activeTab === "issues"
-                    ? "border-b-4 border-primary-700 text-primary"
-                    : "text-neutral-700"
-                }`}
-                onClick={() => setActiveTab("issues")}
-                type="button"
-              >
-                課題点 ({issues.length})
-              </button>
-              <button
-                className={`flex-1 py-2 px-4 text-base font-bold ${
-                  activeTab === "solutions"
-                    ? "border-b-4 border-primary-700 text-primary"
-                    : "text-neutral-700"
-                }`}
-                onClick={() => setActiveTab("solutions")}
-                type="button"
-              >
-                解決策 ({solutions.length})
-              </button>
-            </div>
+          {/* テーマカードセクション */}
+          <div className="mb-8">
+            <ThemeCard
+              title={theme.title}
+              description={theme.description}
+              tags={theme.tags}
+            />
+          </div>
 
-            <div className="space-y-3">
-              {activeTab === "issues"
-                ? issues.map((issue) => (
-                    <CommentCard
-                      key={issue.id}
-                      text={issue.text}
-                      type="issue"
-                      onReact={createReactHandler?.(
-                        "problem",
-                        issue.id,
-                        issue.text
-                      )}
-                      isMine={issue.isMine}
-                      reactionDisabled={disabled}
-                    />
-                  ))
-                : solutions.map((solution) => (
-                    <CommentCard
-                      key={solution.id}
-                      text={solution.text}
-                      type="solution"
-                      onReact={createReactHandler?.(
-                        "solution",
-                        solution.id,
-                        solution.text
-                      )}
-                      isMine={solution.isMine}
-                      reactionDisabled={disabled}
-                    />
-                  ))}
+          {/* テーマの参考資料（issue #200）。テーマの前提なので、テーマの説明の直後に置く */}
+          <ReferenceDocumentsSection />
+
+          <div className="mb-8">
+            <SectionHeading title={`重要論点（${keyQuestions.length}件）`} />
+            <div className="space-y-4">
+              {keyQuestions.map((question) => (
+                <KeyQuestionCard
+                  key={question.id}
+                  question={question.question}
+                  tagLine={question.tagLine}
+                  tags={question.tags}
+                  voteCount={question.voteCount}
+                  issueCount={question.issueCount}
+                  solutionCount={question.solutionCount}
+                  themeId={theme._id}
+                  qid={question.id.toString()}
+                />
+              ))}
             </div>
           </div>
-        )}
 
-        <PipelineTransparency themeId={theme._id} />
+          <OtherOpinionsSection
+            groups={otherOpinionGroups}
+            onReact={
+              createReactHandler
+                ? (group, reaction) =>
+                    createReactHandler(
+                      "otherOpinion",
+                      group.id,
+                      group.summary
+                    )(reaction)
+                : undefined
+            }
+            reactionDisabled={disabled}
+          />
 
-        <FloatingChat
-          ref={chatRef}
-          onSendMessage={handleSendMessageInternal}
-          disabled={disabled}
-        />
-      </div>
+          {/* k が有効なテーマでは、個々の意見の一覧の代わりにお知らせを表示する（issue #146） */}
+          {typeof theme.minContributors === "number" ? (
+            <MinContributorsNotice
+              minContributors={theme.minContributors}
+              hiddenQuestionCount={hiddenQuestionCount}
+            />
+          ) : (
+            <div className="mb-12">
+              <SectionHeading title="寄せられた意見" />
+
+              <div className="flex border-b border-border mb-4">
+                <button
+                  className={`flex-1 py-2 px-4 text-base font-bold ${
+                    activeTab === "issues"
+                      ? "border-b-4 border-primary-700 text-primary"
+                      : "text-neutral-700"
+                  }`}
+                  onClick={() => setActiveTab("issues")}
+                  type="button"
+                >
+                  課題点 ({issues.length})
+                </button>
+                <button
+                  className={`flex-1 py-2 px-4 text-base font-bold ${
+                    activeTab === "solutions"
+                      ? "border-b-4 border-primary-700 text-primary"
+                      : "text-neutral-700"
+                  }`}
+                  onClick={() => setActiveTab("solutions")}
+                  type="button"
+                >
+                  解決策 ({solutions.length})
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {activeTab === "issues"
+                  ? issues.map((issue) => (
+                      <CommentCard
+                        key={issue.id}
+                        text={issue.text}
+                        type="issue"
+                        onReact={createReactHandler?.(
+                          "problem",
+                          issue.id,
+                          issue.text
+                        )}
+                        isMine={issue.isMine}
+                        reactionDisabled={disabled}
+                      />
+                    ))
+                  : solutions.map((solution) => (
+                      <CommentCard
+                        key={solution.id}
+                        text={solution.text}
+                        type="solution"
+                        onReact={createReactHandler?.(
+                          "solution",
+                          solution.id,
+                          solution.text
+                        )}
+                        isMine={solution.isMine}
+                        reactionDisabled={disabled}
+                      />
+                    ))}
+              </div>
+            </div>
+          )}
+
+          <PipelineTransparency themeId={theme._id} />
+
+          <FloatingChat
+            ref={chatRef}
+            onSendMessage={handleSendMessageInternal}
+            disabled={disabled}
+          />
+        </div>
+      </ReferenceDocumentsProvider>
     );
   }
 );

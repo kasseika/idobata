@@ -10,6 +10,7 @@ import OpinionSummaryContent from "../components/question/OpinionSummaryContent"
 import OtherOpinionCard from "../components/question/OtherOpinionCard";
 import ReportCard from "../components/question/ReportCard";
 import ThemePromptSection from "../components/question/ThemePromptSection";
+import ReferenceDocumentsProvider from "../components/theme/ReferenceDocumentsProvider";
 import { DownloadButton } from "../components/ui";
 import { useAuth } from "../contexts/AuthContext";
 import { useQuestionDetail } from "../hooks/useQuestionDetail";
@@ -185,7 +186,7 @@ const QuestionDetail = () => {
     ];
 
     return (
-      <>
+      <ReferenceDocumentsProvider themeId={themeData.id}>
         <div>
           <div className="px-6">
             <BreadcrumbView items={breadcrumbItems} />
@@ -405,7 +406,7 @@ const QuestionDetail = () => {
           onSendMessage={handleSendMessage}
           disabled={isCommentDisabled}
         />
-      </>
+      </ReferenceDocumentsProvider>
     );
   }
 
