@@ -696,7 +696,7 @@ describe("buildExportData: 「その他の意見」を起点にした発言", ()
 });
 
 describe("buildExportData: テーマの参考資料（issue #200）", () => {
-  test("参考資料のファイル名・形式・テキスト・日時をエクスポートし、内部のID（作成者を含む）は含めない", async () => {
+  test("参考資料のファイル名・形式・テキスト・生成済みのソースガイド・日時をエクスポートし、内部のID（作成者を含む）は含めない", async () => {
     // 準備: 参考資料が2件登録されたテーマ
     (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
       createMockTheme()
@@ -709,6 +709,11 @@ describe("buildExportData: テーマの参考資料（issue #200）", () => {
         fileName: "就業規則.md",
         fileType: "md",
         text: "在宅勤務は週2日まで認められています。",
+        sourceGuide: {
+          summary: "在宅勤務の日数を定めた規程です。",
+          topics: ["在宅勤務の日数"],
+        },
+        sourceGuideStatus: "ready",
         createdBy: makeId(500),
         createdAt: new Date("2026-12-01T09:00:00.000Z"),
         updatedAt: new Date("2026-12-02T09:00:00.000Z"),
@@ -719,6 +724,9 @@ describe("buildExportData: テーマの参考資料（issue #200）", () => {
         fileName: "昨年度の経緯.pdf",
         fileType: "pdf",
         text: "昨年度は予算の都合で見送られました。",
+        // 生成に失敗した資料のソースガイドは書き出さない
+        sourceGuide: { summary: "古い要約", topics: ["古いトピック"] },
+        sourceGuideStatus: "failed",
         createdAt: new Date("2026-12-01T10:00:00.000Z"),
         updatedAt: new Date("2026-12-01T10:00:00.000Z"),
       },
@@ -733,6 +741,10 @@ describe("buildExportData: テーマの参考資料（issue #200）", () => {
         fileName: "就業規則.md",
         fileType: "md",
         text: "在宅勤務は週2日まで認められています。",
+        sourceGuide: {
+          summary: "在宅勤務の日数を定めた規程です。",
+          topics: ["在宅勤務の日数"],
+        },
         createdAt: "2026-12-01T09:00:00.000Z",
         updatedAt: "2026-12-02T09:00:00.000Z",
       },
@@ -740,6 +752,7 @@ describe("buildExportData: テーマの参考資料（issue #200）", () => {
         fileName: "昨年度の経緯.pdf",
         fileType: "pdf",
         text: "昨年度は予算の都合で見送られました。",
+        sourceGuide: null,
         createdAt: "2026-12-01T10:00:00.000Z",
         updatedAt: "2026-12-01T10:00:00.000Z",
       },

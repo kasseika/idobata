@@ -8,6 +8,7 @@
  */
 
 import mongoose from "mongoose";
+import { THEME_DOCUMENT_CHANGE_ACTIONS } from "../constants/themeDocuments.js";
 import type { IThemeDocumentChangeLog } from "../types/index.js";
 
 const themeDocumentChangeLogSchema =
@@ -25,13 +26,13 @@ const themeDocumentChangeLogSchema =
       },
       action: {
         type: String,
-        enum: ["add", "update", "delete"],
+        enum: THEME_DOCUMENT_CHANGE_ACTIONS,
         required: true,
       },
       fileName: { type: String, required: true },
-      // add のときは無し、update / delete のときは変更前のテキスト
+      // add のときは無し、update / delete のときは変更前のテキスト。update_source_guide のときは変更前のソースガイド
       previousText: { type: String },
-      // delete のときは無し、add / update のときは変更後のテキスト
+      // delete のときは無し、add / update のときは変更後のテキスト。update_source_guide のときは変更後のソースガイド
       newText: { type: String },
       reason: { type: String, required: true },
       changedBy: {

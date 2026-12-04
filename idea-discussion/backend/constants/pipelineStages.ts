@@ -235,6 +235,19 @@ JSON形式で返してください:
 レスポンスは完全なHTML+CSSコードのみを返してください。`,
     sourceFile: "services/questionVisualReportGenerator.js",
   },
+  {
+    id: "source_guide",
+    name: "参考資料のソースガイド生成",
+    description:
+      "テーマの参考資料ごとに、参加者向けの要約と主なトピック（ソースガイド）を生成する。",
+    defaultModel: "google/gemini-3.1-flash-lite-preview",
+    defaultPrompt: `あなたは、意見募集のテーマの参考資料を、参加者に向けて紹介する役割です。
+資料を読み、参加者が資料の全体像をつかめるように、要約と主なトピックを書いてください。
+- 要約は、資料が何について書かれているか、主な内容は何かを、専門用語を避けた分かりやすい言葉で書く
+- 主なトピックは、資料の中で扱われている話題を短い名詞句で挙げる`,
+    sourceFile:
+      "services/themeDocumentSourceGuide.ts, constants/defaultPrompts.ts",
+  },
 ];
 
 /** 埋め込みベクトル生成に使用するデフォルトモデル（OpenRouter形式） */

@@ -9,7 +9,10 @@
 import { Document, Types } from "mongoose";
 import type { Model } from "mongoose";
 import type { AdminUserRole } from "../constants/adminUserRoles.js";
-import type { ThemeDocumentFileType } from "../constants/themeDocuments.js";
+import type {
+  THEME_DOCUMENT_CHANGE_ACTIONS,
+  ThemeDocumentFileType,
+} from "../constants/themeDocuments.js";
 
 /** Mongooseの timestamps: true オプションで自動付与されるフィールド */
 export interface BaseDocument extends Document {
@@ -405,17 +408,44 @@ export interface IPipelineConfigChangeLog extends BaseDocument {
 // ThemeDocument（テーマの参考資料。issue #200）
 // =====================
 
+/** 参考資料のソースガイド（LLM が生成し、管理者が編集できる要約と主なトピック） */
+export interface ThemeDocumentSourceGuide {
+  summary: string;
+  topics: string[];
+}
+
+/**
+ * ソースガイドの生成の状態
+ * - none: まだ生成していない（PR1 の時点で登録した資料・インポートした資料）
+ * - generating: 生成中
+ * - ready: 生成済み（参加者に公開する）
+ * - failed: 生成に失敗した
+ */
+export type ThemeDocumentSourceGuideStatus =
+  | "none"
+  | "generating"
+  | "ready"
+  | "failed";
+
 /** テーマの参考資料モデル。原本は保存せず、抽出（または管理者が編集）したテキストだけを持つ */
 export interface IThemeDocument extends BaseDocument {
   themeId: Types.ObjectId;
   fileName: string;
   fileType: ThemeDocumentFileType;
   text: string;
+  sourceGuide: ThemeDocumentSourceGuide | null;
+  sourceGuideStatus: ThemeDocumentSourceGuideStatus;
+  /**
+   * ソースガイドの版。生成の開始・テキストの編集・ソースガイドの編集のたびに1つ進める。
+   * 生成の結果・編集・取り消しは、読んだ（書いた）版のままの資料にだけ書き込む（同時の操作で上書きしないため）
+   */
+  sourceGuideRevision: number;
   createdBy?: Types.ObjectId;
 }
 
 /** 参考資料の変更の種類 */
-export type ThemeDocumentChangeAction = "add" | "update" | "delete";
+export type ThemeDocumentChangeAction =
+  (typeof THEME_DOCUMENT_CHANGE_ACTIONS)[number];
 
 /** 公開中テーマの参考資料の変更履歴モデル */
 export interface IThemeDocumentChangeLog extends BaseDocument {

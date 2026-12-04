@@ -576,6 +576,14 @@ export async function buildExportData(
         fileName: doc.fileName,
         fileType: doc.fileType,
         text: doc.text,
+        // 生成済みのソースガイドだけを書き出す（生成中・失敗のものは公開していないため）
+        sourceGuide:
+          doc.sourceGuideStatus === "ready" && doc.sourceGuide
+            ? {
+                summary: doc.sourceGuide.summary,
+                topics: doc.sourceGuide.topics,
+              }
+            : null,
         createdAt: doc.createdAt.toISOString(),
         updatedAt: doc.updatedAt.toISOString(),
       })

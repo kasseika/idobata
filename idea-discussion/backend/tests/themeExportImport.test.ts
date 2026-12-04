@@ -744,6 +744,39 @@ describe("validateExportData: テーマの参考資料（issue #200）", () => {
     ...overrides,
   });
 
+  test("ソースガイドが無い（この項目を加える前に書き出した）資料と null の資料は、ソースガイドなしとして ok を返す", () => {
+    const data = {
+      ...createMinimalExportData(),
+      themeDocuments: [
+        createThemeDocument(),
+        createThemeDocument({ fileName: "経緯.md", sourceGuide: null }),
+      ],
+    };
+
+    const result = validateExportData(data);
+
+    expect(
+      result._unsafeUnwrap().themeDocuments.map((doc) => doc.sourceGuide)
+    ).toEqual([null, null]);
+  });
+
+  test("ソースガイドを含む資料は、そのソースガイドを保つ", () => {
+    const sourceGuide = {
+      summary: "在宅勤務の日数を定めた規程です。",
+      topics: ["在宅勤務の日数"],
+    };
+    const data = {
+      ...createMinimalExportData(),
+      themeDocuments: [createThemeDocument({ sourceGuide })],
+    };
+
+    const result = validateExportData(data);
+
+    expect(result._unsafeUnwrap().themeDocuments[0].sourceGuide).toEqual(
+      sourceGuide
+    );
+  });
+
   test("参考資料を含むデータで ok を返す", () => {
     const data = {
       ...createMinimalExportData(),
@@ -778,6 +811,15 @@ describe("validateExportData: テーマの参考資料（issue #200）", () => {
     ["テキストが空", { text: "   " }],
     ["テキストが文字列でない", { text: 123 }],
     ["作成日時が無い", { createdAt: undefined }],
+    [
+      "ソースガイドの要約が空",
+      { sourceGuide: { summary: " ", topics: ["在宅勤務"] } },
+    ],
+    [
+      "ソースガイドのトピックが0件",
+      { sourceGuide: { summary: "規程の要約", topics: [] } },
+    ],
+    ["ソースガイドがオブジェクトでない", { sourceGuide: "規程の要約" }],
   ])("%s の参考資料を含む場合は err を返す", (_label, overrides) => {
     const data = {
       ...createMinimalExportData(),

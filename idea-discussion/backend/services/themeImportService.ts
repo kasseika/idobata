@@ -589,6 +589,9 @@ export async function importThemeData(
           fileName: doc.fileName,
           fileType: doc.fileType,
           text: doc.text,
+          // ソースガイドがあれば生成済みとして公開し、なければ未生成とする（インポートで暗黙に LLM を呼ばない）
+          sourceGuide: doc.sourceGuide,
+          sourceGuideStatus: doc.sourceGuide ? "ready" : "none",
           createdAt: new Date(doc.createdAt),
           updatedAt: new Date(doc.updatedAt),
         }))

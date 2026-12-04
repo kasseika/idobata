@@ -148,6 +148,7 @@ import themePolicyRoutes from "./routes/themePolicyRoutes.js";
 import themeProblemRoutes from "./routes/themeProblemRoutes.js";
 // Import theme-based routes
 import themeQuestionRoutes from "./routes/themeQuestionRoutes.js";
+import themeReferenceDocumentRoutes from "./routes/themeReferenceDocumentRoutes.js";
 import themeSolutionRoutes from "./routes/themeSolutionRoutes.js";
 import topPageRoutes from "./routes/topPageRoutes.js"; // Import top page routes
 import transparencyRoutes from "./routes/transparencyRoutes.js"; // Import transparency routes
@@ -174,6 +175,10 @@ app.use("/api/themes/:themeId/digest-drafts", themeDigestRoutes);
 app.use("/api/themes/:themeId/import", themeImportRoutes);
 app.use("/api/themes/:themeId/chat", themeChatRoutes);
 app.use("/api/themes/:themeId/documents", themeDocumentRoutes);
+app.use(
+  "/api/themes/:themeId/reference-documents",
+  themeReferenceDocumentRoutes
+);
 app.use("/api/themes/:themeId", themeEmbeddingRoutes);
 app.use("/api/questions/:questionId", questionEmbeddingRoutes);
 
