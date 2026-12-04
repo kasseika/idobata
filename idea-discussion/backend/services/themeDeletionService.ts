@@ -6,8 +6,9 @@
  *       会話や課題が DB に残る状態を防ぐ。
  * 削除対象: チャットスレッド・課題・解決策・インポート項目・重要論点、重要論点にひもづく
  *           リンク・政策ドラフト・ダイジェスト・討論分析・ビジュアルレポート・レポート例、
- *           課題・解決策・重要論点へのいいね、その他の意見（OtherOpinions）、テーマ本体。
- * 削除しないもの: 設定変更の監査ログ（PipelineConfigChangeLog。参加者のデータではないため）、
+ *           課題・解決策・重要論点へのいいね、その他の意見（OtherOpinions）、
+ *           テーマの参考資料（ThemeDocument。issue #200）、テーマ本体。
+ * 削除しないもの: 設定変更の監査ログ（PipelineConfigChangeLog・ThemeDocumentChangeLog。参加者のデータではないため）、
  *                 python-service（ChromaDB）の埋め込みベクトル（本文を含まず、削除APIがないため）、
  *                 ユーザー（表示名。テーマをまたいで使われるため）。
  * 注意: 関連データを先に消し、テーマ本体は最後に消す。途中で失敗した場合はテーマが残るため、
@@ -28,6 +29,7 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import ThemeDocument from "../models/ThemeDocument.js";
 
 /**
  * テーマと、そのテーマに属するすべての参加者データを削除する
@@ -66,6 +68,7 @@ export const deleteThemeWithRelatedData = async (
     ImportedItem.deleteMany(byTheme),
     SharpQuestion.deleteMany(byTheme),
     OtherOpinions.deleteMany(byTheme),
+    ThemeDocument.deleteMany(byTheme),
   ]);
 
   await Theme.findByIdAndDelete(themeId);

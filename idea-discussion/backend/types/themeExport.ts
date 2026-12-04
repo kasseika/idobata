@@ -15,6 +15,12 @@
  */
 
 import { type Result, err, ok } from "neverthrow";
+import {
+  MAX_THEME_DOCUMENT_TOTAL_CHARS,
+  type ThemeDocumentFileType,
+  countThemeDocumentChars,
+  isThemeDocumentFileType,
+} from "../constants/themeDocuments.js";
 import type { OpinionOriginType, OpinionReaction } from "./index.js";
 
 /** サポートされているエクスポートバージョン一覧 */
@@ -313,6 +319,20 @@ export interface ExportOtherOpinions {
   updatedAt: string;
 }
 
+/**
+ * テーマの参考資料（issue #200）
+ *
+ * 注意: 参考資料はどのデータからも参照されないため、_exportId を持たない。
+ *       作成者（管理者のID）は、インポート先の環境では意味を持たないため含めない
+ */
+export interface ExportThemeDocument {
+  fileName: string;
+  fileType: ThemeDocumentFileType;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 // =====================
 // エクスポートデータのルート型
 // =====================
@@ -346,6 +366,8 @@ export interface ThemeExportData {
   likes: ExportLike[];
   /** 「その他の意見」の全版。この項目を加える前に書き出したファイルには無いため、省略時は空配列として扱う */
   otherOpinions: ExportOtherOpinions[];
+  /** テーマの参考資料。この項目を加える前に書き出したファイルには無いため、省略時は空配列として扱う */
+  themeDocuments: ExportThemeDocument[];
 }
 
 // =====================
@@ -359,6 +381,71 @@ export class ExportValidationError extends Error {
     this.name = "ExportValidationError";
   }
 }
+
+/** 値が空でない文字列かを判定する */
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+/** 値が日時として読める文字列かを判定する（インポート時に new Date で Date に戻すため） */
+const isDateString = (value: unknown): value is string =>
+  typeof value === "string" && !Number.isNaN(Date.parse(value));
+
+/**
+ * エクスポートファイルの themeDocuments を検証し、参考資料の配列に変換する
+ *
+ * 検証内容: 配列であること、各資料のファイル名・形式・テキスト・日時、合計文字数の上限
+ */
+const parseExportThemeDocuments = (
+  value: unknown
+): Result<ExportThemeDocument[], ExportValidationError> => {
+  if (!Array.isArray(value)) {
+    return err(
+      new ExportValidationError("themeDocuments は配列である必要があります")
+    );
+  }
+
+  const documents: ExportThemeDocument[] = [];
+  for (const [index, item] of value.entries()) {
+    const label = `themeDocuments[${index}]`;
+    if (typeof item !== "object" || item === null) {
+      return err(
+        new ExportValidationError(`${label} がオブジェクトではありません`)
+      );
+    }
+    const { fileName, fileType, text, createdAt, updatedAt } = item as Record<
+      string,
+      unknown
+    >;
+    if (!isNonEmptyString(fileName)) {
+      return err(new ExportValidationError(`${label}.fileName が不正です`));
+    }
+    if (!isThemeDocumentFileType(fileType)) {
+      return err(new ExportValidationError(`${label}.fileType が不正です`));
+    }
+    if (!isNonEmptyString(text)) {
+      return err(new ExportValidationError(`${label}.text が不正です`));
+    }
+    if (!isDateString(createdAt) || !isDateString(updatedAt)) {
+      return err(
+        new ExportValidationError(`${label} の作成・更新日時が不正です`)
+      );
+    }
+    documents.push({ fileName, fileType, text, createdAt, updatedAt });
+  }
+
+  const totalChars = documents.reduce(
+    (total, doc) => total + countThemeDocumentChars(doc.text),
+    0
+  );
+  if (totalChars > MAX_THEME_DOCUMENT_TOTAL_CHARS) {
+    return err(
+      new ExportValidationError(
+        `参考資料の合計文字数（${totalChars}字）が上限（${MAX_THEME_DOCUMENT_TOTAL_CHARS}字）を超えています`
+      )
+    );
+  }
+  return ok(documents);
+};
 
 /**
  * エクスポートデータのバリデーション
@@ -464,12 +551,23 @@ export function validateExportData(
     );
   }
 
+  // themeDocuments は省略可能（この項目を加える前に書き出したファイルには無い）。
+  // 参考資料はそのまま DB に入り、チャットAIに渡るため、資料ごとの形と合計文字数をここで検証する
+  const themeDocumentsResult =
+    obj.themeDocuments === undefined
+      ? ok<ExportThemeDocument[], ExportValidationError>([])
+      : parseExportThemeDocuments(obj.themeDocuments);
+  if (themeDocumentsResult.isErr()) {
+    return err(themeDocumentsResult.error);
+  }
+
   // likes・otherOpinions が省略されている場合は空配列に正規化する（元オブジェクトを変更しないようコピーする）
   const raw = data as ThemeExportData;
   const exportData: ThemeExportData = {
     ...raw,
     likes: Array.isArray(raw.likes) ? raw.likes : [],
     otherOpinions: Array.isArray(raw.otherOpinions) ? raw.otherOpinions : [],
+    themeDocuments: themeDocumentsResult.value,
   };
 
   // --- 5. 参照整合性チェック ---

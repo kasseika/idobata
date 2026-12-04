@@ -28,6 +28,7 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import ThemeDocument from "../models/ThemeDocument.js";
 import type {
   ExportChatThread,
   ExportDebateAnalysis,
@@ -43,6 +44,7 @@ import type {
   ExportReportExample,
   ExportSharpQuestion,
   ExportSolution,
+  ExportThemeDocument,
   ThemeExportData,
 } from "../types/themeExport.js";
 
@@ -101,6 +103,7 @@ export async function buildExportData(
     sharpQuestions,
     pipelineConfigChangeLogs,
     otherOpinions,
+    themeDocuments,
   ] = await Promise.all([
     ChatThread.find({ themeId }),
     ImportedItem.find({ themeId }),
@@ -109,6 +112,7 @@ export async function buildExportData(
     SharpQuestion.find({ themeId }),
     PipelineConfigChangeLog.find({ themeId }),
     OtherOpinions.find({ themeId }),
+    ThemeDocument.find({ themeId }),
   ]);
 
   // --- 3. sharpQuestion の questionId で紐づくデータを並列取得 ---
@@ -566,6 +570,17 @@ export async function buildExportData(
       }
     );
 
+    // 参考資料（issue #200）。作成者（管理者のID）はインポート先で意味を持たないため含めない
+    const exportThemeDocuments: ExportThemeDocument[] = themeDocuments.map(
+      (doc) => ({
+        fileName: doc.fileName,
+        fileType: doc.fileType,
+        text: doc.text,
+        createdAt: doc.createdAt.toISOString(),
+        updatedAt: doc.updatedAt.toISOString(),
+      })
+    );
+
     const exportData: ThemeExportData = {
       version: "1.0.0",
       exportedAt: new Date().toISOString(),
@@ -596,6 +611,7 @@ export async function buildExportData(
       reportExamples: exportReportExamples,
       likes: exportLikes,
       otherOpinions: exportOtherOpinions,
+      themeDocuments: exportThemeDocuments,
     };
 
     return ok(exportData);

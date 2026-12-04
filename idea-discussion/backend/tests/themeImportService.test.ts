@@ -60,6 +60,9 @@ vi.mock("../models/Like.js", () => ({
 vi.mock("../models/OtherOpinions.js", () => ({
   default: { insertMany: vi.fn(), deleteMany: vi.fn() },
 }));
+vi.mock("../models/ThemeDocument.js", () => ({
+  default: { insertMany: vi.fn(), deleteMany: vi.fn() },
+}));
 
 import { Types } from "mongoose";
 import ChatThread from "../models/ChatThread.js";
@@ -77,6 +80,7 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import ThemeDocument from "../models/ThemeDocument.js";
 import { importThemeData } from "../services/themeImportService.js";
 import type { ThemeExportData } from "../types/themeExport.js";
 
@@ -102,6 +106,7 @@ const mockAllInsertMany = () => {
   (ReportExample.insertMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (Like.insertMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (OtherOpinions.insertMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  (ThemeDocument.insertMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 };
 
 /**
@@ -136,6 +141,7 @@ const createMinimalExportData = (): ThemeExportData => ({
   reportExamples: [],
   likes: [],
   otherOpinions: [],
+  themeDocuments: [],
 });
 
 beforeEach(() => {
@@ -684,5 +690,56 @@ describe("importThemeData: 「その他の意見」を起点にした発言", ()
     expect(insertedThread.messages[0].origin.id.toString()).toBe(
       insertedOtherOpinions.groups[0]._id.toString()
     );
+  });
+});
+
+describe("importThemeData: テーマの参考資料（issue #200）", () => {
+  test("参考資料を、インポートで作ったテーマの資料として、日時を保ったまま作成する", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+    const exportData: ThemeExportData = {
+      ...createMinimalExportData(),
+      themeDocuments: [
+        {
+          fileName: "交通計画.pdf",
+          fileType: "pdf",
+          text: "駅前の駐輪場は2027年度に増設する予定です。",
+          createdAt: "2026-01-01T09:00:00.000Z",
+          updatedAt: "2026-01-02T09:00:00.000Z",
+        },
+      ],
+    };
+
+    const result = await importThemeData(exportData);
+
+    expect(result._unsafeUnwrap().counts.themeDocuments).toBe(1);
+    const [[createdTheme]] = (Theme.create as ReturnType<typeof vi.fn>).mock
+      .calls[0];
+    const [inserted] = (ThemeDocument.insertMany as ReturnType<typeof vi.fn>)
+      .mock.calls[0][0];
+    expect(inserted.themeId.toString()).toBe(createdTheme._id.toString());
+    expect(inserted).toMatchObject({
+      fileName: "交通計画.pdf",
+      fileType: "pdf",
+      text: "駅前の駐輪場は2027年度に増設する予定です。",
+      createdAt: new Date("2026-01-01T09:00:00.000Z"),
+      updatedAt: new Date("2026-01-02T09:00:00.000Z"),
+    });
+  });
+
+  test("参考資料が無い場合は、作成しない", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+
+    const result = await importThemeData(createMinimalExportData());
+
+    expect(result._unsafeUnwrap().counts.themeDocuments).toBe(0);
+    expect(ThemeDocument.insertMany).not.toHaveBeenCalled();
   });
 });

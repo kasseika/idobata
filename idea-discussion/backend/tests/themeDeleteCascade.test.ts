@@ -52,6 +52,10 @@ vi.mock("../models/OtherOpinions.js", () => ({ default: modelMock() }));
 vi.mock("../models/PipelineConfigChangeLog.js", () => ({
   default: modelMock(),
 }));
+vi.mock("../models/ThemeDocument.js", () => ({ default: modelMock() }));
+vi.mock("../models/ThemeDocumentChangeLog.js", () => ({
+  default: modelMock(),
+}));
 
 import { deleteTheme } from "../controllers/themeController.js";
 import ChatThread from "../models/ChatThread.js";
@@ -69,6 +73,8 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import ThemeDocument from "../models/ThemeDocument.js";
+import ThemeDocumentChangeLog from "../models/ThemeDocumentChangeLog.js";
 
 /** deleteTheme を呼び、レスポンスのステータスコードを返す */
 const callDeleteTheme = async () => {
@@ -112,6 +118,10 @@ describe("deleteTheme の関連データ削除", () => {
     expect(SharpQuestion.deleteMany).toHaveBeenCalledWith({
       themeId: ids.themeId,
     });
+    // テーマの参考資料（issue #200）
+    expect(ThemeDocument.deleteMany).toHaveBeenCalledWith({
+      themeId: ids.themeId,
+    });
     // 重要論点にひもづくデータ
     const byQuestion = { questionId: { $in: [ids.questionId] } };
     expect(QuestionLink.deleteMany).toHaveBeenCalledWith(byQuestion);
@@ -131,6 +141,7 @@ describe("deleteTheme の関連データ削除", () => {
     await callDeleteTheme();
 
     expect(PipelineConfigChangeLog.deleteMany).not.toHaveBeenCalled();
+    expect(ThemeDocumentChangeLog.deleteMany).not.toHaveBeenCalled();
   });
 
   test("チャットの削除に失敗したら 500 を返し、テーマ本体は残す（再実行で削除しきれるようにする）", async () => {

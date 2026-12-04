@@ -36,6 +36,7 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import ThemeDocument from "../models/ThemeDocument.js";
 import {
   ExportValidationError,
   type ThemeExportData,
@@ -60,6 +61,7 @@ export interface ImportStats {
     reportExamples: number;
     likes: number;
     otherOpinions: number;
+    themeDocuments: number;
   };
 }
 
@@ -124,6 +126,7 @@ async function cleanupPartialImport(
     ReportExample.deleteMany({ _id: { $in: allNewIds } }),
     Like.deleteMany({ _id: { $in: allNewIds } }),
     OtherOpinions.deleteMany({ themeId }),
+    ThemeDocument.deleteMany({ themeId }),
   ]);
 }
 
@@ -578,6 +581,20 @@ export async function importThemeData(
       );
     }
 
+    // テーマの参考資料（issue #200）の挿入。どのデータからも参照されないため、ID は新しく振る
+    if (exportData.themeDocuments.length > 0) {
+      await ThemeDocument.insertMany(
+        exportData.themeDocuments.map((doc) => ({
+          themeId: newThemeId,
+          fileName: doc.fileName,
+          fileType: doc.fileType,
+          text: doc.text,
+          createdAt: new Date(doc.createdAt),
+          updatedAt: new Date(doc.updatedAt),
+        }))
+      );
+    }
+
     const stats: ImportStats = {
       themeId: newThemeId.toString(),
       themeTitle: resolvedTitle,
@@ -596,6 +613,7 @@ export async function importThemeData(
         reportExamples: exportData.reportExamples.length,
         likes: exportData.likes.length,
         otherOpinions: exportData.otherOpinions.length,
+        themeDocuments: exportData.themeDocuments.length,
       },
     };
 
