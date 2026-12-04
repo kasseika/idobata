@@ -70,7 +70,7 @@ describe("getPipelineStages", () => {
     expect(Array.isArray(response.stages)).toBe(true);
   });
 
-  test("8個のパイプラインステージを返す（政策ドラフト・ダイジェストはadmin UI未実装のため除外）", async () => {
+  test("9個のパイプラインステージを返す（政策ドラフト・ダイジェストはadmin UI未実装のため除外。参考資料のソースガイド生成を含む）", async () => {
     const { req, res } = createMockReqRes();
 
     await getPipelineStages(
@@ -79,7 +79,7 @@ describe("getPipelineStages", () => {
     );
 
     const response = res.json.mock.calls[0][0];
-    expect(response.stages).toHaveLength(8);
+    expect(response.stages).toHaveLength(9);
   });
 
   test("各ステージに必須フィールドが含まれる", async () => {
@@ -229,7 +229,7 @@ describe("getThemeTransparency", () => {
 
     const response = res.json.mock.calls[0][0];
     expect(response).toHaveProperty("stages");
-    expect(response.stages).toHaveLength(8);
+    expect(response.stages).toHaveLength(9);
   });
 
   test("DB エラー発生時は 500 を返す", async () => {

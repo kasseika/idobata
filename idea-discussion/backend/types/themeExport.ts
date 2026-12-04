@@ -20,6 +20,7 @@ import {
   type ThemeDocumentFileType,
   countThemeDocumentChars,
   isThemeDocumentFileType,
+  parseThemeDocumentSourceGuide,
 } from "../constants/themeDocuments.js";
 import type { OpinionOriginType, OpinionReaction } from "./index.js";
 
@@ -329,6 +330,8 @@ export interface ExportThemeDocument {
   fileName: string;
   fileType: ThemeDocumentFileType;
   text: string;
+  /** 生成済みのソースガイド。無い資料は null（この項目を加える前に書き出したファイルでは省略されている） */
+  sourceGuide: { summary: string; topics: string[] } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -412,10 +415,8 @@ const parseExportThemeDocuments = (
         new ExportValidationError(`${label} がオブジェクトではありません`)
       );
     }
-    const { fileName, fileType, text, createdAt, updatedAt } = item as Record<
-      string,
-      unknown
-    >;
+    const { fileName, fileType, text, sourceGuide, createdAt, updatedAt } =
+      item as Record<string, unknown>;
     if (!isNonEmptyString(fileName)) {
       return err(new ExportValidationError(`${label}.fileName が不正です`));
     }
@@ -430,7 +431,25 @@ const parseExportThemeDocuments = (
         new ExportValidationError(`${label} の作成・更新日時が不正です`)
       );
     }
-    documents.push({ fileName, fileType, text, createdAt, updatedAt });
+    const parsedSourceGuide =
+      sourceGuide === undefined || sourceGuide === null
+        ? null
+        : parseThemeDocumentSourceGuide(sourceGuide);
+    if (
+      sourceGuide !== undefined &&
+      sourceGuide !== null &&
+      !parsedSourceGuide
+    ) {
+      return err(new ExportValidationError(`${label}.sourceGuide が不正です`));
+    }
+    documents.push({
+      fileName,
+      fileType,
+      text,
+      sourceGuide: parsedSourceGuide,
+      createdAt,
+      updatedAt,
+    });
   }
 
   const totalChars = documents.reduce(

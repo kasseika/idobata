@@ -20,12 +20,15 @@
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import {
+  MAX_SOURCE_GUIDE_TOPICS,
   MAX_THEME_DOCUMENT_TOTAL_CHARS,
   countThemeDocumentChars,
+  parseThemeDocumentSourceGuide,
 } from "../constants/themeDocuments.js";
 import Theme from "../models/Theme.js";
 import ThemeDocument from "../models/ThemeDocument.js";
 import ThemeDocumentChangeLog from "../models/ThemeDocumentChangeLog.js";
+import { scheduleSourceGuideGeneration } from "../services/themeDocumentSourceGuide.js";
 import {
   extractThemeDocumentText,
   normalizeThemeDocumentText,
@@ -33,6 +36,8 @@ import {
 import type {
   IThemeDocument,
   ThemeDocumentChangeAction,
+  ThemeDocumentSourceGuide,
+  ThemeDocumentSourceGuideStatus,
 } from "../types/index.js";
 
 /** API が返す参考資料の形 */
@@ -42,6 +47,8 @@ interface ThemeDocumentResponse {
   fileType: string;
   text: string;
   charCount: number;
+  sourceGuide: ThemeDocumentSourceGuide | null;
+  sourceGuideStatus: ThemeDocumentSourceGuideStatus;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -60,7 +67,14 @@ type ChangePermission =
 const toResponse = (
   doc: Pick<
     IThemeDocument,
-    "_id" | "fileName" | "fileType" | "text" | "createdAt" | "updatedAt"
+    | "_id"
+    | "fileName"
+    | "fileType"
+    | "text"
+    | "sourceGuide"
+    | "sourceGuideStatus"
+    | "createdAt"
+    | "updatedAt"
   >
 ): ThemeDocumentResponse => ({
   _id: doc._id,
@@ -68,9 +82,19 @@ const toResponse = (
   fileType: doc.fileType,
   text: doc.text,
   charCount: countThemeDocumentChars(doc.text),
+  sourceGuide: doc.sourceGuide ?? null,
+  sourceGuideStatus: doc.sourceGuideStatus ?? "none",
   createdAt: doc.createdAt,
   updatedAt: doc.updatedAt,
 });
+
+/** ソースガイドを変更履歴に残すテキストの形にする */
+const formatSourceGuideForLog = (
+  sourceGuide: ThemeDocumentSourceGuide | null | undefined
+): string | undefined =>
+  sourceGuide
+    ? `要約: ${sourceGuide.summary}\n主なトピック: ${sourceGuide.topics.join(" / ")}`
+    : undefined;
 
 /**
  * リクエストボディから変更理由を取り出す
@@ -291,6 +315,8 @@ export const addThemeDocument = async (req: Request, res: Response) => {
       fileName: file.originalname,
       fileType,
       text,
+      sourceGuide: null,
+      sourceGuideStatus: "generating",
       createdBy: req.user?.id,
     });
     const createdDoc = created.toObject();
@@ -309,6 +335,14 @@ export const addThemeDocument = async (req: Request, res: Response) => {
         () => ThemeDocument.deleteOne({ _id: createdDoc._id, themeId })
       );
     }
+
+    // 登録（と変更履歴）が確定してから、ソースガイドの生成を起動する
+    scheduleSourceGuideGeneration({
+      themeId,
+      documentId: String(createdDoc._id),
+      fileName: createdDoc.fileName,
+      text: createdDoc.text,
+    });
 
     return res.status(201).json(toResponse(createdDoc));
   } catch (error) {
@@ -361,12 +395,16 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "参考資料が見つかりません。" });
     }
 
-    // 意見募集中に内容の変わらない編集を受け付けると、意味のない変更履歴が残るため拒否する
-    if (permission.changeLogReason !== null && text === target.text) {
-      return res.status(400).json({
-        message:
-          "テキストが変わっていません。変更がある場合だけ保存してください。",
-      });
+    if (text === target.text) {
+      // 意見募集中に内容の変わらない編集を受け付けると、意味のない変更履歴が残るため拒否する
+      if (permission.changeLogReason !== null) {
+        return res.status(400).json({
+          message:
+            "テキストが変わっていません。変更がある場合だけ保存してください。",
+        });
+      }
+      // 下書きでは何も変えずに返す（ソースガイドを生成し直さない）
+      return res.status(200).json(toResponse(target));
     }
 
     const exceededMessage = describeTotalCharsExceeded(
@@ -378,9 +416,10 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
     }
 
     // 読み込んだときのテキストのままの場合だけ更新する（他の操作の変更を黙って上書きしないため）
+    // テキストが変わると古いソースガイドは本文と食い違うため外し、新しいテキストで生成し直す
     const updated = await ThemeDocument.findOneAndUpdate(
       { _id: normalizedDocumentId, themeId, text: target.text },
-      { $set: { text } },
+      { $set: { text, sourceGuide: null, sourceGuideStatus: "generating" } },
       { new: true }
     ).lean();
     if (!updated) {
@@ -405,10 +444,23 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
         () =>
           ThemeDocument.findOneAndUpdate(
             { _id: normalizedDocumentId, themeId, text: updated.text },
-            { $set: { text: target.text } }
+            {
+              $set: {
+                text: target.text,
+                sourceGuide: target.sourceGuide ?? null,
+                sourceGuideStatus: target.sourceGuideStatus ?? "none",
+              },
+            }
           ).lean()
       );
     }
+
+    scheduleSourceGuideGeneration({
+      themeId,
+      documentId: normalizedDocumentId,
+      fileName: updated.fileName,
+      text: updated.text,
+    });
 
     return res.status(200).json(toResponse(updated));
   } catch (error) {
@@ -487,5 +539,205 @@ export const deleteThemeDocument = async (req: Request, res: Response) => {
       error
     );
     return res.status(500).json({ message: "参考資料の削除に失敗しました。" });
+  }
+};
+
+/**
+ * 資料IDを検証し、テーマに属する資料を読む。見つからなければ 404 を応答して null を返す
+ */
+const findDocumentInTheme = async (
+  themeId: string,
+  documentId: string,
+  res: Response
+) => {
+  const normalizedDocumentId = normalizeDocumentId(documentId);
+  const docs =
+    normalizedDocumentId === null ? [] : await findDocumentsByTheme(themeId);
+  const target = docs.find((doc) => String(doc._id) === normalizedDocumentId);
+  if (normalizedDocumentId === null || !target) {
+    res.status(404).json({ message: "参考資料が見つかりません。" });
+    return null;
+  }
+  return { normalizedDocumentId, target };
+};
+
+/**
+ * ソースガイドの状態で資料を絞り込む検索条件を作る
+ *
+ * 注意: ソースガイドの導入前に登録した資料には sourceGuideStatus の項目自体がない（読むときは none とみなす）。
+ *       MongoDB は項目のない行を値の一致では見つけないため、none は「none または項目なし」で探す
+ */
+const sourceGuideStatusFilter = (status: ThemeDocumentSourceGuideStatus) =>
+  status === "none" ? { $in: ["none", null] } : status;
+
+/** 生成中の資料への操作を拒否するときの応答 */
+const GENERATING_CONFLICT_MESSAGE =
+  "ソースガイドを生成しています。生成が終わってから操作してください。";
+
+/**
+ * PUT /api/themes/:themeId/documents/:documentId/source-guide（body: summary, topics, reason）
+ * ソースガイドを管理者が編集する。保存した内容は生成済み（参加者に公開する状態）になる
+ */
+export const updateThemeDocumentSourceGuide = async (
+  req: Request,
+  res: Response
+) => {
+  const { themeId, documentId } = req.params;
+  try {
+    const status = await findThemeStatus(themeId, res);
+    if (status === null) return;
+
+    const permission = resolveChangePermission(status, readReason(req.body));
+    if (permission.kind === "rejected") {
+      return res
+        .status(permission.status)
+        .json({ message: permission.message });
+    }
+
+    const sourceGuide = parseThemeDocumentSourceGuide(req.body);
+    if (sourceGuide === null) {
+      return res.status(400).json({
+        message: `要約（summary）と、1〜${MAX_SOURCE_GUIDE_TOPICS}件の主なトピック（topics）を指定してください。`,
+      });
+    }
+
+    const found = await findDocumentInTheme(themeId, documentId, res);
+    if (found === null) return;
+    const { normalizedDocumentId, target } = found;
+
+    if (target.sourceGuideStatus === "generating") {
+      return res.status(409).json({ message: GENERATING_CONFLICT_MESSAGE });
+    }
+
+    // 読み込んだときのソースガイドの状態のままの場合だけ更新する（生成の起動と競合させないため）
+    const previousStatus = target.sourceGuideStatus ?? "none";
+    const updated = await ThemeDocument.findOneAndUpdate(
+      {
+        _id: normalizedDocumentId,
+        themeId,
+        text: target.text,
+        sourceGuideStatus: sourceGuideStatusFilter(previousStatus),
+      },
+      { $set: { sourceGuide, sourceGuideStatus: "ready" } },
+      { new: true }
+    ).lean();
+    if (!updated) {
+      return res.status(409).json({
+        message:
+          "参考資料が他の操作で変更されました。読み込み直してから編集してください。",
+      });
+    }
+
+    if (permission.changeLogReason !== null) {
+      await recordChangeOrRollback(
+        req,
+        {
+          themeId,
+          documentId: updated._id,
+          action: "update_source_guide",
+          fileName: updated.fileName,
+          previousText: formatSourceGuideForLog(target.sourceGuide),
+          newText: formatSourceGuideForLog(sourceGuide),
+          reason: permission.changeLogReason,
+        },
+        () =>
+          ThemeDocument.findOneAndUpdate(
+            { _id: normalizedDocumentId, themeId, text: target.text },
+            {
+              $set: {
+                sourceGuide: target.sourceGuide ?? null,
+                sourceGuideStatus: previousStatus,
+              },
+            }
+          ).lean()
+      );
+    }
+
+    return res.status(200).json(toResponse(updated));
+  } catch (error) {
+    console.error(
+      "[ThemeDocument] ソースガイドの編集に失敗: themeId=%s documentId=%s",
+      themeId,
+      documentId,
+      error
+    );
+    return res
+      .status(500)
+      .json({ message: "ソースガイドの編集に失敗しました。" });
+  }
+};
+
+/**
+ * POST /api/themes/:themeId/documents/:documentId/source-guide/regenerate
+ * ソースガイドを生成し直す（完了を待たずに 202 を返す）
+ *
+ * 注意: 意見募集中のテーマでは、まだ公開しているソースガイドがない場合だけ許す。
+ *       公開中の内容を理由なく差し替えないため。公開中の内容を直すときは編集を使う。
+ */
+export const regenerateThemeDocumentSourceGuide = async (
+  req: Request,
+  res: Response
+) => {
+  const { themeId, documentId } = req.params;
+  try {
+    const status = await findThemeStatus(themeId, res);
+    if (status === null) return;
+    if (status !== "draft" && status !== "active") {
+      return res.status(409).json({
+        message: "意見募集を終えたテーマの参考資料は変更できません。",
+      });
+    }
+
+    const found = await findDocumentInTheme(themeId, documentId, res);
+    if (found === null) return;
+    const { normalizedDocumentId, target } = found;
+
+    if (target.sourceGuideStatus === "generating") {
+      return res.status(409).json({ message: GENERATING_CONFLICT_MESSAGE });
+    }
+    if (status === "active" && target.sourceGuide) {
+      return res.status(409).json({
+        message:
+          "意見募集中のテーマでは、公開中のソースガイドを再生成できません。内容を直すときは編集してください。",
+      });
+    }
+
+    const updated = await ThemeDocument.findOneAndUpdate(
+      {
+        _id: normalizedDocumentId,
+        themeId,
+        text: target.text,
+        sourceGuideStatus: sourceGuideStatusFilter(
+          target.sourceGuideStatus ?? "none"
+        ),
+      },
+      { $set: { sourceGuideStatus: "generating" } },
+      { new: true }
+    ).lean();
+    if (!updated) {
+      return res.status(409).json({
+        message:
+          "参考資料が他の操作で変更されました。読み込み直してから操作してください。",
+      });
+    }
+
+    scheduleSourceGuideGeneration({
+      themeId,
+      documentId: normalizedDocumentId,
+      fileName: updated.fileName,
+      text: updated.text,
+    });
+
+    return res.status(202).json(toResponse(updated));
+  } catch (error) {
+    console.error(
+      "[ThemeDocument] ソースガイドの再生成の起動に失敗: themeId=%s documentId=%s",
+      themeId,
+      documentId,
+      error
+    );
+    return res
+      .status(500)
+      .json({ message: "ソースガイドの再生成を始められませんでした。" });
   }
 };

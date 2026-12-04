@@ -21,6 +21,8 @@ interface FakeThemeDocument {
   fileName: string;
   fileType: string;
   text: string;
+  sourceGuide?: { summary: string; topics: string[] } | null;
+  sourceGuideStatus?: string;
   createdBy?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -59,11 +61,27 @@ vi.mock("../models/ThemeDocument.js", () => {
   /** 検索条件（_id・themeId・text の完全一致。指定のない項目は問わない）に合う行かを判定する */
   const matches = (
     doc: FakeThemeDocument,
-    filter: { _id?: string; themeId?: string; text?: string }
-  ) =>
-    (filter._id === undefined || doc._id === filter._id) &&
-    (filter.themeId === undefined || doc.themeId === filter.themeId) &&
-    (filter.text === undefined || doc.text === filter.text);
+    filter: {
+      _id?: string;
+      themeId?: string;
+      text?: string;
+      sourceGuideStatus?: string | { $in: (string | null)[] };
+    }
+  ) => {
+    // MongoDB と同じく、項目のない行は値の一致では見つからず、{ $in: [..., null] } なら見つかる
+    const statusFilter = filter.sourceGuideStatus;
+    const statusMatches =
+      statusFilter === undefined ||
+      (typeof statusFilter === "string"
+        ? doc.sourceGuideStatus === statusFilter
+        : statusFilter.$in.includes(doc.sourceGuideStatus ?? null));
+    return (
+      (filter._id === undefined || doc._id === filter._id) &&
+      (filter.themeId === undefined || doc.themeId === filter.themeId) &&
+      (filter.text === undefined || doc.text === filter.text) &&
+      statusMatches
+    );
+  };
   return {
     default: {
       find: vi.fn((filter: { themeId: string }) => ({
@@ -98,12 +116,12 @@ vi.mock("../models/ThemeDocument.js", () => {
       findOneAndUpdate: vi.fn(
         (
           filter: { _id: string; themeId: string; text?: string },
-          update: { $set: { text: string } }
+          update: { $set: Partial<FakeThemeDocument> }
         ) => ({
           lean: async () => {
             const found = fakeDb.documents.find((doc) => matches(doc, filter));
             if (!found) return null;
-            found.text = update.$set.text;
+            Object.assign(found, update.$set);
             return { ...found };
           },
         })
@@ -136,6 +154,11 @@ vi.mock("../models/ThemeDocumentChangeLog.js", () => ({
   },
 }));
 
+// ソースガイドの生成（LLM）は起動されたことだけを観測する
+vi.mock("../services/themeDocumentSourceGuide.js", () => ({
+  scheduleSourceGuideGeneration: vi.fn(),
+}));
+
 vi.mock("../services/auth/authService.js", () => ({
   default: {
     verifyToken: vi.fn((token: string) => {
@@ -163,6 +186,7 @@ import { MAX_THEME_DOCUMENT_TOTAL_CHARS } from "../constants/themeDocuments.js";
 import ThemeDocument from "../models/ThemeDocument.js";
 import ThemeDocumentChangeLog from "../models/ThemeDocumentChangeLog.js";
 import themeDocumentRoutes from "../routes/themeDocumentRoutes.js";
+import { scheduleSourceGuideGeneration } from "../services/themeDocumentSourceGuide.js";
 
 /** server.ts と同じパスにルーターをマウントしたアプリを作る */
 const createApp = () => {
@@ -673,5 +697,396 @@ describe("DELETE 参考資料の削除", () => {
       .set("Authorization", adminAuth);
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe("ソースガイド（issue #200）", () => {
+  /** 生成済みのソースガイド */
+  const readyGuide = {
+    summary: "在宅勤務の日数と申請の方法を定めた規程です。",
+    topics: ["在宅勤務の日数", "申請の方法"],
+  };
+
+  test("資料を添付すると、生成中の状態で登録し、添付したテキストでソースガイドの生成を起動する", async () => {
+    givenTheme("draft");
+
+    const res = await uploadMarkdown("就業規則.md", "在宅勤務は週2日まで");
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      sourceGuide: null,
+      sourceGuideStatus: "generating",
+    });
+    expect(fakeDb.documents[0]).toMatchObject({
+      sourceGuide: null,
+      sourceGuideStatus: "generating",
+    });
+    expect(scheduleSourceGuideGeneration).toHaveBeenCalledWith({
+      themeId: fixtures.themeId,
+      documentId: fakeDb.documents[0]._id,
+      fileName: "就業規則.md",
+      text: "在宅勤務は週2日まで",
+    });
+  });
+
+  test("テキストを編集すると、古いソースガイドを外して生成中にし、新しいテキストで生成を起動する", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({
+      text: "在宅勤務は週2日まで",
+      sourceGuide: readyGuide,
+      sourceGuideStatus: "ready",
+    });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週3日まで" });
+
+    expect(res.status).toBe(200);
+    expect(fakeDb.documents[0]).toMatchObject({
+      text: "在宅勤務は週3日まで",
+      sourceGuide: null,
+      sourceGuideStatus: "generating",
+    });
+    expect(scheduleSourceGuideGeneration).toHaveBeenCalledWith({
+      themeId: fixtures.themeId,
+      documentId: doc._id,
+      fileName: doc.fileName,
+      text: "在宅勤務は週3日まで",
+    });
+  });
+
+  test("添付・編集に失敗したときは、生成を起動しない", async () => {
+    givenTheme("active");
+
+    // 理由がないため拒否される
+    const res = await uploadMarkdown("就業規則.md", "在宅勤務は週2日まで");
+
+    expect(res.status).toBe(400);
+    expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+  });
+
+  test("一覧に、ソースガイドとその状態を含める", async () => {
+    givenTheme("draft");
+    givenDocument({ sourceGuide: readyGuide, sourceGuideStatus: "ready" });
+
+    const res = await request(createApp())
+      .get(documentsPath())
+      .set("Authorization", adminAuth);
+
+    expect(res.body.documents[0]).toMatchObject({
+      sourceGuide: readyGuide,
+      sourceGuideStatus: "ready",
+    });
+  });
+
+  describe("PUT ソースガイドの編集", () => {
+    const editedGuide = {
+      summary:
+        "在宅勤務の日数（週2日まで）と、前日までの申請を定めた規程です。",
+      topics: ["在宅勤務の日数", "申請の期限"],
+    };
+
+    test("draft のテーマでは、理由なしで編集でき、前後の空白を除いて生成済みとして保存する。変更履歴は残さない", async () => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send({
+          summary: ` ${editedGuide.summary} `,
+          topics: editedGuide.topics.map((topic) => ` ${topic}`),
+        });
+
+      expect(res.status).toBe(200);
+      expect(fakeDb.documents[0]).toMatchObject({
+        sourceGuide: editedGuide,
+        sourceGuideStatus: "ready",
+      });
+      expect(fakeDb.changeLogs).toHaveLength(0);
+    });
+
+    test("生成に失敗した資料でも、管理者が書けば生成済みとして公開できる", async () => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        sourceGuide: null,
+        sourceGuideStatus: "failed",
+      });
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send(editedGuide);
+
+      expect(res.status).toBe(200);
+      expect(fakeDb.documents[0].sourceGuideStatus).toBe("ready");
+    });
+
+    test("active のテーマで理由があれば編集し、変更前後のソースガイドを変更履歴に残す", async () => {
+      givenTheme("active");
+      const doc = givenDocument({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send({ ...editedGuide, reason: "申請の期限を要約に加えるため" });
+
+      expect(res.status).toBe(200);
+      expect(fakeDb.changeLogs).toEqual([
+        expect.objectContaining({
+          documentId: doc._id,
+          action: "update_source_guide",
+          fileName: doc.fileName,
+          previousText:
+            "要約: 在宅勤務の日数と申請の方法を定めた規程です。\n主なトピック: 在宅勤務の日数 / 申請の方法",
+          newText:
+            "要約: 在宅勤務の日数（週2日まで）と、前日までの申請を定めた規程です。\n主なトピック: 在宅勤務の日数 / 申請の期限",
+          reason: "申請の期限を要約に加えるため",
+          changedBy: fixtures.adminUserId,
+        }),
+      ]);
+    });
+
+    test("active のテーマで理由がなければ 400 を返し、編集しない", async () => {
+      givenTheme("active");
+      const doc = givenDocument({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send(editedGuide);
+
+      expect(res.status).toBe(400);
+      expect(fakeDb.documents[0].sourceGuide).toEqual(readyGuide);
+    });
+
+    test("active のテーマで変更履歴の保存に失敗したら 500 を返し、編集前のソースガイドに戻す", async () => {
+      givenTheme("active");
+      const doc = givenDocument({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+      vi.mocked(ThemeDocumentChangeLog.create).mockRejectedValueOnce(
+        new Error("変更履歴の保存に失敗しました")
+      );
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send({ ...editedGuide, reason: "申請の期限を要約に加えるため" });
+
+      expect(res.status).toBe(500);
+      expect(fakeDb.documents[0]).toMatchObject({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+    });
+
+    test("生成中の資料は編集できず 409 を返す（生成の結果と競合するため）", async () => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        sourceGuide: null,
+        sourceGuideStatus: "generating",
+      });
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send(editedGuide);
+
+      expect(res.status).toBe(409);
+      expect(fakeDb.documents[0].sourceGuideStatus).toBe("generating");
+    });
+
+    test.each([
+      ["要約が空", { summary: " ", topics: ["在宅勤務の日数"] }],
+      ["トピックが0件", { summary: "規程の要約", topics: [] }],
+      ["トピックが配列でない", { summary: "規程の要約", topics: "在宅勤務" }],
+      [
+        "空のトピックを含む",
+        { summary: "規程の要約", topics: ["在宅勤務", ""] },
+      ],
+    ])("%s のソースガイドには編集できず 400 を返す", async (_label, body) => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send(body);
+
+      expect(res.status).toBe(400);
+      expect(fakeDb.documents[0].sourceGuide).toEqual(readyGuide);
+    });
+
+    test("closed のテーマでは編集できず 409 を返す", async () => {
+      givenTheme("closed");
+      const doc = givenDocument({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send({ ...editedGuide, reason: "終了後に直したい" });
+
+      expect(res.status).toBe(409);
+    });
+  });
+
+  describe("ソースガイドの項目がない古い資料（ソースガイドの導入前に登録した資料）", () => {
+    test("再生成できる", async () => {
+      givenTheme("draft");
+      // 準備: DB に sourceGuide・sourceGuideStatus の項目自体がない
+      const doc = givenDocument();
+
+      const res = await request(createApp())
+        .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(202);
+      expect(fakeDb.documents[0].sourceGuideStatus).toBe("generating");
+      expect(scheduleSourceGuideGeneration).toHaveBeenCalledTimes(1);
+    });
+
+    test("管理者がソースガイドを書ける", async () => {
+      givenTheme("draft");
+      const doc = givenDocument();
+
+      const res = await request(createApp())
+        .put(`${documentsPath()}/${doc._id}/source-guide`)
+        .set("Authorization", adminAuth)
+        .send({ summary: "在宅勤務の規程です。", topics: ["在宅勤務"] });
+
+      expect(res.status).toBe(200);
+      expect(fakeDb.documents[0].sourceGuideStatus).toBe("ready");
+    });
+
+    test("一覧では未生成（none）として返す", async () => {
+      givenTheme("draft");
+      givenDocument();
+
+      const res = await request(createApp())
+        .get(documentsPath())
+        .set("Authorization", adminAuth);
+
+      expect(res.body.documents[0]).toMatchObject({
+        sourceGuide: null,
+        sourceGuideStatus: "none",
+      });
+    });
+  });
+
+  describe("POST ソースガイドの再生成", () => {
+    test("draft のテーマでは、生成中にして生成を起動し 202 を返す", async () => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        text: "在宅勤務は週2日まで",
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+
+      const res = await request(createApp())
+        .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(202);
+      expect(fakeDb.documents[0].sourceGuideStatus).toBe("generating");
+      expect(scheduleSourceGuideGeneration).toHaveBeenCalledWith({
+        themeId: fixtures.themeId,
+        documentId: doc._id,
+        fileName: doc.fileName,
+        text: "在宅勤務は週2日まで",
+      });
+    });
+
+    test("active のテーマで、公開中のソースガイドがあれば再生成できず 409 を返す（公開中の内容は編集で直す）", async () => {
+      givenTheme("active");
+      const doc = givenDocument({
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+
+      const res = await request(createApp())
+        .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(409);
+      expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+    });
+
+    test.each(["none", "failed"])(
+      "active のテーマでも、公開中のソースガイドがなければ（%s）再生成できる",
+      async (sourceGuideStatus) => {
+        givenTheme("active");
+        const doc = givenDocument({ sourceGuide: null, sourceGuideStatus });
+
+        const res = await request(createApp())
+          .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
+          .set("Authorization", adminAuth);
+
+        expect(res.status).toBe(202);
+        expect(scheduleSourceGuideGeneration).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    test("生成中の資料は再生成できず 409 を返す", async () => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        sourceGuide: null,
+        sourceGuideStatus: "generating",
+      });
+
+      const res = await request(createApp())
+        .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(409);
+      expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+    });
+
+    test("closed のテーマでは再生成できず 409 を返す", async () => {
+      givenTheme("closed");
+      const doc = givenDocument({
+        sourceGuide: null,
+        sourceGuideStatus: "failed",
+      });
+
+      const res = await request(createApp())
+        .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(409);
+      expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+    });
+
+    test("別のテーマの資料は再生成できず 404 を返す", async () => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        themeId: fixtures.otherThemeId,
+        sourceGuideStatus: "failed",
+      });
+
+      const res = await request(createApp())
+        .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(404);
+      expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+    });
   });
 });

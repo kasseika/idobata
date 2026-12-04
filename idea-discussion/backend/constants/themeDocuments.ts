@@ -12,6 +12,29 @@ export const THEME_DOCUMENT_FILE_TYPES = ["pdf", "docx", "txt", "md"] as const;
 /** 参考資料の形式 */
 export type ThemeDocumentFileType = (typeof THEME_DOCUMENT_FILE_TYPES)[number];
 
+/** ソースガイドの生成の状態（意味は types/index.ts の ThemeDocumentSourceGuideStatus を参照） */
+export const THEME_DOCUMENT_SOURCE_GUIDE_STATUSES = [
+  "none",
+  "generating",
+  "ready",
+  "failed",
+] as const;
+
+/**
+ * 意見募集中のテーマで記録する、参考資料の変更の種類
+ *
+ * 注意: 変更履歴のスキーマの許可リストと型は、この一覧から作る（手で同期すると漏れるため）
+ */
+export const THEME_DOCUMENT_CHANGE_ACTIONS = [
+  "add",
+  "update",
+  "delete",
+  "update_source_guide",
+] as const;
+
+/** ソースガイドの主なトピックの最大件数 */
+export const MAX_SOURCE_GUIDE_TOPICS = 10;
+
 /** アップロードできる1ファイルの最大サイズ（5MB） */
 export const MAX_THEME_DOCUMENT_FILE_SIZE = 5 * 1024 * 1024;
 
@@ -26,6 +49,40 @@ export const isThemeDocumentFileType = (
 ): value is ThemeDocumentFileType =>
   typeof value === "string" &&
   (THEME_DOCUMENT_FILE_TYPES as readonly string[]).includes(value);
+
+/** 値が空白だけでない文字列かを判定する */
+const isNonBlankString = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+/**
+ * 値をソースガイド（要約と主なトピック）として検証し、前後の空白を除いた形に整える
+ *
+ * 注意: LLM の出力・管理者の入力・エクスポートファイルの3つの境界で、同じ規則で検証するために使う。
+ *       要約は空でない文字列、トピックは空でない文字列の配列（1〜MAX_SOURCE_GUIDE_TOPICS件）。
+ *
+ * @returns 正しい形ならソースガイド、違えば null
+ */
+export const parseThemeDocumentSourceGuide = (
+  value: unknown
+): { summary: string; topics: string[] } | null => {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const { summary, topics } = value as Record<string, unknown>;
+  if (
+    !isNonBlankString(summary) ||
+    !Array.isArray(topics) ||
+    topics.length === 0 ||
+    topics.length > MAX_SOURCE_GUIDE_TOPICS ||
+    !topics.every(isNonBlankString)
+  ) {
+    return null;
+  }
+  return {
+    summary: summary.trim(),
+    topics: topics.map((topic) => topic.trim()),
+  };
+};
 
 /**
  * 参考資料のテキストの文字数を数える

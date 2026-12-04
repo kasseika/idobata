@@ -707,26 +707,50 @@ describe("importThemeData: テーマの参考資料（issue #200）", () => {
           fileName: "交通計画.pdf",
           fileType: "pdf",
           text: "駅前の駐輪場は2027年度に増設する予定です。",
+          sourceGuide: {
+            summary: "駅前の駐輪場の増設計画です。",
+            topics: ["駐輪場の増設"],
+          },
           createdAt: "2026-01-01T09:00:00.000Z",
           updatedAt: "2026-01-02T09:00:00.000Z",
+        },
+        {
+          fileName: "利用者アンケート.md",
+          fileType: "md",
+          text: "駐輪場が満車で困ったことがある人は6割でした。",
+          sourceGuide: null,
+          createdAt: "2026-01-01T10:00:00.000Z",
+          updatedAt: "2026-01-01T10:00:00.000Z",
         },
       ],
     };
 
     const result = await importThemeData(exportData);
 
-    expect(result._unsafeUnwrap().counts.themeDocuments).toBe(1);
+    expect(result._unsafeUnwrap().counts.themeDocuments).toBe(2);
     const [[createdTheme]] = (Theme.create as ReturnType<typeof vi.fn>).mock
       .calls[0];
-    const [inserted] = (ThemeDocument.insertMany as ReturnType<typeof vi.fn>)
-      .mock.calls[0][0];
+    const [inserted, insertedWithoutGuide] = (
+      ThemeDocument.insertMany as ReturnType<typeof vi.fn>
+    ).mock.calls[0][0];
     expect(inserted.themeId.toString()).toBe(createdTheme._id.toString());
     expect(inserted).toMatchObject({
       fileName: "交通計画.pdf",
       fileType: "pdf",
       text: "駅前の駐輪場は2027年度に増設する予定です。",
+      // ソースガイドがあれば生成済みとして公開する
+      sourceGuide: {
+        summary: "駅前の駐輪場の増設計画です。",
+        topics: ["駐輪場の増設"],
+      },
+      sourceGuideStatus: "ready",
       createdAt: new Date("2026-01-01T09:00:00.000Z"),
       updatedAt: new Date("2026-01-02T09:00:00.000Z"),
+    });
+    // ソースガイドがなければ未生成とする（インポートで暗黙に LLM を呼ばない）
+    expect(insertedWithoutGuide).toMatchObject({
+      sourceGuide: null,
+      sourceGuideStatus: "none",
     });
   });
 

@@ -10,7 +10,9 @@ import {
   addThemeDocument,
   deleteThemeDocument,
   listThemeDocuments,
+  regenerateThemeDocumentSourceGuide,
   updateThemeDocument,
+  updateThemeDocumentSourceGuide,
 } from "../controllers/themeDocumentController.js";
 import { admin, protect } from "../middleware/authMiddleware.js";
 import { uploadThemeDocumentFile } from "../middleware/themeDocumentUpload.js";
@@ -28,5 +30,15 @@ router.get("/", listThemeDocuments);
 router.post("/", uploadThemeDocumentFile, addThemeDocument);
 router.put("/:documentId", documentTextJsonParser, updateThemeDocument);
 router.delete("/:documentId", jsonParser, deleteThemeDocument);
+// ソースガイド（issue #200）の編集と再生成
+router.put(
+  "/:documentId/source-guide",
+  jsonParser,
+  updateThemeDocumentSourceGuide
+);
+router.post(
+  "/:documentId/source-guide/regenerate",
+  regenerateThemeDocumentSourceGuide
+);
 
 export default router;
