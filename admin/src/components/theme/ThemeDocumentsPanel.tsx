@@ -12,6 +12,7 @@
  *       意見募集中のテーマでは、公開中のソースガイドは再生成できない（直すときは編集する）。
  *       作成画面で選ばれた資料（pendingFiles）は、パネルを開いたときに選んだ順に1つずつ添付する（issue #236）。
  *       添付できなかった資料は、ファイル名と理由を表示する。残りの資料の添付は続ける。
+ *       添付中は、再読み込みやタブを閉じる前にブラウザの確認を出す（管理画面の中での移動は止めない）。
  * 注意: 抽出したテキストと生成済みのソースガイドは、参加者にも公開される。
  *       公開前に個人名などを取り除けるよう、テキストとソースガイドの編集を用意している。
  *       各操作の後は、合計文字数をバックエンドの値にそろえるため、一覧を読み直す。
@@ -220,6 +221,19 @@ const ThemeDocumentsPanel = ({
     };
     uploadPendingFiles();
   }, [pendingFiles, themeId, load, onPendingFilesTaken]);
+
+  // 引き渡された資料の添付中は、再読み込みやタブを閉じる前にブラウザの確認を出す。
+  // 途中で離れると、残りの資料が添付されず、添付できなかった資料も伝えられないため。
+  // 管理画面の中での移動（リンクや「更新」）は止めない（react-router の useBlocker はデータルーターが必要なため）
+  const isUploadingPendingFiles = pendingProgress !== null;
+  useEffect(() => {
+    if (!isUploadingPendingFiles) return;
+    const confirmLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", confirmLeaving);
+    return () => window.removeEventListener("beforeunload", confirmLeaving);
+  }, [isUploadingPendingFiles]);
 
   /** 選んだファイルを添付する */
   const handleUpload = async () => {

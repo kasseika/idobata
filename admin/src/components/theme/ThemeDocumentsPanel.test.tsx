@@ -953,6 +953,42 @@ describe("作成画面から引き渡された資料（issue #236）", () => {
     ).not.toBeInTheDocument();
   });
 
+  test("添付している間だけ、再読み込みやタブを閉じる前にブラウザの確認を求めること", async () => {
+    /** ページを離れようとしたときのイベントを起こし、離脱を止めようとしたかを返す */
+    const tryToLeavePage = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    // 前提: 1つ目の資料の添付が終わらない
+    let finishUpload: (
+      value: Awaited<ReturnType<typeof apiClient.uploadThemeDocument>>
+    ) => void = () => {};
+    vi.mocked(apiClient.uploadThemeDocument).mockReturnValue(
+      new Promise((resolve) => {
+        finishUpload = resolve;
+      })
+    );
+    render(
+      <ThemeDocumentsPanel
+        themeId={THEME_ID}
+        themeStatus="draft"
+        pendingFiles={[historyFile]}
+      />
+    );
+    await screen.findByText("作成時に選んだ資料を添付しています（1/1）");
+
+    // 検証: 添付中は、ページを離れる前に確認を求める
+    expect(tryToLeavePage()).toBe(true);
+
+    // 検証: 添付が終わったら、確認を求めない
+    finishUpload(ok(historyDocument));
+    await waitFor(() =>
+      expect(screen.getByLabelText("追加する資料")).toBeEnabled()
+    );
+    expect(tryToLeavePage()).toBe(false);
+  });
+
   test("開発時の StrictMode で効果が2回走っても、資料は1回ずつしか添付しないこと", async () => {
     // 前提: StrictMode で描く（マウント時の効果が2回実行される）
     vi.mocked(apiClient.uploadThemeDocument).mockResolvedValue(
