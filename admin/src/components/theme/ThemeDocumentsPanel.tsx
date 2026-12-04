@@ -9,8 +9,11 @@
  * 注意: 抽出したテキストは、今後、参加者にも公開する予定である。
  *       公開前に個人名などを取り除けるよう、テキストの編集を用意している。
  *       各操作の後は、合計文字数をバックエンドの値にそろえるため、一覧を読み直す。
+ *       一覧の応答は順序が入れ替わりうるため、最後に始めた読み込みの結果だけを反映する。
+ *       添付・保存・削除の処理中は入力を変えられず、ダイアログも閉じられない。
+ *       処理の完了時に、送った内容と画面の内容が食い違わないようにするため。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient } from "../../services/api/apiClient";
 import type {
   ThemeDocument,
@@ -78,6 +81,8 @@ const ThemeDocumentsPanel = ({
   const requiresReason = themeStatus === "active";
 
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
+  // 最後に始めた一覧の読み込みの番号。古い読み込みの応答で新しい一覧を上書きしないために使う
+  const latestLoadId = useRef(0);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   // ファイル入力は値を直接空にできないため、key を変えて作り直す
   const [fileInputKey, setFileInputKey] = useState(0);
@@ -97,7 +102,10 @@ const ThemeDocumentsPanel = ({
 
   /** 資料の一覧を読み込む */
   const load = useCallback(async () => {
+    latestLoadId.current += 1;
+    const loadId = latestLoadId.current;
     const result = await apiClient.getThemeDocuments(themeId);
+    if (loadId !== latestLoadId.current) return;
     result.match(
       (list) => setLoadState({ kind: "loaded", list }),
       (error) => {
@@ -316,6 +324,7 @@ const ThemeDocumentsPanel = ({
             <input
               key={fileInputKey}
               id="themeDocumentFile"
+              disabled={isUploading}
               type="file"
               accept={ACCEPTED_FILE_EXTENSIONS}
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
@@ -335,6 +344,7 @@ const ThemeDocumentsPanel = ({
               </label>
               <input
                 id="themeDocumentUploadReason"
+                disabled={isUploading}
                 required
                 type="text"
                 value={uploadReason}
@@ -370,7 +380,8 @@ const ThemeDocumentsPanel = ({
       <Dialog
         open={editState !== null}
         onOpenChange={(open) => {
-          if (!open) setEditState(null);
+          // 保存の処理中は閉じない（完了時に、閉じた後の別の資料の編集を上書きしないため）
+          if (!open && !editState?.saving) setEditState(null);
         }}
       >
         {editState && (
@@ -393,7 +404,7 @@ const ThemeDocumentsPanel = ({
               <textarea
                 id="themeDocumentText"
                 value={editState.text}
-                readOnly={isReadOnly}
+                readOnly={isReadOnly || editState.saving}
                 onChange={(e) =>
                   setEditState({ ...editState, text: e.target.value })
                 }
@@ -417,6 +428,7 @@ const ThemeDocumentsPanel = ({
                 </label>
                 <input
                   id="themeDocumentEditReason"
+                  disabled={editState.saving}
                   required
                   type="text"
                   value={editState.reason}
@@ -438,6 +450,7 @@ const ThemeDocumentsPanel = ({
                 type="button"
                 variant="secondary"
                 onClick={() => setEditState(null)}
+                disabled={editState.saving}
               >
                 {isReadOnly ? "閉じる" : "キャンセル"}
               </Button>
@@ -464,7 +477,8 @@ const ThemeDocumentsPanel = ({
       <Dialog
         open={deleteState !== null}
         onOpenChange={(open) => {
-          if (!open) setDeleteState(null);
+          // 削除の処理中は閉じない（完了時に、閉じた後の別の資料の確認を上書きしないため）
+          if (!open && !deleteState?.deleting) setDeleteState(null);
         }}
       >
         {deleteState && (
@@ -489,6 +503,7 @@ const ThemeDocumentsPanel = ({
                 </label>
                 <input
                   id="themeDocumentDeleteReason"
+                  disabled={deleteState.deleting}
                   required
                   type="text"
                   value={deleteState.reason}
@@ -510,6 +525,7 @@ const ThemeDocumentsPanel = ({
                 type="button"
                 variant="secondary"
                 onClick={() => setDeleteState(null)}
+                disabled={deleteState.deleting}
               >
                 キャンセル
               </Button>

@@ -354,3 +354,136 @@ describe.each(["closed", "archived"] as const)(
     });
   }
 );
+
+describe("処理中の操作", () => {
+  /** 後から結果を返せる Promise（処理中の状態を作るため） */
+  const deferred = <T,>() => {
+    let resolve: (value: T) => void = () => {};
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  test("添付の処理中は、ファイルと理由を選び直せないこと（別のファイルを黙って捨てないため）", async () => {
+    const user = userEvent.setup();
+    const pendingUpload =
+      deferred<Awaited<ReturnType<typeof apiClient.uploadThemeDocument>>>();
+    vi.mocked(apiClient.uploadThemeDocument).mockReturnValue(
+      pendingUpload.promise
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="active" />);
+    await screen.findByText("就業規則.md");
+
+    await user.upload(screen.getByLabelText("追加する資料"), historyFile);
+    await user.type(screen.getByLabelText(/^追加の理由/), "経緯を共有するため");
+    await user.click(screen.getByRole("button", { name: "資料を追加" }));
+
+    expect(screen.getByLabelText("追加する資料")).toBeDisabled();
+    expect(screen.getByLabelText(/^追加の理由/)).toBeDisabled();
+    pendingUpload.resolve(ok(workRulesDocument));
+    await waitFor(() =>
+      expect(screen.getByLabelText("追加する資料")).toBeEnabled()
+    );
+  });
+
+  test("先に始めた一覧の読み込みが後から返っても、新しい一覧を古い一覧で上書きしないこと", async () => {
+    const user = userEvent.setup();
+    const addedDocument: ThemeDocument = {
+      ...workRulesDocument,
+      _id: "650000000000000000000102",
+      fileName: "昨年度の経緯.md",
+    };
+    // 準備: 画面を開いたときの読み込み（添付前の一覧）は、添付の後まで返らない
+    const initialLoad =
+      deferred<Awaited<ReturnType<typeof apiClient.getThemeDocuments>>>();
+    vi.mocked(apiClient.getThemeDocuments)
+      .mockReturnValueOnce(initialLoad.promise)
+      .mockResolvedValue(ok(listOf([workRulesDocument, addedDocument])));
+    vi.mocked(apiClient.uploadThemeDocument).mockResolvedValue(
+      ok(addedDocument)
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+
+    await user.upload(screen.getByLabelText("追加する資料"), historyFile);
+    await user.click(screen.getByRole("button", { name: "資料を追加" }));
+    expect(await screen.findByText("昨年度の経緯.md")).toBeInTheDocument();
+
+    initialLoad.resolve(ok(listOf([workRulesDocument])));
+    // 古い一覧の応答を処理し終えるまで待ってから、表示を確かめる
+    await waitFor(() =>
+      expect(screen.getByText("就業規則.md")).toBeInTheDocument()
+    );
+    expect(screen.getByText("昨年度の経緯.md")).toBeInTheDocument();
+  });
+
+  test("保存の処理中は、テキストと理由を書き換えられず、ダイアログを閉じられないこと", async () => {
+    const user = userEvent.setup();
+    const pendingSave =
+      deferred<Awaited<ReturnType<typeof apiClient.updateThemeDocument>>>();
+    vi.mocked(apiClient.updateThemeDocument).mockReturnValue(
+      pendingSave.promise
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="active" />);
+    await screen.findByText("就業規則.md");
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md のテキストを編集" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("資料のテキスト"), "追記");
+    await user.type(
+      within(dialog).getByLabelText(/^変更理由/),
+      "担当者名を公開しないため"
+    );
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+
+    expect(within(dialog).getByLabelText("資料のテキスト")).toHaveAttribute(
+      "readonly"
+    );
+    expect(within(dialog).getByLabelText(/^変更理由/)).toBeDisabled();
+    expect(
+      within(dialog).getByRole("button", { name: "キャンセル" })
+    ).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    pendingSave.resolve(ok(workRulesDocument));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+  });
+
+  test("削除の処理中は、理由を書き換えられず、ダイアログを閉じられないこと", async () => {
+    const user = userEvent.setup();
+    const pendingDelete =
+      deferred<Awaited<ReturnType<typeof apiClient.deleteThemeDocument>>>();
+    vi.mocked(apiClient.deleteThemeDocument).mockReturnValue(
+      pendingDelete.promise
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="active" />);
+    await screen.findByText("就業規則.md");
+
+    await user.click(
+      screen.getByRole("button", { name: "就業規則.md を削除" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.type(
+      within(dialog).getByLabelText(/^変更理由/),
+      "古い規程を参照させないため"
+    );
+    await user.click(within(dialog).getByRole("button", { name: "削除する" }));
+
+    expect(within(dialog).getByLabelText(/^変更理由/)).toBeDisabled();
+    expect(
+      within(dialog).getByRole("button", { name: "キャンセル" })
+    ).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    pendingDelete.resolve(ok(undefined));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+  });
+});
