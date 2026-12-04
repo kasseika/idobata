@@ -3,11 +3,14 @@
  *
  * 目的: パイプライン設定（管理画面で編集できる指針）が LLM に渡るメッセージに含まれ、
  *       会話履歴・既存項目・入力テキスト・出力形式はコード側で埋め込まれ続けることを検証する。
+ *       チャット抽出では、AI の発言にだけある内容を参加者の意見として書かないルール（issue #209）が、
+ *       指針の設定に関わらず渡ることも検証する。
  * 注意: DB・LLM・リンキング・Socket はモックしている。
  */
 
 import mongoose from "mongoose";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { EXTRACTION_ASSISTANT_STATEMENT_RULE } from "../constants/defaultPrompts.js";
 
 vi.mock("../models/ChatThread.js", () => ({
   default: { findById: vi.fn(), updateOne: vi.fn() },
@@ -129,6 +132,19 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
       expect(prompt).toContain(設定した指針);
       expect(prompt).toContain("Output Format");
       expect(prompt).toContain('"updates"');
+    });
+
+    test("AI の発言にだけある内容を参加者の意見として書かないルールが、指針の設定に関わらず渡る（issue #209）", async () => {
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "chat", sourceOriginId: スレッドID },
+      } as never);
+
+      expect(getSentPrompt()).toContain(EXTRACTION_ASSISTANT_STATEMENT_RULE);
     });
 
     test("指針が空のときは暗黙のフォールバックをせず、LLM を呼ばない", async () => {
