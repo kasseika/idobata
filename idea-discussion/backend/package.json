@@ -25,12 +25,15 @@
     "express": "^5.1.0",
     "express-rate-limit": "^8.7.3",
     "jsonwebtoken": "^9.0.2",
+    "mammoth": "^1.13.0",
     "mongoose": "^8.24.12",
     "multer": "^2.5.0",
     "neverthrow": "^8.2.0",
     "openai": "^4.93.0",
     "p-limit": "^6.2.0",
+    "pdfjs-dist": "~6.5.438",
     "socket.io": "^4.8.1",
+    "unpdf": "^2.2.3",
     "uuid": "^11.1.0"
   },
   "devDependencies": {

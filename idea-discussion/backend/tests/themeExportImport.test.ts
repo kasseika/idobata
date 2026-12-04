@@ -6,8 +6,10 @@
  *       - version/theme フィールド欠落時は err を返す
  *       - _exportId 参照整合性エラー時は err を返す
  *       - 「その他の意見」（otherOpinions）は省略可能で、材料の課題への参照を検証する
+ *       - テーマの参考資料（themeDocuments）は省略可能で、資料ごとの形と合計文字数の上限を検証する
  */
 import { describe, expect, test } from "vitest";
+import { MAX_THEME_DOCUMENT_TOTAL_CHARS } from "../constants/themeDocuments.js";
 import {
   type ThemeExportData,
   validateExportData,
@@ -45,6 +47,7 @@ const createMinimalExportData = (): ThemeExportData => ({
   reportExamples: [],
   likes: [],
   otherOpinions: [],
+  themeDocuments: [],
 });
 
 describe("validateExportData", () => {
@@ -727,5 +730,78 @@ describe("validateExportData: その他の意見", () => {
     if (result.isErr()) {
       expect(result.error.message).toContain("p_999");
     }
+  });
+});
+
+describe("validateExportData: テーマの参考資料（issue #200）", () => {
+  /** 参考資料1件（就業規則）を作る */
+  const createThemeDocument = (overrides: Record<string, unknown> = {}) => ({
+    fileName: "就業規則.md",
+    fileType: "md",
+    text: "在宅勤務は週2日まで認められています。",
+    createdAt: "2026-12-01T09:00:00.000Z",
+    updatedAt: "2026-12-01T09:00:00.000Z",
+    ...overrides,
+  });
+
+  test("参考資料を含むデータで ok を返す", () => {
+    const data = {
+      ...createMinimalExportData(),
+      themeDocuments: [createThemeDocument()],
+    };
+
+    const result = validateExportData(data);
+
+    expect(result._unsafeUnwrap().themeDocuments).toHaveLength(1);
+  });
+
+  test("themeDocuments が無い（この項目を加える前に書き出した）ファイルは、空配列として ok を返す", () => {
+    const { themeDocuments: _omitted, ...legacyData } =
+      createMinimalExportData();
+
+    const result = validateExportData(legacyData);
+
+    expect(result._unsafeUnwrap().themeDocuments).toEqual([]);
+  });
+
+  test("themeDocuments が配列でない場合は err を返す", () => {
+    const data = { ...createMinimalExportData(), themeDocuments: "壊れた値" };
+
+    const result = validateExportData(data);
+
+    expect(result.isErr()).toBe(true);
+  });
+
+  test.each([
+    ["ファイル名が空", { fileName: "" }],
+    ["対応していない形式", { fileType: "xlsx" }],
+    ["テキストが空", { text: "   " }],
+    ["テキストが文字列でない", { text: 123 }],
+    ["作成日時が無い", { createdAt: undefined }],
+  ])("%s の参考資料を含む場合は err を返す", (_label, overrides) => {
+    const data = {
+      ...createMinimalExportData(),
+      themeDocuments: [createThemeDocument(overrides)],
+    };
+
+    const result = validateExportData(data);
+
+    expect(result.isErr()).toBe(true);
+  });
+
+  test("参考資料の合計文字数が上限を超える場合は err を返す（チャットに渡せる量を超えるため）", () => {
+    const data = {
+      ...createMinimalExportData(),
+      themeDocuments: [
+        createThemeDocument({
+          text: "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS),
+        }),
+        createThemeDocument({ fileName: "追加の資料.md", text: "い" }),
+      ],
+    };
+
+    const result = validateExportData(data);
+
+    expect(result.isErr()).toBe(true);
   });
 });

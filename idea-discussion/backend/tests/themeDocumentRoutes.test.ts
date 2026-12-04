@@ -1,0 +1,677 @@
+/**
+ * テーマの参考資料を管理するAPIのテスト（issue #200）
+ *
+ * 目的: 管理者がテーマに参考資料を添付・一覧・テキスト編集・削除できることと、
+ *       テーマのステータスに応じた変更の制限を、HTTP の振る舞いとして検証する。
+ *       - draft: 理由なしで変更できる。変更履歴は残さない
+ *       - active: 変更理由（reason）が必須。変更すると変更履歴を残す
+ *       - closed / archived: 変更できない（409）
+ *       - 1ファイル5MB、テーマ合計10万字を超える資料は登録できない
+ * 前提: 実際のルーター・multer・コントローラーを使い、Mongoose のモデルだけを
+ *       メモリ上の偽物（fakeDb）に置き換える。JWT の検証と管理者ユーザーの取得もモックする。
+ */
+import express from "express";
+import request from "supertest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+/** メモリ上の参考資料の行 */
+interface FakeThemeDocument {
+  _id: string;
+  themeId: string;
+  fileName: string;
+  fileType: string;
+  text: string;
+  createdBy?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const fixtures = vi.hoisted(() => ({
+  themeId: "650000000000000000000001",
+  otherThemeId: "650000000000000000000002",
+  missingThemeId: "650000000000000000000099",
+  // トークンは Authorization ヘッダに載せるため ASCII にする
+  adminToken: "token-of-general-affairs-admin",
+  editorToken: "token-of-editor-without-admin-role",
+  adminUserId: "650000000000000000000010",
+  editorUserId: "650000000000000000000011",
+}));
+
+/** テストごとに作り直す、メモリ上のデータベース */
+const fakeDb = vi.hoisted(() => ({
+  themes: new Map<string, { _id: string; status: string }>(),
+  documents: [] as FakeThemeDocument[],
+  changeLogs: [] as Record<string, unknown>[],
+  nextId: 1,
+}));
+
+vi.mock("../models/Theme.js", () => ({
+  default: {
+    findById: vi.fn((id: string) => ({
+      select: () => ({
+        lean: async () => fakeDb.themes.get(id) ?? null,
+      }),
+    })),
+  },
+}));
+
+vi.mock("../models/ThemeDocument.js", () => {
+  /** 検索条件（_id・themeId・text の完全一致。指定のない項目は問わない）に合う行かを判定する */
+  const matches = (
+    doc: FakeThemeDocument,
+    filter: { _id?: string; themeId?: string; text?: string }
+  ) =>
+    (filter._id === undefined || doc._id === filter._id) &&
+    (filter.themeId === undefined || doc.themeId === filter.themeId) &&
+    (filter.text === undefined || doc.text === filter.text);
+  return {
+    default: {
+      find: vi.fn((filter: { themeId: string }) => ({
+        sort: () => ({
+          lean: async () =>
+            fakeDb.documents
+              .filter((doc) => matches(doc, filter))
+              .map((doc) => ({ ...doc })),
+        }),
+      })),
+      create: vi.fn(
+        async (
+          input: Omit<FakeThemeDocument, "_id" | "createdAt" | "updatedAt"> & {
+            _id?: string;
+            createdAt?: Date;
+            updatedAt?: Date;
+          }
+        ) => {
+          const now = new Date("2026-12-04T09:00:00.000Z");
+          const created: FakeThemeDocument = {
+            createdAt: now,
+            updatedAt: now,
+            ...input,
+            _id:
+              input._id ??
+              `65000000000000000000${String(fakeDb.nextId++).padStart(4, "0")}`,
+          };
+          fakeDb.documents.push(created);
+          return { toObject: () => ({ ...created }) };
+        }
+      ),
+      findOneAndUpdate: vi.fn(
+        (
+          filter: { _id: string; themeId: string; text?: string },
+          update: { $set: { text: string } }
+        ) => ({
+          lean: async () => {
+            const found = fakeDb.documents.find((doc) => matches(doc, filter));
+            if (!found) return null;
+            found.text = update.$set.text;
+            return { ...found };
+          },
+        })
+      ),
+      findOneAndDelete: vi.fn((filter: { _id: string; themeId: string }) => ({
+        lean: async () => {
+          const found = fakeDb.documents.find((doc) => matches(doc, filter));
+          if (!found) return null;
+          fakeDb.documents = fakeDb.documents.filter((doc) => doc !== found);
+          return { ...found };
+        },
+      })),
+      deleteOne: vi.fn(async (filter: { _id: string; themeId: string }) => {
+        const before = fakeDb.documents.length;
+        fakeDb.documents = fakeDb.documents.filter(
+          (doc) => !matches(doc, filter)
+        );
+        return { deletedCount: before - fakeDb.documents.length };
+      }),
+    },
+  };
+});
+
+vi.mock("../models/ThemeDocumentChangeLog.js", () => ({
+  default: {
+    create: vi.fn(async (input: Record<string, unknown>) => {
+      fakeDb.changeLogs.push(input);
+      return input;
+    }),
+  },
+}));
+
+vi.mock("../services/auth/authService.js", () => ({
+  default: {
+    verifyToken: vi.fn((token: string) => {
+      if (token === fixtures.adminToken) return { id: fixtures.adminUserId };
+      if (token === fixtures.editorToken) return { id: fixtures.editorUserId };
+      throw new Error("トークンが無効です");
+    }),
+  },
+}));
+vi.mock("../models/AdminUser.js", () => ({
+  default: {
+    findById: vi.fn(async (id: string) => {
+      if (id === fixtures.adminUserId) {
+        return { _id: id, email: "soumu@example.co.jp", role: "admin" };
+      }
+      if (id === fixtures.editorUserId) {
+        return { _id: id, email: "henshu@example.co.jp", role: "editor" };
+      }
+      return null;
+    }),
+  },
+}));
+
+import { MAX_THEME_DOCUMENT_TOTAL_CHARS } from "../constants/themeDocuments.js";
+import ThemeDocument from "../models/ThemeDocument.js";
+import ThemeDocumentChangeLog from "../models/ThemeDocumentChangeLog.js";
+import themeDocumentRoutes from "../routes/themeDocumentRoutes.js";
+
+/** server.ts と同じパスにルーターをマウントしたアプリを作る */
+const createApp = () => {
+  const app = express();
+  app.use("/api/themes/:themeId/documents", themeDocumentRoutes);
+  return app;
+};
+
+const documentsPath = (themeId: string = fixtures.themeId) =>
+  `/api/themes/${themeId}/documents`;
+const adminAuth = `Bearer ${fixtures.adminToken}`;
+
+/** テーマを指定のステータスで登録する */
+const givenTheme = (status: string, themeId: string = fixtures.themeId) => {
+  fakeDb.themes.set(themeId, { _id: themeId, status });
+};
+
+/** 登録済みの参考資料を用意する */
+const givenDocument = (
+  overrides: Partial<FakeThemeDocument> = {}
+): FakeThemeDocument => {
+  const doc: FakeThemeDocument = {
+    _id: `65000000000000000000${String(fakeDb.nextId++).padStart(4, "0")}`,
+    themeId: fixtures.themeId,
+    fileName: "就業規則.md",
+    fileType: "md",
+    text: "在宅勤務は週2日まで認められています。",
+    createdAt: new Date("2026-12-01T09:00:00.000Z"),
+    updatedAt: new Date("2026-12-01T09:00:00.000Z"),
+    ...overrides,
+  };
+  fakeDb.documents.push(doc);
+  return doc;
+};
+
+/** UTF-8 の Markdown 資料をアップロードする */
+const uploadMarkdown = (fileName: string, content: string, reason?: string) => {
+  const req = request(createApp())
+    .post(documentsPath())
+    .set("Authorization", adminAuth);
+  if (reason !== undefined) {
+    req.field("reason", reason);
+  }
+  return req.attach("file", Buffer.from(content, "utf8"), fileName);
+};
+
+beforeEach(() => {
+  fakeDb.themes.clear();
+  fakeDb.documents = [];
+  fakeDb.changeLogs = [];
+  fakeDb.nextId = 1;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+describe("認可", () => {
+  test("ログインしていなければ 401 を返し、資料を登録しない", async () => {
+    givenTheme("draft");
+
+    const res = await request(createApp())
+      .post(documentsPath())
+      .attach("file", Buffer.from("社外秘の資料", "utf8"), "メモ.txt");
+
+    expect(res.status).toBe(401);
+    expect(fakeDb.documents).toHaveLength(0);
+  });
+
+  test("admin 以外のロール（editor）には 403 を返す", async () => {
+    givenTheme("draft");
+
+    const res = await request(createApp())
+      .get(documentsPath())
+      .set("Authorization", `Bearer ${fixtures.editorToken}`);
+
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("GET 参考資料の一覧", () => {
+  test("そのテーマの資料だけを、文字数と合計文字数・上限つきで返す", async () => {
+    givenTheme("draft");
+    givenDocument({ fileName: "就業規則.md", text: "在宅勤務は週2日まで" });
+    givenDocument({
+      themeId: fixtures.otherThemeId,
+      fileName: "別テーマの資料.md",
+      text: "別のテーマの資料です",
+    });
+
+    const res = await request(createApp())
+      .get(documentsPath())
+      .set("Authorization", adminAuth);
+
+    expect(res.status).toBe(200);
+    expect(res.body.documents).toHaveLength(1);
+    expect(res.body.documents[0]).toMatchObject({
+      fileName: "就業規則.md",
+      fileType: "md",
+      text: "在宅勤務は週2日まで",
+      charCount: 10,
+    });
+    expect(res.body.totalChars).toBe(10);
+    expect(res.body.maxTotalChars).toBe(MAX_THEME_DOCUMENT_TOTAL_CHARS);
+  });
+
+  test("テーマが存在しなければ 404 を返す", async () => {
+    const res = await request(createApp())
+      .get(documentsPath(fixtures.missingThemeId))
+      .set("Authorization", adminAuth);
+
+    expect(res.status).toBe(404);
+  });
+
+  test("テーマIDの形式が不正なら 400 を返す", async () => {
+    const res = await request(createApp())
+      .get(documentsPath("不正なテーマID"))
+      .set("Authorization", adminAuth);
+
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("POST 参考資料の添付", () => {
+  test("draft のテーマでは、理由なしで資料を登録でき、日本語のファイル名が化けない。変更履歴は残さない", async () => {
+    givenTheme("draft");
+
+    const res = await uploadMarkdown(
+      "昨年度の経緯.md",
+      "# 経緯\r\n予算の都合で見送られました。\r\n"
+    );
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      fileName: "昨年度の経緯.md",
+      fileType: "md",
+      text: "# 経緯\n予算の都合で見送られました。",
+    });
+    expect(fakeDb.documents).toHaveLength(1);
+    expect(fakeDb.documents[0]).toMatchObject({
+      themeId: fixtures.themeId,
+      fileName: "昨年度の経緯.md",
+      createdBy: fixtures.adminUserId,
+    });
+    expect(fakeDb.changeLogs).toHaveLength(0);
+  });
+
+  test("ファイルが添付されていなければ 400 を返す", async () => {
+    givenTheme("draft");
+
+    const res = await request(createApp())
+      .post(documentsPath())
+      .set("Authorization", adminAuth)
+      .field("reason", "資料の追加");
+
+    expect(res.status).toBe(400);
+    expect(fakeDb.documents).toHaveLength(0);
+  });
+
+  test("対応していない形式は 400 と UNSUPPORTED_TYPE を返し、登録しない", async () => {
+    givenTheme("draft");
+
+    const res = await uploadMarkdown("予算表.xlsx", "表計算のデータ");
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("UNSUPPORTED_TYPE");
+    expect(fakeDb.documents).toHaveLength(0);
+  });
+
+  test("5MB を超えるファイルは 413 を返し、登録しない", async () => {
+    givenTheme("draft");
+
+    const res = await request(createApp())
+      .post(documentsPath())
+      .set("Authorization", adminAuth)
+      .attach(
+        "file",
+        Buffer.alloc(5 * 1024 * 1024 + 1, "あ"),
+        "大きな資料.txt"
+      );
+
+    expect(res.status).toBe(413);
+    expect(fakeDb.documents).toHaveLength(0);
+  });
+
+  test("登録するとテーマの合計が10万字を超える場合は 400 を返し、登録しない", async () => {
+    givenTheme("draft");
+    givenDocument({ text: "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS - 5) });
+
+    const res = await uploadMarkdown("追加の資料.md", "六文字の資料");
+
+    expect(res.status).toBe(400);
+    expect(fakeDb.documents).toHaveLength(1);
+  });
+
+  test("合計がちょうど10万字になる資料は登録できる", async () => {
+    givenTheme("draft");
+    givenDocument({ text: "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS - 5) });
+
+    const res = await uploadMarkdown("追加の資料.md", "五文字です");
+
+    expect(res.status).toBe(201);
+    expect(fakeDb.documents).toHaveLength(2);
+  });
+
+  test("active のテーマで理由がなければ 400 を返し、登録しない", async () => {
+    givenTheme("active");
+
+    const res = await uploadMarkdown("就業規則.md", "在宅勤務は週2日まで");
+
+    expect(res.status).toBe(400);
+    expect(fakeDb.documents).toHaveLength(0);
+    expect(fakeDb.changeLogs).toHaveLength(0);
+  });
+
+  test("active のテーマで理由があれば登録し、追加の変更履歴（理由・変更者・本文）を残す", async () => {
+    givenTheme("active");
+
+    const res = await uploadMarkdown(
+      "就業規則.md",
+      "在宅勤務は週2日まで",
+      "最新の就業規則を参照させるため"
+    );
+
+    expect(res.status).toBe(201);
+    expect(fakeDb.documents).toHaveLength(1);
+    expect(fakeDb.changeLogs).toEqual([
+      expect.objectContaining({
+        themeId: fixtures.themeId,
+        documentId: fakeDb.documents[0]._id,
+        action: "add",
+        fileName: "就業規則.md",
+        newText: "在宅勤務は週2日まで",
+        reason: "最新の就業規則を参照させるため",
+        changedBy: fixtures.adminUserId,
+      }),
+    ]);
+  });
+
+  test.each(["closed", "archived"])(
+    "%s のテーマには資料を登録できず 409 を返す",
+    async (status) => {
+      givenTheme(status);
+
+      const res = await uploadMarkdown(
+        "就業規則.md",
+        "在宅勤務は週2日まで",
+        "終了後に資料を足したい"
+      );
+
+      expect(res.status).toBe(409);
+      expect(fakeDb.documents).toHaveLength(0);
+    }
+  );
+});
+
+describe("PUT 参考資料のテキスト編集", () => {
+  test("draft のテーマでは、理由なしでテキストを編集できる（改行をそろえ前後の空白を除く）", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({
+      text: "担当者: 山田太郎\n在宅勤務は週2日まで",
+    });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "  担当者: （削除）\r\n在宅勤務は週2日まで  " });
+
+    expect(res.status).toBe(200);
+    expect(res.body.text).toBe("担当者: （削除）\n在宅勤務は週2日まで");
+    expect(fakeDb.documents[0].text).toBe(
+      "担当者: （削除）\n在宅勤務は週2日まで"
+    );
+    expect(fakeDb.changeLogs).toHaveLength(0);
+  });
+
+  test("空のテキストには編集できず 400 を返す", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({ text: "在宅勤務は週2日まで" });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "   " });
+
+    expect(res.status).toBe(400);
+    expect(fakeDb.documents[0].text).toBe("在宅勤務は週2日まで");
+  });
+
+  test("編集後にテーマの合計が10万字を超える場合は 400 を返し、編集しない", async () => {
+    givenTheme("draft");
+    givenDocument({ text: "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS - 10) });
+    const doc = givenDocument({ text: "十文字の短い資料です" });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "十一文字の短い資料です" });
+
+    expect(res.status).toBe(400);
+    expect(fakeDb.documents[1].text).toBe("十文字の短い資料です");
+  });
+
+  test("別のテーマの資料は編集できず 404 を返す", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({
+      themeId: fixtures.otherThemeId,
+      text: "別のテーマの資料の本文",
+    });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "書き換えたい内容" });
+
+    expect(res.status).toBe(404);
+    expect(fakeDb.documents[0].text).toBe("別のテーマの資料の本文");
+  });
+
+  test("資料IDが大文字の16進表記でも、同じ資料として編集できる", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({ _id: "65000000000000000000abcd" });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id.toUpperCase()}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週3日まで" });
+
+    expect(res.status).toBe(200);
+    expect(fakeDb.documents[0].text).toBe("在宅勤務は週3日まで");
+  });
+
+  test("読み込んだ後に別の操作でテキストが変わっていたら 409 を返し、上書きしない", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({ text: "別の管理者が保存した最新の本文" });
+    // 準備: この編集が読み込む時点では、まだ古い本文が見えていた（その後に別の管理者が保存した）状況を再現する
+    vi.mocked(ThemeDocument.find).mockReturnValueOnce({
+      sort: () => ({
+        lean: async () => [{ ...doc, text: "古い本文" }],
+      }),
+    } as never);
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "古い本文をもとに書き換えた本文" });
+
+    expect(res.status).toBe(409);
+    expect(fakeDb.documents[0].text).toBe("別の管理者が保存した最新の本文");
+  });
+
+  test("active のテーマで理由があれば編集し、変更前後のテキストを変更履歴に残す", async () => {
+    givenTheme("active");
+    const doc = givenDocument({ text: "在宅勤務は週2日まで" });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週3日まで", reason: "規程の改定を反映" });
+
+    expect(res.status).toBe(200);
+    expect(fakeDb.changeLogs).toEqual([
+      expect.objectContaining({
+        documentId: doc._id,
+        action: "update",
+        previousText: "在宅勤務は週2日まで",
+        newText: "在宅勤務は週3日まで",
+        reason: "規程の改定を反映",
+        changedBy: fixtures.adminUserId,
+      }),
+    ]);
+  });
+
+  test("active のテーマで理由がなければ 400 を返し、編集しない", async () => {
+    givenTheme("active");
+    const doc = givenDocument({ text: "在宅勤務は週2日まで" });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週3日まで" });
+
+    expect(res.status).toBe(400);
+    expect(fakeDb.documents[0].text).toBe("在宅勤務は週2日まで");
+  });
+
+  test("active のテーマで内容が変わらない編集は 400 を返し、変更履歴を汚さない", async () => {
+    givenTheme("active");
+    const doc = givenDocument({ text: "在宅勤務は週2日まで" });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週2日まで", reason: "念のため保存" });
+
+    expect(res.status).toBe(400);
+    expect(fakeDb.changeLogs).toHaveLength(0);
+  });
+});
+
+describe("active のテーマで変更履歴の保存に失敗したとき", () => {
+  beforeEach(() => {
+    vi.mocked(ThemeDocumentChangeLog.create).mockRejectedValueOnce(
+      new Error("変更履歴の保存に失敗しました")
+    );
+  });
+
+  test("添付は 500 を返し、登録した資料を取り消す（履歴のない変更を残さない）", async () => {
+    givenTheme("active");
+
+    const res = await uploadMarkdown(
+      "就業規則.md",
+      "在宅勤務は週2日まで",
+      "最新の就業規則を参照させるため"
+    );
+
+    expect(res.status).toBe(500);
+    expect(fakeDb.documents).toHaveLength(0);
+  });
+
+  test("編集は 500 を返し、テキストを編集前に戻す", async () => {
+    givenTheme("active");
+    const doc = givenDocument({ text: "在宅勤務は週2日まで" });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週3日まで", reason: "規程の改定を反映" });
+
+    expect(res.status).toBe(500);
+    expect(fakeDb.documents[0].text).toBe("在宅勤務は週2日まで");
+  });
+
+  test("削除は 500 を返し、資料を元どおりに戻す", async () => {
+    givenTheme("active");
+    const doc = givenDocument({
+      fileName: "就業規則.md",
+      text: "古い就業規則の本文",
+    });
+
+    const res = await request(createApp())
+      .delete(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ reason: "古い規程を参照させないため" });
+
+    expect(res.status).toBe(500);
+    expect(fakeDb.documents).toEqual([
+      expect.objectContaining({
+        _id: doc._id,
+        themeId: fixtures.themeId,
+        fileName: "就業規則.md",
+        text: "古い就業規則の本文",
+      }),
+    ]);
+  });
+});
+
+describe("DELETE 参考資料の削除", () => {
+  test("draft のテーマでは、理由なしで資料を削除できる", async () => {
+    givenTheme("draft");
+    const doc = givenDocument();
+
+    const res = await request(createApp())
+      .delete(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth);
+
+    expect(res.status).toBe(204);
+    expect(fakeDb.documents).toHaveLength(0);
+    expect(fakeDb.changeLogs).toHaveLength(0);
+  });
+
+  test("active のテーマで理由がなければ 400 を返し、削除しない", async () => {
+    givenTheme("active");
+    givenDocument();
+
+    const res = await request(createApp())
+      .delete(`${documentsPath()}/${fakeDb.documents[0]._id}`)
+      .set("Authorization", adminAuth);
+
+    expect(res.status).toBe(400);
+    expect(fakeDb.documents).toHaveLength(1);
+  });
+
+  test("active のテーマで理由があれば削除し、削除前のテキストを変更履歴に残す", async () => {
+    givenTheme("active");
+    const doc = givenDocument({ text: "古い就業規則の本文" });
+
+    const res = await request(createApp())
+      .delete(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ reason: "古い規程を参照させないため" });
+
+    expect(res.status).toBe(204);
+    expect(fakeDb.documents).toHaveLength(0);
+    expect(fakeDb.changeLogs).toEqual([
+      expect.objectContaining({
+        documentId: doc._id,
+        action: "delete",
+        fileName: "就業規則.md",
+        previousText: "古い就業規則の本文",
+        reason: "古い規程を参照させないため",
+      }),
+    ]);
+  });
+
+  test("存在しない資料の削除は 404 を返す", async () => {
+    givenTheme("draft");
+
+    const res = await request(createApp())
+      .delete(`${documentsPath()}/650000000000000000009999`)
+      .set("Authorization", adminAuth);
+
+    expect(res.status).toBe(404);
+  });
+});

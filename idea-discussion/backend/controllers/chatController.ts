@@ -38,6 +38,7 @@ import {
   parseOpinionOrigin,
 } from "../services/opinionOrigin.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
+import { buildReferenceDocumentsMessage } from "../services/themeDocumentContext.js";
 import type { IChatThread } from "../types/index.js";
 import { processExtraction } from "../workers/extractionWorker.js";
 
@@ -602,6 +603,14 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
 
     llmMessages.push({ role: "system", content: systemPrompt });
     // --- End core system prompt ---
+
+    // テーマの参考資料（issue #200）は、システムプロンプトの直後に置く。
+    // ターンごとに変わる参考意見より前に置き、プロンプトの先頭部分を固定するため
+    const referenceDocumentsMessage =
+      await buildReferenceDocumentsMessage(themeId);
+    if (referenceDocumentsMessage !== null) {
+      llmMessages.push({ role: "system", content: referenceDocumentsMessage });
+    }
 
     // Add the reference opinions as a system message
     if (referenceOpinions) {

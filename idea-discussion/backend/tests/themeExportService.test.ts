@@ -59,6 +59,9 @@ vi.mock("../models/Like.js", () => ({
 vi.mock("../models/OtherOpinions.js", () => ({
   default: { find: vi.fn() },
 }));
+vi.mock("../models/ThemeDocument.js", () => ({
+  default: { find: vi.fn() },
+}));
 
 import ChatThread from "../models/ChatThread.js";
 import DebateAnalysis from "../models/DebateAnalysis.js";
@@ -75,6 +78,7 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import ThemeDocument from "../models/ThemeDocument.js";
 import { buildExportData } from "../services/themeExportService.js";
 
 /**
@@ -126,6 +130,7 @@ const mockAllEmpty = () => {
   (ReportExample.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (Like.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   (OtherOpinions.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  (ThemeDocument.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 };
 
 beforeEach(() => {
@@ -221,6 +226,7 @@ describe("buildExportData", () => {
         expect(data.reportExamples).toHaveLength(0);
         expect(data.likes).toHaveLength(0);
         expect(data.otherOpinions).toHaveLength(0);
+        expect(data.themeDocuments).toHaveLength(0);
       }
     });
   });
@@ -686,5 +692,57 @@ describe("buildExportData: 「その他の意見」を起点にした発言", ()
         reaction: "differ",
       });
     }
+  });
+});
+
+describe("buildExportData: テーマの参考資料（issue #200）", () => {
+  test("参考資料のファイル名・形式・テキスト・日時をエクスポートし、内部のID（作成者を含む）は含めない", async () => {
+    // 準備: 参考資料が2件登録されたテーマ
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockTheme()
+    );
+    mockAllEmpty();
+    (ThemeDocument.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => makeId(400) },
+        themeId: makeId(1),
+        fileName: "就業規則.md",
+        fileType: "md",
+        text: "在宅勤務は週2日まで認められています。",
+        createdBy: makeId(500),
+        createdAt: new Date("2026-12-01T09:00:00.000Z"),
+        updatedAt: new Date("2026-12-02T09:00:00.000Z"),
+      },
+      {
+        _id: { toString: () => makeId(401) },
+        themeId: makeId(1),
+        fileName: "昨年度の経緯.pdf",
+        fileType: "pdf",
+        text: "昨年度は予算の都合で見送られました。",
+        createdAt: new Date("2026-12-01T10:00:00.000Z"),
+        updatedAt: new Date("2026-12-01T10:00:00.000Z"),
+      },
+    ]);
+
+    // 実行
+    const result = await buildExportData(makeId(1));
+
+    // 検証
+    expect(result._unsafeUnwrap().themeDocuments).toEqual([
+      {
+        fileName: "就業規則.md",
+        fileType: "md",
+        text: "在宅勤務は週2日まで認められています。",
+        createdAt: "2026-12-01T09:00:00.000Z",
+        updatedAt: "2026-12-02T09:00:00.000Z",
+      },
+      {
+        fileName: "昨年度の経緯.pdf",
+        fileType: "pdf",
+        text: "昨年度は予算の都合で見送られました。",
+        createdAt: "2026-12-01T10:00:00.000Z",
+        updatedAt: "2026-12-01T10:00:00.000Z",
+      },
+    ]);
   });
 });

@@ -32,6 +32,14 @@ vi.mock("../models/Theme.js", () => ({
     })),
   },
 }));
+// 参考資料（issue #200）はこのファイルの検証対象ではないため、登録されていないテーマとして扱う
+vi.mock("../models/ThemeDocument.js", () => ({
+  default: {
+    find: vi.fn(() => ({
+      sort: () => ({ lean: vi.fn().mockResolvedValue([]) }),
+    })),
+  },
+}));
 vi.mock("../models/QuestionLink.js", () => ({
   default: { find: vi.fn(), aggregate: vi.fn() },
 }));

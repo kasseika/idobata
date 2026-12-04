@@ -9,6 +9,7 @@
 import { Document, Types } from "mongoose";
 import type { Model } from "mongoose";
 import type { AdminUserRole } from "../constants/adminUserRoles.js";
+import type { ThemeDocumentFileType } from "../constants/themeDocuments.js";
 
 /** Mongooseの timestamps: true オプションで自動付与されるフィールド */
 export interface BaseDocument extends Document {
@@ -395,6 +396,35 @@ export interface IPipelineConfigChangeLog extends BaseDocument {
   previousPrompt?: string;
   newModel?: string;
   newPrompt?: string;
+  reason: string;
+  changedBy?: Types.ObjectId;
+  changedAt: Date;
+}
+
+// =====================
+// ThemeDocument（テーマの参考資料。issue #200）
+// =====================
+
+/** テーマの参考資料モデル。原本は保存せず、抽出（または管理者が編集）したテキストだけを持つ */
+export interface IThemeDocument extends BaseDocument {
+  themeId: Types.ObjectId;
+  fileName: string;
+  fileType: ThemeDocumentFileType;
+  text: string;
+  createdBy?: Types.ObjectId;
+}
+
+/** 参考資料の変更の種類 */
+export type ThemeDocumentChangeAction = "add" | "update" | "delete";
+
+/** 公開中テーマの参考資料の変更履歴モデル */
+export interface IThemeDocumentChangeLog extends BaseDocument {
+  themeId: Types.ObjectId;
+  documentId: Types.ObjectId;
+  action: ThemeDocumentChangeAction;
+  fileName: string;
+  previousText?: string;
+  newText?: string;
   reason: string;
   changedBy?: Types.ObjectId;
   changedAt: Date;

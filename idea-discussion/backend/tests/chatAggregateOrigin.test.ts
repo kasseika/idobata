@@ -38,6 +38,14 @@ vi.mock("../models/Theme.js", () => ({ default: { findById: vi.fn() } }));
 vi.mock("../models/SharpQuestion.js", () => ({
   default: { findById: vi.fn(), find: vi.fn() },
 }));
+// 参考資料（issue #200）はこのファイルの検証対象ではないため、登録されていないテーマとして扱う
+vi.mock("../models/ThemeDocument.js", () => ({
+  default: {
+    find: vi.fn(() => ({
+      sort: () => ({ lean: vi.fn().mockResolvedValue([]) }),
+    })),
+  },
+}));
 vi.mock("../models/QuestionLink.js", () => ({
   default: { aggregate: vi.fn() },
 }));
