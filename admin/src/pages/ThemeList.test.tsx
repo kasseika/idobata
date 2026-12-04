@@ -234,5 +234,12 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
       "在宅勤務の制度の見直し"
     );
     expectStayingOnList();
+
+    // タイトルを直し始めたら、前のタイトルについての理由は消す
+    await userEvent.type(
+      within(dialog).getByLabelText("タイトル"),
+      "（第2期）"
+    );
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
   });
 });

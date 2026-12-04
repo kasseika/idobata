@@ -5,7 +5,8 @@
  *       作れたら onCreated に作ったテーマを渡す。説明などの設定は、作ったテーマの編集画面で行う。
  * 目的: 確定するまでテーマを作らない。「新規テーマ作成」を押して何もせず戻ったときに、空のテーマを残さないため。
  * 注意: - タイトルは前後の空白を除いて送る。空白だけのあいだは「作成」を押せない
- *       - 作れなかったときは理由をダイアログに表示し、入力を残す（同じタイトルのテーマがあるときなど、直して作り直せるように）
+ *       - 作れなかったときは理由をダイアログに表示し、入力を残す（同じタイトルのテーマがあるときなど、直して作り直せるように）。
+ *         タイトルを直し始めたら理由は消す
  *       - 作成中は閉じられない（閉じた後に作成が終わって画面が移るのを防ぐため）
  *       - Enter での作成はフォームの送信で行う。IME の変換確定の Enter ではブラウザがフォームを送信しないため、
  *         onKeyDown での判定（isComposing の確認）は要らない
@@ -95,7 +96,11 @@ const ThemeCreateDialog: FC<ThemeCreateDialogProps> = ({
             <Input
               id={titleInputId}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                // 前のタイトルについての理由は、タイトルを直し始めたら消す
+                setError(null);
+              }}
               placeholder="例: 在宅勤務の制度の見直し"
               disabled={isCreating}
               autoFocus
