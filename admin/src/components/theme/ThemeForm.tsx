@@ -139,6 +139,9 @@ const ThemeForm: FC<ThemeFormProps> = ({ theme, afterSections }) => {
    * タグ入力欄でEnterキーまたはカンマが押されたときにタグを追加する
    */
   const handleTagKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // IME の変換中（変換確定の Enter を含む）はタグを追加しない。
+    // 一部ブラウザでは isComposing が false になるため keyCode 229 も確認する
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" || e.key === ",") {
       e.preventDefault();
       addTag();

@@ -9,7 +9,7 @@
  *         今の内容と並べて確認してから反映し、反映してもテーマは保存しない
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import React from "react";
@@ -71,6 +71,49 @@ describe("ThemeForm の編集", () => {
     expect(themeId).toBe(draftTheme._id);
     expect(payload.title).toBe("働き方と休み方の見直し");
     expect(payload).not.toHaveProperty("pipelineConfig");
+  });
+});
+
+describe("ThemeForm のタグ入力（issue #243）", () => {
+  test("日本語入力の変換中の Enter ではタグを追加せず、変換確定後の Enter で追加する", async () => {
+    // 前提: タグ欄に変換中の文字列「働き方」が入っている
+    renderForm({ theme: draftTheme });
+    const tagInput = await screen.findByPlaceholderText(
+      "タグを入力してEnterまたはカンマで追加"
+    );
+    fireEvent.change(tagInput, { target: { value: "働き方" } });
+
+    // 操作: 変換を確定するための Enter（isComposing: true）を押す
+    fireEvent.keyDown(tagInput, { key: "Enter", isComposing: true });
+
+    // 検証: タグは追加されず、入力中の文字列も残る
+    expect(
+      screen.queryByRole("button", { name: "タグ「働き方」を削除" })
+    ).not.toBeInTheDocument();
+    expect(tagInput).toHaveValue("働き方");
+
+    // 操作: 変換確定後に、もう一度 Enter を押す
+    fireEvent.keyDown(tagInput, { key: "Enter", isComposing: false });
+
+    // 検証: タグが追加され、入力欄は空になる
+    expect(
+      screen.getByRole("button", { name: "タグ「働き方」を削除" })
+    ).toBeInTheDocument();
+    expect(tagInput).toHaveValue("");
+  });
+
+  test("keyCode 229（変換中を示す古い値）の Enter でもタグを追加しない", async () => {
+    renderForm({ theme: draftTheme });
+    const tagInput = await screen.findByPlaceholderText(
+      "タグを入力してEnterまたはカンマで追加"
+    );
+    fireEvent.change(tagInput, { target: { value: "休み方" } });
+
+    fireEvent.keyDown(tagInput, { key: "Enter", keyCode: 229 });
+
+    expect(
+      screen.queryByRole("button", { name: "タグ「休み方」を削除" })
+    ).not.toBeInTheDocument();
   });
 });
 
