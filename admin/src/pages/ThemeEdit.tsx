@@ -9,12 +9,15 @@
  * 注意: 「設定」タブの「更新」で保存されるのは、基本情報と公開設定だけである。
  *       AIパイプラインは「AIパイプライン」タブの保存ボタンで別に保存する。
  *       参考資料の追加や論点の生成などは、その場で API を呼び出す。
+ *       作成画面から参考資料が引き渡された場合は、参考資料パネルに渡して添付させる（issue #236）。
+ *       パネルが添付を始めたら、遷移の state を消して資料を手放す（再読み込みやパネルの作り直しで二重に添付しないため）。
  */
 import React from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FC } from "react";
 import {
   Link,
+  useLocation,
   useNavigate,
   useParams,
   useSearchParams,
@@ -24,6 +27,7 @@ import SharpQuestionsPanel from "../components/theme/SharpQuestionsPanel";
 import ThemeDocumentsPanel from "../components/theme/ThemeDocumentsPanel";
 import ThemeForm from "../components/theme/ThemeForm";
 import ThemePipelinePanel from "../components/theme/ThemePipelinePanel";
+import { readPendingThemeDocumentFiles } from "../components/theme/pendingThemeDocuments";
 import { Button } from "../components/ui/button";
 import {
   Tabs,
@@ -55,6 +59,11 @@ const ThemeEdit: FC = () => {
   const { themeId } = useParams<{ themeId: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  // 作成画面から引き渡された参考資料。最初の描画で一度だけ読み、パネルが添付を始めるまで保持する
+  const [pendingDocumentFiles, setPendingDocumentFiles] = useState(() =>
+    readPendingThemeDocumentFiles(location.state)
+  );
   const [theme, setTheme] = useState<Theme | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +76,20 @@ const ThemeEdit: FC = () => {
     if (!isThemeEditTab(value)) return;
     setSearchParams({ tab: value }, { replace: true });
   };
+
+  /**
+   * パネルが引き渡された資料の添付を始めたときに、資料を手放す
+   *
+   * 遷移の state は再読み込みしても残るため、ここで消して二重に添付しないようにする。
+   * 添付を始める前（テーマの読み込み中など）に再読み込みされても資料を失わないよう、ページを開いた時点では消さない。
+   * パネルを作り直しても添付し直さないよう、パネルに渡す資料も空にする。
+   * パスとクエリ（選んだタブ）はそのまま残し、履歴は増やさない。
+   */
+  const { pathname, search } = location;
+  const handlePendingDocumentFilesTaken = useCallback(() => {
+    setPendingDocumentFiles([]);
+    navigate({ pathname, search }, { replace: true, state: null });
+  }, [navigate, pathname, search]);
 
   useEffect(() => {
     const fetchTheme = async () => {
@@ -164,6 +187,8 @@ const ThemeEdit: FC = () => {
               <ThemeDocumentsPanel
                 themeId={theme._id}
                 themeStatus={theme.status}
+                pendingFiles={pendingDocumentFiles}
+                onPendingFilesTaken={handlePendingDocumentFilesTaken}
               />
             }
           />

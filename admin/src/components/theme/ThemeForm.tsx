@@ -5,6 +5,9 @@
  * 画面下に固定した保存バーの「作成」「更新」ボタンでまとめて保存する。
  * 新規作成では「AIパイプライン」（ステージ別のモデルとプロンプト）の区分も表示し、テーマと一緒に作成する。
  * 保存に成功すると、編集ではテーマ一覧へ戻り、新規作成では作成したテーマの編集画面の「設定」タブを開く。
+ * 新規作成では「参考資料（任意）」の区分で資料を選べる。作成時には送らず、設定タブへ引き渡す（issue #236）。
+ * 参考資料の API はテーマIDを必要とするため、添付は設定タブの参考資料パネルが行う。
+ * 意見募集中のテーマへの添付には変更理由が要るため、資料を選べるのは下書きで作成するときだけとする。
  *
  * 注意: 編集ではAIパイプラインを扱わない。テーマ編集ページの「AIパイプライン」タブで別に保存するため、
  *       更新のときにパイプライン設定を送ると、タブで保存した新しい設定を古い値で上書きしてしまう。
@@ -28,6 +31,11 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import MinContributorsField from "./MinContributorsField";
 import PipelineConfigEditor from "./PipelineConfigEditor";
+import {
+  ACCEPTED_THEME_DOCUMENT_EXTENSIONS,
+  findThemeDocumentProblem,
+  toPendingThemeDocumentsState,
+} from "./pendingThemeDocuments";
 import { usePipelineConfig } from "./usePipelineConfig";
 
 /** 保存済みのステータスから遷移できる次のステータス */
@@ -112,6 +120,10 @@ const ThemeForm: FC<ThemeFormProps> = ({
   const [tagInput, setTagInput] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // 新規作成で選んだ参考資料。作成時には送らず、作成後の設定タブへ引き渡す（issue #236）
+  const [documentFiles, setDocumentFiles] = useState<File[]>([]);
+  // ファイル入力は値を直接空にできないため、key を変えて作り直す
+  const [documentInputKey, setDocumentInputKey] = useState(0);
   // AIパイプラインは新規作成のときだけ扱う。編集では既定値も読み込まない
   const pipeline = usePipelineConfig(undefined, { enabled: !isEdit });
 
@@ -206,6 +218,22 @@ const ThemeForm: FC<ThemeFormProps> = ({
       newErrors.minContributors = "最小寄与人数が不正です";
     }
 
+    // テーマだけ作られて資料の添付が失敗するのを防ぐため、添付できない資料があれば作成を止める
+    const problems = documentFiles.flatMap((file) => {
+      const problem = findThemeDocumentProblem(file);
+      return problem === null ? [] : [`${file.name}: ${problem}`];
+    });
+    if (problems.length > 0) {
+      newErrors.documentFiles = [
+        "添付できない資料があります。外してから作成してください。",
+        ...problems,
+      ].join("\n");
+    } else if (documentFiles.length > 0 && formData.status !== "draft") {
+      // 意見募集中のテーマへの添付には変更理由が要るため、資料を一緒に添付できるのは下書きだけとする
+      newErrors.documentFiles =
+        "参考資料を一緒に添付できるのは、下書きで作成するときだけです。資料を外すか、ステータスを下書きにしてください。";
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -238,9 +266,15 @@ const ThemeForm: FC<ThemeFormProps> = ({
 
     result.match(
       (savedTheme) => {
-        // 新規作成では、続けて参考資料を追加できるよう、作成したテーマの設定タブを開く。
-        // 参考資料の API はテーマIDを必要とするため、作成フォームでは添付できない
-        navigate(isEdit ? "/themes" : `/themes/${savedTheme._id}?tab=settings`);
+        if (isEdit) {
+          navigate("/themes");
+          return;
+        }
+        // 新規作成では、作成したテーマの設定タブを開き、選んだ参考資料を引き渡す。
+        // 参考資料の API はテーマIDを必要とするため、添付は設定タブの参考資料パネルが行う
+        navigate(`/themes/${savedTheme._id}?tab=settings`, {
+          state: toPendingThemeDocumentsState(documentFiles),
+        });
       },
       (error) => {
         console.error("Form submission error:", error);
@@ -401,6 +435,74 @@ const ThemeForm: FC<ThemeFormProps> = ({
             isLocked={savedStatus !== "draft"}
           />
         </FormSection>
+
+        {!isEdit && (
+          <FormSection
+            title="参考資料（任意）"
+            description="ここでは資料を選ぶだけです。テーマを作成すると設定タブが開き、選んだ資料を自動で添付します。資料から文字を取り出した後、ソースガイドの生成が始まります。下書きで作成するときだけ選べます。"
+          >
+            <label
+              htmlFor="documentFiles"
+              className="block text-foreground font-medium mb-2"
+            >
+              添付する資料
+            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                key={documentInputKey}
+                id="documentFiles"
+                type="file"
+                multiple
+                accept={ACCEPTED_THEME_DOCUMENT_EXTENSIONS}
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files ?? []);
+                  // ブラウザによっては、ダイアログを取り消すと空の選択で change が起きる。
+                  // そのときに選んでいた資料を黙って消さないよう、何もしない
+                  if (picked.length === 0) return;
+                  // 続けて選んだ資料は、前に選んだ資料に加える。選んだ資料は下の一覧に出すため、
+                  // 入力欄は作り直して空にする（最後に選んだ分だけが入力欄に残ると紛らわしいため）
+                  setDocumentFiles((prev) => [...prev, ...picked]);
+                  setDocumentInputKey((key) => key + 1);
+                  setErrors((prev) => ({ ...prev, documentFiles: "" }));
+                }}
+                className="text-sm"
+              />
+              {documentFiles.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setDocumentFiles([]);
+                    setDocumentInputKey((key) => key + 1);
+                    setErrors((prev) => ({ ...prev, documentFiles: "" }));
+                  }}
+                >
+                  選んだ資料を外す
+                </Button>
+              )}
+            </div>
+            {documentFiles.length > 0 && (
+              <ul
+                aria-label="選んだ資料"
+                className="mt-2 list-disc pl-6 text-sm"
+              >
+                {documentFiles.map((file, index) => (
+                  // 同じ名前のファイルを重ねて選んでもキーが衝突しないよう、位置も含める
+                  <li key={`${index}-${file.name}`}>{file.name}</li>
+                ))}
+              </ul>
+            )}
+            {errors.documentFiles && (
+              <p
+                className="text-destructive text-sm mt-1 whitespace-pre-line"
+                role="alert"
+              >
+                {errors.documentFiles}
+              </p>
+            )}
+          </FormSection>
+        )}
 
         {!isEdit && (
           <FormSection
