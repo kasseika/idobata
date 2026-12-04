@@ -34,7 +34,7 @@
     "pdfjs-dist": "~6.5.438",
     "socket.io": "^4.8.1",
     "unpdf": "^2.2.3",
-    "uuid": "^11.1.0"
+    "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
