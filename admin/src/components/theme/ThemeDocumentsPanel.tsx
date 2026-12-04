@@ -5,9 +5,12 @@
  * 仕様: テーマの保存済みステータスによって、できる操作が変わる（バックエンドの制限と同じ）。
  *       - draft: 理由なしで添付・テキストの編集・削除ができる
  *       - active: すべての変更に変更理由が必要。理由は変更履歴に残る
- *       - closed / archived: テキストの閲覧だけができる
- * 注意: 抽出したテキストは、今後、参加者にも公開する予定である。
- *       公開前に個人名などを取り除けるよう、テキストの編集を用意している。
+ *       - closed / archived: テキストとソースガイドの閲覧だけができる
+ *       ソースガイド（LLM が生成する要約と主なトピック）は、資料の添付・テキストの編集の後に自動で生成される。
+ *       生成には数秒かかるため、管理者は「再読み込み」で結果を確かめる。
+ *       意見募集中のテーマでは、公開中のソースガイドは再生成できない（直すときは編集する）。
+ * 注意: 抽出したテキストと生成済みのソースガイドは、参加者にも公開される。
+ *       公開前に個人名などを取り除けるよう、テキストとソースガイドの編集を用意している。
  *       各操作の後は、合計文字数をバックエンドの値にそろえるため、一覧を読み直す。
  *       一覧の応答は順序が入れ替わりうるため、最後に始めた読み込みの結果だけを反映する。
  *       添付・保存・削除の処理中は入力を変えられず、ダイアログも閉じられない。
@@ -29,6 +32,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import ThemeDocumentSourceGuideDialog from "./ThemeDocumentSourceGuideDialog";
 
 interface ThemeDocumentsPanelProps {
   themeId: string;
@@ -64,6 +68,13 @@ interface DeleteState {
   error: string | null;
 }
 
+/** 生成済みでないソースガイドの状態ごとの表示 */
+const SOURCE_GUIDE_STATUS_MESSAGES = {
+  generating: "ソースガイドを生成しています。",
+  failed: "ソースガイドの生成に失敗しました。",
+  none: "ソースガイドはまだありません。",
+} as const;
+
 /** 添付できる形式（バックエンドは拡張子で判定する） */
 const ACCEPTED_FILE_EXTENSIONS = ".pdf,.docx,.txt,.md";
 
@@ -91,6 +102,24 @@ const ThemeDocumentsPanel = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [editState, setEditState] = useState<EditState | null>(null);
   const [deleteState, setDeleteState] = useState<DeleteState | null>(null);
+  // ソースガイドを編集している資料（null は閉じている）
+  const [guideTarget, setGuideTarget] = useState<ThemeDocument | null>(null);
+  // 再生成の起動に失敗したときの理由
+  const [regenerateError, setRegenerateError] = useState<string | null>(null);
+  // 再生成を起動している資料のID（二重に送らないため、処理中はボタンを押せなくする）
+  const [regeneratingIds, setRegeneratingIds] = useState<ReadonlySet<string>>(
+    new Set()
+  );
+
+  /**
+   * ソースガイドを再生成できるか
+   *
+   * 生成中は不可。意見募集中のテーマでは、公開中のソースガイドがない場合だけ可（バックエンドの制限と同じ）
+   */
+  const canRegenerate = (document: ThemeDocument) =>
+    !isReadOnly &&
+    document.sourceGuideStatus !== "generating" &&
+    (!requiresReason || document.sourceGuide === null);
 
   /** 意見募集中のテーマでは理由を送り、下書きのテーマでは送らない */
   const reasonToSend = (reason: string) =>
@@ -207,6 +236,62 @@ const ThemeDocumentsPanel = ({
     }
   };
 
+  /** ソースガイドの再生成を起動し、生成中になった一覧を読み直す */
+  const handleRegenerate = async (document: ThemeDocument) => {
+    setRegenerateError(null);
+    setRegeneratingIds((ids) => new Set(ids).add(document._id));
+    const result = await apiClient.regenerateThemeDocumentSourceGuide(
+      themeId,
+      document._id
+    );
+    setRegeneratingIds((ids) => {
+      const next = new Set(ids);
+      next.delete(document._id);
+      return next;
+    });
+    if (result.isErr()) {
+      console.error(
+        "Failed to regenerate source guide of theme document %s:",
+        document._id,
+        result.error
+      );
+      setRegenerateError(result.error.message);
+      return;
+    }
+    await load();
+  };
+
+  /** 資料のソースガイド（生成済みなら要約とトピック、それ以外は状態）を描画する */
+  const renderSourceGuide = (document: ThemeDocument) => {
+    if (document.sourceGuideStatus === "ready" && document.sourceGuide) {
+      return (
+        <div className="mt-2 text-sm">
+          <p>{document.sourceGuide.summary}</p>
+          <ul className="mt-1 flex flex-wrap gap-1" aria-label="主なトピック">
+            {document.sourceGuide.topics.map((topic, index) => (
+              <li
+                // 同じトピックが重なってもキーが衝突しないよう、位置も含める
+                key={`${index}-${topic}`}
+                className="rounded bg-secondary px-2 py-0.5 text-xs text-secondary-foreground"
+              >
+                {topic}
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
+    const status =
+      document.sourceGuideStatus === "ready"
+        ? "none"
+        : document.sourceGuideStatus;
+    return (
+      <p className="mt-2 text-sm text-muted-foreground">
+        {SOURCE_GUIDE_STATUS_MESSAGES[status]}
+      </p>
+    );
+  };
+
   /** 読み込んだ一覧を描画する */
   const renderList = () => {
     switch (loadState.kind) {
@@ -234,7 +319,7 @@ const ThemeDocumentsPanel = ({
                 {documents.map((document) => (
                   <li
                     key={document._id}
-                    className="flex items-center justify-between gap-4 p-3"
+                    className="flex items-start justify-between gap-4 p-3"
                   >
                     <div className="min-w-0">
                       <p className="font-medium truncate">
@@ -247,8 +332,9 @@ const ThemeDocumentsPanel = ({
                           {new Date(document.updatedAt).toLocaleString("ja-JP")}
                         </span>
                       </p>
+                      {renderSourceGuide(document)}
                     </div>
-                    <div className="flex gap-2 shrink-0">
+                    <div className="flex flex-wrap justify-end gap-2 shrink-0 max-w-xs">
                       <Button
                         type="button"
                         variant="outline"
@@ -265,6 +351,28 @@ const ThemeDocumentsPanel = ({
                       >
                         {isReadOnly ? "テキストを表示" : "テキストを編集"}
                       </Button>
+                      {!isReadOnly && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          aria-label={`${document.fileName} のソースガイドを編集`}
+                          disabled={document.sourceGuideStatus === "generating"}
+                          onClick={() => setGuideTarget(document)}
+                        >
+                          ソースガイドを編集
+                        </Button>
+                      )}
+                      {canRegenerate(document) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          aria-label={`${document.fileName} のソースガイドを再生成`}
+                          disabled={regeneratingIds.has(document._id)}
+                          onClick={() => handleRegenerate(document)}
+                        >
+                          再生成
+                        </Button>
+                      )}
                       {!isReadOnly && (
                         <Button
                           type="button"
@@ -299,13 +407,23 @@ const ThemeDocumentsPanel = ({
 
   return (
     <div className="mt-8 border-t pt-6">
-      <h2 className="text-xl font-bold mb-2">参考資料</h2>
+      <div className="flex items-center justify-between mb-2">
+        <h2 className="text-xl font-bold">参考資料</h2>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={load}
+          disabled={loadState.kind === "loading"}
+        >
+          再読み込み
+        </Button>
+      </div>
       <p className="text-sm text-muted-foreground mb-2">
         登録した資料のテキストは、チャットAIが対話の前提として参照します。PDF・Word（docx）・テキスト・Markdown
         に対応し、1ファイル5MBまで、テーマ全体で10万字まで登録できます。
       </p>
       <p className="text-sm text-amber-700 mb-4">
-        資料のテキストは、今後、参加者にも公開する予定です。個人名など公開できない内容は「テキストを編集」で取り除いてください。
+        資料のテキストとソースガイドは、参加者にも公開されます（下書きのテーマは参加者に見えません）。個人名など公開できない内容は「テキストを編集」「ソースガイドを編集」で取り除いてください。
       </p>
 
       {isReadOnly ? (
@@ -374,7 +492,23 @@ const ThemeDocumentsPanel = ({
         </div>
       )}
 
+      {regenerateError && (
+        <p className="text-destructive text-sm mb-2" role="alert">
+          {regenerateError}
+        </p>
+      )}
+
       {renderList()}
+
+      {guideTarget && (
+        <ThemeDocumentSourceGuideDialog
+          themeId={themeId}
+          document={guideTarget}
+          requiresReason={requiresReason}
+          onClose={() => setGuideTarget(null)}
+          onSaved={load}
+        />
+      )}
 
       {/* テキストの表示・編集ダイアログ */}
       <Dialog

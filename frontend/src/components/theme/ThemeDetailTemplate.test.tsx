@@ -7,6 +7,7 @@
  *       参加者自身の意見（isMine）のカードには、「私もそう思う」等の代わりに「この意見を直す・足す」だけを出し、
  *       押すと amend を起点として渡すことも検証する（issue #186）。
  *       「その他の意見」の要約への反応でも、チャットを開き、グループを起点として渡すことを検証する。
+ *       テーマの参考資料のセクション（issue #200）を、テーマIDを渡してテーマカードの直後に置くことも検証する。
  * 前提: チャット（FloatingChat）は、open の呼び出しだけを観測できる部品に置き換える。
  *       処理の透明性の欄など、この検証に関係しない部品は空の部品に置き換える。
  */
@@ -27,6 +28,12 @@ vi.mock("../transparency/PipelineTransparency", () => ({
   PipelineTransparency: () => null,
 }));
 vi.mock("../common/BreadcrumbView", () => ({ default: () => null }));
+// 参考資料のセクションは、受け取ったテーマIDを書き出すだけの部品に置き換える
+vi.mock("./ReferenceDocumentsSection", () => ({
+  default: ({ themeId }: { themeId: string }) => (
+    <div data-testid="reference-documents">参考資料のセクション: {themeId}</div>
+  ),
+}));
 
 import ThemeDetailTemplate from "./ThemeDetailTemplate";
 
@@ -205,6 +212,25 @@ describe("ThemeDetailTemplate の寄せられた意見", () => {
         reaction: "differ",
       },
       "在宅勤務の日は成果を伝えにくいという意見があります。"
+    );
+  });
+
+  it("テーマの参考資料のセクションを、テーマIDを渡してテーマカードの直後に置くこと（issue #200）", async () => {
+    await renderTemplate({});
+
+    const section = container.querySelector(
+      '[data-testid="reference-documents"]'
+    );
+    expect(section?.textContent).toBe(
+      "参考資料のセクション: 650000000000000000000001"
+    );
+    // テーマ説明（テーマカード）の後、重要論点・寄せられた意見より前に置く
+    const text = container.textContent ?? "";
+    expect(text.indexOf("お菓子の好み")).toBeLessThan(
+      text.indexOf("参考資料のセクション")
+    );
+    expect(text.indexOf("参考資料のセクション")).toBeLessThan(
+      text.indexOf("寄せられた意見")
     );
   });
 });

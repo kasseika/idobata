@@ -57,6 +57,29 @@ export interface ChangeLog {
   newPrompt?: string;
 }
 
+/** 参考資料のソースガイド（資料の要約と主なトピック。issue #200） */
+export interface ReferenceDocumentSourceGuide {
+  summary: string;
+  topics: string[];
+}
+
+/** 参加者向けの一覧に含まれる参考資料（本文は含まない） */
+export interface ReferenceDocumentSummary {
+  _id: string;
+  fileName: string;
+  fileType: "pdf" | "docx" | "txt" | "md";
+  /** 本文の文字数 */
+  charCount: number;
+  updatedAt: string;
+  /** 生成済みのソースガイド。まだないときは null */
+  sourceGuide: ReferenceDocumentSourceGuide | null;
+}
+
+/** 参加者向けの参考資料1件（本文を含む） */
+export interface ReferenceDocumentDetail extends ReferenceDocumentSummary {
+  text: string;
+}
+
 // 透明性情報のレスポンス型
 export interface TransparencyResponse {
   showTransparency: boolean;
@@ -513,6 +536,38 @@ export class ApiClient {
     return this.withRetry(() =>
       this.httpClient.get<TransparencyResponse>(
         `/themes/${themeId}/transparency`
+      )
+    );
+  }
+
+  /**
+   * テーマの参考資料の一覧（本文なし）を取得する（issue #200）
+   *
+   * @param themeId - テーマID
+   */
+  async getReferenceDocuments(
+    themeId: string
+  ): Promise<HttpResult<{ documents: ReferenceDocumentSummary[] }>> {
+    return this.withRetry(() =>
+      this.httpClient.get<{ documents: ReferenceDocumentSummary[] }>(
+        `/themes/${themeId}/reference-documents`
+      )
+    );
+  }
+
+  /**
+   * テーマの参考資料1件を、本文を含めて取得する（issue #200）
+   *
+   * @param themeId - テーマID
+   * @param documentId - 参考資料のID
+   */
+  async getReferenceDocument(
+    themeId: string,
+    documentId: string
+  ): Promise<HttpResult<ReferenceDocumentDetail>> {
+    return this.withRetry(() =>
+      this.httpClient.get<ReferenceDocumentDetail>(
+        `/themes/${themeId}/reference-documents/${documentId}`
       )
     );
   }
