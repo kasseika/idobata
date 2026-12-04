@@ -9,6 +9,7 @@
  *       - URL の ?tab= で、開いたときのタブを指定できる
  *       - タブを切り替えても、設定タブで入力中の内容は消えない
  *       - 分析ツールとチャットスレッド一覧へのリンクをヘッダーに置く
+ *       - 作成画面から引き渡された参考資料を参考資料パネルに渡し、遷移の state からは消す（issue #236）
  * 前提: apiClient はモックする。AIパイプライン・重要論点・参考資料・その他の意見のパネルは、
  *       それぞれのテストで検証するため、見出しだけを描く部品に置き換える。
  */
@@ -35,7 +36,17 @@ vi.mock("../components/theme/SharpQuestionsPanel", () => ({
   default: () => <p>重要論点パネルの内容</p>,
 }));
 vi.mock("../components/theme/ThemeDocumentsPanel", () => ({
-  default: () => <p>参考資料パネルの内容</p>,
+  // 作成画面から引き渡された資料を受け取ったかを確かめるため、ファイル名も描く
+  default: ({ pendingFiles }: { pendingFiles?: readonly File[] }) => (
+    <div>
+      <p>参考資料パネルの内容</p>
+      <ul aria-label="パネルが受け取った資料">
+        {pendingFiles?.map((file) => (
+          <li key={file.name}>{file.name}</li>
+        ))}
+      </ul>
+    </div>
+  ),
 }));
 vi.mock("../components/theme/OtherOpinionsPanel", () => ({
   default: () => <p>その他の意見パネルの内容</p>,
@@ -48,16 +59,34 @@ const theme: Theme = {
   status: "draft",
 };
 
-/** 現在の URL のクエリ文字列を表示する（タブが URL に残ることを確かめるため） */
+/**
+ * 現在の URL のクエリ文字列と、遷移の state が残っているかを表示する
+ * （タブが URL に残ること、引き渡された資料が state から消えることを確かめるため）
+ */
 const LocationProbe = () => {
   const location = useLocation();
-  return <output aria-label="現在のクエリ">{location.search}</output>;
+  return (
+    <>
+      <output aria-label="現在のクエリ">{location.search}</output>
+      <output aria-label="遷移の state">
+        {location.state === null ? "なし" : "あり"}
+      </output>
+    </>
+  );
 };
 
-/** 指定した URL でテーマ編集ページを表示する */
-const renderPage = (initialPath = `/themes/${theme._id}`) =>
+/** 指定した URL（state を含めてもよい）でテーマ編集ページを表示する */
+const renderPage = (
+  initialEntry:
+    | string
+    | {
+        pathname: string;
+        search: string;
+        state: unknown;
+      } = `/themes/${theme._id}`
+) =>
   render(
-    <MemoryRouter initialEntries={[initialPath]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route
           path="/themes/:themeId"
@@ -166,5 +195,52 @@ describe("テーマ編集ページのタブ", () => {
     expect(
       screen.getByRole("link", { name: "クラスタリング" })
     ).toHaveAttribute("href", `/themes/${theme._id}/clustering`);
+  });
+});
+
+describe("作成画面から引き渡された参考資料（issue #236）", () => {
+  /** 作成画面で選ばれた参考資料（就業規則） */
+  const workRulesFile = new File(
+    ["在宅勤務は週2日まで認められています。"],
+    "就業規則.md",
+    { type: "text/markdown" }
+  );
+
+  test("引き渡された資料を参考資料パネルに渡し、再読み込みで二重に添付しないよう遷移の state から消す", async () => {
+    // 前提: 作成画面から、資料を持って設定タブへ移ってきた
+    renderPage({
+      pathname: `/themes/${theme._id}`,
+      search: "?tab=settings",
+      state: { pendingDocumentFiles: [workRulesFile] },
+    });
+
+    // 検証: パネルが資料を受け取る
+    expect(
+      await screen.findByRole("list", { name: "パネルが受け取った資料" })
+    ).toHaveTextContent("就業規則.md");
+    // 検証: 遷移の state は消え、選んでいたタブは URL に残る
+    expect(screen.getByLabelText("遷移の state")).toHaveTextContent("なし");
+    expect(screen.getByLabelText("現在のクエリ")).toHaveTextContent(
+      "?tab=settings"
+    );
+  });
+
+  test("遷移の state の形が想定と違うときは、エラーを記録し、資料を渡さない", async () => {
+    // 前提: ファイルではない値が state に入っている
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    renderPage({
+      pathname: `/themes/${theme._id}`,
+      search: "?tab=settings",
+      state: { pendingDocumentFiles: ["就業規則.md"] },
+    });
+
+    // 検証: パネルは資料を受け取らず、引き渡しの不具合をエラーとして記録する
+    expect(
+      await screen.findByRole("list", { name: "パネルが受け取った資料" })
+    ).toBeEmptyDOMElement();
+    expect(consoleError).toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 });

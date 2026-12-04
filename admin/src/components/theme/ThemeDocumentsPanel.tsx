@@ -10,6 +10,8 @@
  *       ソースガイド（LLM が生成する要約と主なトピック）は、資料の添付・テキストの編集の後に自動で生成される。
  *       生成には数秒かかるため、管理者は「再読み込み」で結果を確かめる。
  *       意見募集中のテーマでは、公開中のソースガイドは再生成できない（直すときは編集する）。
+ *       作成画面で選ばれた資料（pendingFiles）は、パネルを開いたときに選んだ順に1つずつ添付する（issue #236）。
+ *       添付できなかった資料は、ファイル名と理由を表示する。残りの資料の添付は続ける。
  * 注意: 抽出したテキストと生成済みのソースガイドは、参加者にも公開される。
  *       公開前に個人名などを取り除けるよう、テキストとソースガイドの編集を用意している。
  *       各操作の後は、合計文字数をバックエンドの値にそろえるため、一覧を読み直す。
@@ -34,12 +36,28 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import ThemeDocumentSourceGuideDialog from "./ThemeDocumentSourceGuideDialog";
+import { ACCEPTED_THEME_DOCUMENT_EXTENSIONS } from "./pendingThemeDocuments";
 
 interface ThemeDocumentsPanelProps {
   themeId: string;
   /** テーマの保存済みのステータス（未保存のフォームの値ではない） */
   themeStatus: ThemeStatus;
+  /**
+   * 作成画面から引き渡された、まだ添付していない資料（issue #236）
+   *
+   * パネルを開いたときに、選んだ順に1つずつ添付する。作成画面では下書きのときだけ選べるため、理由は送らない。
+   */
+  pendingFiles?: readonly File[];
 }
+
+/** 引き渡された資料を添付できなかったときの、ファイル名と理由 */
+interface PendingUploadFailure {
+  fileName: string;
+  message: string;
+}
+
+/** 引き渡された資料がないときの値（描画のたびに新しい配列を作らないため） */
+const NO_PENDING_FILES: readonly File[] = [];
 
 /**
  * 一覧の読み込みの状態
@@ -76,9 +94,6 @@ const SOURCE_GUIDE_STATUS_MESSAGES = {
   none: "ソースガイドはまだありません。",
 } as const;
 
-/** 添付できる形式（バックエンドは拡張子で判定する） */
-const ACCEPTED_FILE_EXTENSIONS = ".pdf,.docx,.txt,.md";
-
 /** 数値を日本語の桁区切りで表す */
 const formatNumber = (value: number) => value.toLocaleString("ja-JP");
 
@@ -88,6 +103,7 @@ const countChars = (text: string) => Array.from(text).length;
 const ThemeDocumentsPanel = ({
   themeId,
   themeStatus,
+  pendingFiles = NO_PENDING_FILES,
 }: ThemeDocumentsPanelProps) => {
   const isReadOnly = themeStatus === "closed" || themeStatus === "archived";
   const requiresReason = themeStatus === "active";
@@ -152,6 +168,50 @@ const ThemeDocumentsPanel = ({
   useEffect(() => {
     load();
   }, [load]);
+
+  // 引き渡された資料の添付で、何個目を添付しているか（null は添付していない）
+  const [pendingProgress, setPendingProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [pendingFailures, setPendingFailures] = useState<
+    PendingUploadFailure[]
+  >([]);
+  // 引き渡された資料の添付を始めたか。開発時の StrictMode で効果が2回走っても、二重に添付しないために使う
+  const hasStartedPendingUploads = useRef(false);
+
+  useEffect(() => {
+    if (hasStartedPendingUploads.current || pendingFiles.length === 0) return;
+    hasStartedPendingUploads.current = true;
+
+    /** 引き渡された資料を、選んだ順に1つずつ添付し、最後に一覧を読み直す */
+    const uploadPendingFiles = async () => {
+      setIsUploading(true);
+      const failures: PendingUploadFailure[] = [];
+      for (const [index, file] of pendingFiles.entries()) {
+        setPendingProgress({ current: index + 1, total: pendingFiles.length });
+        const result = await apiClient.uploadThemeDocument(
+          themeId,
+          file,
+          undefined
+        );
+        if (result.isErr()) {
+          console.error(
+            "Failed to upload pending theme document %s for theme %s:",
+            file.name,
+            themeId,
+            result.error
+          );
+          failures.push({ fileName: file.name, message: result.error.message });
+        }
+      }
+      setPendingFailures(failures);
+      setPendingProgress(null);
+      setIsUploading(false);
+      await load();
+    };
+    uploadPendingFiles();
+  }, [pendingFiles, themeId, load]);
 
   /** 選んだファイルを添付する */
   const handleUpload = async () => {
@@ -451,7 +511,7 @@ const ThemeDocumentsPanel = ({
               id="themeDocumentFile"
               disabled={isUploading}
               type="file"
-              accept={ACCEPTED_FILE_EXTENSIONS}
+              accept={ACCEPTED_THEME_DOCUMENT_EXTENSIONS}
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
               className="text-sm"
             />
@@ -495,6 +555,25 @@ const ThemeDocumentsPanel = ({
             <p className="text-destructive text-sm" role="alert">
               {uploadError}
             </p>
+          )}
+          {pendingProgress && (
+            <output className="block text-sm text-muted-foreground">
+              作成時に選んだ資料を添付しています（{pendingProgress.current}/
+              {pendingProgress.total}）
+            </output>
+          )}
+          {pendingFailures.length > 0 && (
+            <div className="text-destructive text-sm" role="alert">
+              <p>作成時に選んだ資料のうち、次の資料は添付できませんでした。</p>
+              <ul className="list-disc pl-6">
+                {pendingFailures.map((failure, index) => (
+                  // 同じ名前のファイルが重なってもキーが衝突しないよう、位置も含める
+                  <li key={`${index}-${failure.fileName}`}>
+                    {failure.fileName}: {failure.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </div>
       )}

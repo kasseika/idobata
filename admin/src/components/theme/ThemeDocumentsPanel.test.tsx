@@ -7,12 +7,13 @@
  *       - 意見募集中のテーマでは、変更理由を入力するまで変更できず、入力した理由を送ること
  *       - 意見募集を終えたテーマでは、資料を閲覧できるが変更できないこと
  *       - 操作に失敗したときは、バックエンドが返した理由を表示すること
+ *       - 作成画面から引き渡された資料を1つずつ添付し、失敗した資料はファイル名と理由を表示すること（issue #236）
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
-import React from "react";
+import React, { StrictMode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { apiClient } from "../../services/api/apiClient";
 import { ApiError, ApiErrorType } from "../../services/api/apiError";
@@ -807,5 +808,168 @@ describe("ソースガイド（issue #200）", () => {
         topics: ["在宅勤務の日数", "申請の期限"],
       }
     );
+  });
+});
+
+describe("作成画面から引き渡された資料（issue #236）", () => {
+  /** 作成画面で選ばれた、もう1つの資料（予算の資料） */
+  const budgetFile = new File(
+    ["在宅勤務手当の予算は年間300万円です。"],
+    "予算の資料.txt",
+    { type: "text/plain" }
+  );
+
+  /** 添付すると登録される資料 */
+  const historyDocument: ThemeDocument = {
+    ...workRulesDocument,
+    _id: "650000000000000000000102",
+    fileName: "昨年度の経緯.md",
+    charCount: 26,
+    sourceGuide: null,
+    sourceGuideStatus: "generating",
+  };
+  const budgetDocument: ThemeDocument = {
+    ...historyDocument,
+    _id: "650000000000000000000103",
+    fileName: "予算の資料.txt",
+    fileType: "txt",
+    charCount: 21,
+  };
+
+  test("引き渡された資料を、選んだ順に理由なしで1つずつ添付し、一覧を読み直すこと", async () => {
+    // 前提: 作成したばかりの下書きのテーマで、資料はまだない
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(ok(listOf([])));
+    vi.mocked(apiClient.uploadThemeDocument)
+      .mockResolvedValueOnce(ok(historyDocument))
+      .mockResolvedValueOnce(ok(budgetDocument));
+
+    render(
+      <ThemeDocumentsPanel
+        themeId={THEME_ID}
+        themeStatus="draft"
+        pendingFiles={[historyFile, budgetFile]}
+      />
+    );
+    // 準備: 添付後の一覧には、添付した2つの資料が含まれる
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(listOf([historyDocument, budgetDocument]))
+    );
+
+    // 検証: 添付した資料が一覧に出て、ソースガイドは生成中になる
+    expect(await screen.findByText("予算の資料.txt")).toBeInTheDocument();
+    expect(screen.getByText("昨年度の経緯.md")).toBeInTheDocument();
+    // 検証: 選んだ順に、理由なしで1回ずつ添付する
+    expect(apiClient.uploadThemeDocument).toHaveBeenCalledTimes(2);
+    expect(apiClient.uploadThemeDocument).toHaveBeenNthCalledWith(
+      1,
+      THEME_ID,
+      historyFile,
+      undefined
+    );
+    expect(apiClient.uploadThemeDocument).toHaveBeenNthCalledWith(
+      2,
+      THEME_ID,
+      budgetFile,
+      undefined
+    );
+  });
+
+  test("添付できなかった資料は、ファイル名と理由を表示し、残りの資料は続けて添付すること", async () => {
+    // 前提: 1つ目の資料は文字を取り出せずに失敗する
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(ok(listOf([])));
+    vi.mocked(apiClient.uploadThemeDocument)
+      .mockResolvedValueOnce(
+        err(
+          validationError(
+            "資料から文字を取り出せませんでした。画像だけの PDF（スキャンした資料など）には対応していません。",
+            400
+          )
+        )
+      )
+      .mockResolvedValueOnce(ok(budgetDocument));
+
+    render(
+      <ThemeDocumentsPanel
+        themeId={THEME_ID}
+        themeStatus="draft"
+        pendingFiles={[historyFile, budgetFile]}
+      />
+    );
+
+    // 検証: 失敗した資料のファイル名と、バックエンドが返した理由を表示する
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("昨年度の経緯.md");
+    expect(alert).toHaveTextContent("資料から文字を取り出せませんでした。");
+    expect(alert).not.toHaveTextContent("予算の資料.txt");
+    // 検証: 2つ目の資料も添付する
+    expect(apiClient.uploadThemeDocument).toHaveBeenCalledTimes(2);
+  });
+
+  test("添付している間は進み具合を表示し、自分で資料を追加することはできないこと", async () => {
+    // 前提: 1つ目の資料の添付が終わらない
+    let finishUpload: (
+      value: Awaited<ReturnType<typeof apiClient.uploadThemeDocument>>
+    ) => void = () => {};
+    vi.mocked(apiClient.uploadThemeDocument).mockReturnValue(
+      new Promise((resolve) => {
+        finishUpload = resolve;
+      })
+    );
+
+    render(
+      <ThemeDocumentsPanel
+        themeId={THEME_ID}
+        themeStatus="draft"
+        pendingFiles={[historyFile, budgetFile]}
+      />
+    );
+
+    // 検証: 何個目を添付しているかを表示し、ファイルを選べない
+    expect(
+      await screen.findByText("作成時に選んだ資料を添付しています（1/2）")
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("追加する資料")).toBeDisabled();
+
+    // 検証: すべて終わると、進み具合は消え、ファイルを選べるようになる
+    vi.mocked(apiClient.uploadThemeDocument).mockResolvedValue(
+      ok(budgetDocument)
+    );
+    finishUpload(ok(historyDocument));
+    await waitFor(() =>
+      expect(screen.getByLabelText("追加する資料")).toBeEnabled()
+    );
+    expect(
+      screen.queryByText(/作成時に選んだ資料を添付しています/)
+    ).not.toBeInTheDocument();
+  });
+
+  test("開発時の StrictMode で効果が2回走っても、資料は1回ずつしか添付しないこと", async () => {
+    // 前提: StrictMode で描く（マウント時の効果が2回実行される）
+    vi.mocked(apiClient.uploadThemeDocument).mockResolvedValue(
+      ok(historyDocument)
+    );
+    render(
+      <StrictMode>
+        <ThemeDocumentsPanel
+          themeId={THEME_ID}
+          themeStatus="draft"
+          pendingFiles={[historyFile]}
+        />
+      </StrictMode>
+    );
+
+    // 検証: 添付は1回だけ
+    await waitFor(() =>
+      expect(screen.getByLabelText("追加する資料")).toBeEnabled()
+    );
+    expect(apiClient.uploadThemeDocument).toHaveBeenCalledTimes(1);
+  });
+
+  test("資料が引き渡されていないときは、何も添付しないこと", async () => {
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    // 検証: 資料を選んで追加するまで、添付しない
+    expect(apiClient.uploadThemeDocument).not.toHaveBeenCalled();
   });
 });
