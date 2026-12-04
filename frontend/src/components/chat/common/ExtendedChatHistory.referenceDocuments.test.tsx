@@ -3,6 +3,7 @@
  *
  * 目的: AI の発言に出てくる参考資料名（『資料名』）が、参考資料のドロワーを開くリンクになることを検証する。
  *       - テーマの参考資料に登録された資料名の『資料名』は、ボタンになること
+ *       - 「資料名」のように「」で囲まれていても、登録済みの資料名と完全一致すればボタンになること
  *       - ボタンを押すと、その資料のドロワーが開くこと
  *       - 一覧に無い資料名や、利用者の発言に出てくる資料名は、ボタンにしないこと
  *       - 参考資料の Provider の外（資料が無いチャット）では、文章のまま表示すること
@@ -117,6 +118,37 @@ describe("ExtendedChatHistory の参考資料リンク", () => {
     expect(document.body.textContent).toContain(
       "在宅勤務の日数と申請の方法を定めた規程です。"
     );
+  });
+
+  it("「就業規則.md」のように「」で囲まれた資料名もボタンにし、表示は元の括弧のままにすること", async () => {
+    await renderHistory([
+      new SystemMessage(
+        "ご提示いただいた「就業規則.md」によると、週2日までです。"
+      ),
+    ]);
+
+    const button = findButton("「就業規則.md」");
+    expect(button).toBeDefined();
+
+    act(() => {
+      button?.click();
+    });
+
+    expect(document.body.textContent).toContain(
+      "在宅勤務の日数と申請の方法を定めた規程です。"
+    );
+  });
+
+  it("「」で囲まれていても、資料名ではない語句（「働き方」）はボタンにしないこと", async () => {
+    await renderHistory([
+      new SystemMessage(
+        "「働き方」については「就業規則.md」を参照してください。"
+      ),
+    ]);
+
+    expect(findButton("「働き方」")).toBeUndefined();
+    expect(findButton("「就業規則.md」")).toBeDefined();
+    expect(container.textContent).toContain("「働き方」");
   });
 
   it("参考資料に無い資料名と、利用者の発言の資料名は、ボタンにしないこと", async () => {

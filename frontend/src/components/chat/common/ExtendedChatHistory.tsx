@@ -67,11 +67,11 @@ function NotificationLine({
   );
 }
 
-/** 参考資料名を囲むカギ括弧付きの表記（『資料名』）に一致する正規表現 */
-const REFERENCE_DOCUMENT_MENTION = /『([^』]+)』/g;
+/** 参考資料名を囲む括弧付きの表記（『資料名』または「資料名」）に一致する正規表現。AI は両方の括弧を使うため */
+const REFERENCE_DOCUMENT_MENTION = /『([^』]+)』|「([^」]+)」/g;
 
 /**
- * AI の発言を表示する。テーマの参考資料に登録された『資料名』は、参考資料のドロワーを開くボタンにする（issue #222）
+ * AI の発言を表示する。テーマの参考資料に登録された『資料名』（「資料名」も可）は、参考資料のドロワーを開くボタンにする（issue #222）
  *
  * 注意: 参考資料の一覧に無い名前や、参考資料の Provider の外では、文章のまま表示する。
  */
@@ -88,7 +88,7 @@ function SystemMessageContent({ content }: { content: string }) {
   let lastIndex = 0;
   for (const match of content.matchAll(REFERENCE_DOCUMENT_MENTION)) {
     const target = referenceDocuments.documents.find(
-      (document) => document.fileName === match[1]
+      (document) => document.fileName === (match[1] ?? match[2])
     );
     if (!target) continue;
     parts.push(content.slice(lastIndex, match.index));
@@ -97,7 +97,7 @@ function SystemMessageContent({ content }: { content: string }) {
         key={`${match.index}-${target._id}`}
         type="button"
         onClick={() => referenceDocuments.openDocument(target)}
-        aria-label={`参考資料『${target.fileName}』を開く`}
+        aria-label={`参考資料「${target.fileName}」を開く`}
         className="text-blue-600 underline underline-offset-2 hover:text-blue-800"
       >
         {match[0]}
