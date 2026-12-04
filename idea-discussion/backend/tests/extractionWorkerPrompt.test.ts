@@ -5,6 +5,7 @@
  *       会話履歴・既存項目・入力テキスト・出力形式はコード側で埋め込まれ続けることを検証する。
  *       チャット抽出では、AI の発言にだけある内容を参加者の意見として書かないルール（issue #209）と、
  *       参加者が述べていない細部を補わないルール（issue #219）が、指針の設定に関わらず渡ることも検証する。
+ *       インポート抽出では、入力テキストに書かれていない細部を補わないルール（issue #224）が渡ることを検証する。
  * 注意: DB・LLM・リンキング・Socket はモックしている。
  */
 
@@ -13,6 +14,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   EXTRACTION_ASSISTANT_STATEMENT_RULE,
   EXTRACTION_GROUNDING_RULE,
+  IMPORT_EXTRACTION_GROUNDING_RULE,
 } from "../constants/defaultPrompts.js";
 
 vi.mock("../models/ChatThread.js", () => ({
@@ -170,6 +172,19 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
       expect(rulePosition).toBeLessThan(prompt.indexOf("Output Format"));
     });
 
+    test("入力テキストに書かれていない細部を補わないルール（インポート抽出用、issue #224）は渡さない", async () => {
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "chat", sourceOriginId: スレッドID },
+      } as never);
+
+      expect(getSentPrompt()).not.toContain(IMPORT_EXTRACTION_GROUNDING_RULE);
+    });
+
     test("指針が空のときは暗黙のフォールバックをせず、LLM を呼ばない", async () => {
       vi.mocked(resolveStageConfig).mockResolvedValue({
         model: "テスト用モデル",
@@ -242,6 +257,39 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
       } as never);
 
       expect(getSentPrompt()).not.toContain(EXTRACTION_GROUNDING_RULE);
+    });
+
+    test("入力テキストに書かれていない細部を補わないルールが、指針の設定に関わらず Rules の中で渡る（issue #224）", async () => {
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "tweet", sourceOriginId: 取り込みID },
+      } as never);
+
+      // 前提: ルールは管理者が編集する Guidelines の後ろ、出力形式の前の Rules に入る
+      const prompt = getSentPrompt();
+      const rulePosition = prompt.indexOf(IMPORT_EXTRACTION_GROUNDING_RULE);
+      expect(rulePosition).toBeGreaterThan(prompt.indexOf("Rules:"));
+      expect(rulePosition).toBeLessThan(prompt.indexOf("Output Format"));
+    });
+
+    test("推測での抽出を許す指示をせず、出力形式で二文構成を求めない（issue #224）", async () => {
+      // 前提: 設定した指針には「二文構成」の語が含まれないため、プロンプトに現れればコード側の記述である
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "tweet", sourceOriginId: 取り込みID },
+      } as never);
+
+      const prompt = getSentPrompt();
+      expect(prompt).not.toContain("strongly implied");
+      expect(prompt).not.toContain("二文構成");
     });
   });
 });

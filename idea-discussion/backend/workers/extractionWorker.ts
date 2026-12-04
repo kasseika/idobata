@@ -14,6 +14,7 @@ import { type Types, isValidObjectId } from "mongoose";
 import {
   EXTRACTION_ASSISTANT_STATEMENT_RULE,
   EXTRACTION_GROUNDING_RULE,
+  IMPORT_EXTRACTION_GROUNDING_RULE,
 } from "../constants/defaultPrompts.js";
 import ChatThread from "../models/ChatThread.js";
 import ImportedItem from "../models/ImportedItem.js";
@@ -196,6 +197,10 @@ Output Format: Respond ONLY in JSON format with the following structure:
   ) {
     const { content = "" } = data;
     // Construct the prompt for single text import
+    // 入力テキストに書かれていない細部を補わないルール（IMPORT_EXTRACTION_GROUNDING_RULE、issue #224）は Rules に入れ、
+    // 管理者が編集する Guidelines より優先させる（ルールの文面でも優先を明示している）。
+    // 推測での補いを許さないため、抽出の対象は入力テキストに書かれた課題・解決策だけにし、暗に示されただけのものは抽出しない。
+    // 出力形式の例では二文構成を求めない（二文目に書ける内容がなければ一文で終えてよいとするルールと矛盾させないため）
     prompt = `
 Input Text:
 ---
@@ -215,16 +220,17 @@ ${guidelines}
 
 
 Rules:
-- Extract only problems and solutions explicitly mentioned or strongly implied in the text.
+- Extract only problems and solutions explicitly stated in the Input Text. Do not infer problems or solutions that the text does not state.
 - Ensure all generated statements are in **Japanese**.
 - If no problems or solutions are found, return an empty array for "additions".
 - **重要**: 情報が不足している場合は、無理に問題や解決策を生成しないでください。良質なstatementを作成するための十分な情報がない場合は、空の配列を返してください。不確かな推測や曖昧な表現は避け、明確に表現できる場合のみ抽出してください。
+${IMPORT_EXTRACTION_GROUNDING_RULE}
 
 Output Format: Respond ONLY in JSON format with the following structure:
 {
   "additions": [
-    { "type": "problem", "statement": "課題の説明...(課題とコメントの背景の二文構成で記述する)" },
-    { "type": "solution", "statement": "具体的な解決策...(解決策とコメントの背景の二文構成で記述する)" }
+    { "type": "problem", "statement": "課題の説明..." },
+    { "type": "solution", "statement": "具体的な解決策..." }
   ]
 }
 `;
