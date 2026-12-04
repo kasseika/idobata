@@ -17,5 +17,18 @@ jobs:
           # 本番イメージ（node:22-alpine）と同じメジャーで検査する
           node-version: 22
       - run: npm ci
+      # frontend・admin の本番イメージ（Dockerfile.prod）は、ルートではなく各ディレクトリの
+      # package-lock.json だけで npm ci する。ルートの npm ci ではこの lock のずれを検出できないため、
+      # Dockerfile.prod と同じく package.json と package-lock.json だけを別ディレクトリに置いて検査する
+      - name: frontend・admin 単体の package-lock.json が package.json と一致するか検査する
+        run: |
+          for dir in frontend admin; do
+            tmp="$(mktemp -d)"
+            cp "$dir/package.json" "$dir/package-lock.json" "$tmp/"
+            if ! (cd "$tmp" && npm ci --dry-run --ignore-scripts --no-audit --no-fund); then
+              echo "::error file=$dir/package-lock.json::$dir/package-lock.json が $dir/package.json と一致しません。$dir の package.json と package-lock.json を別ディレクトリにコピーして npm install --package-lock-only を実行し、更新した lock をコミットしてください"
+              exit 1
+            fi
+          done
       - name: check
         run: npm run check
