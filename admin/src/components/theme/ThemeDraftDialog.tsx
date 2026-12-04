@@ -172,7 +172,7 @@ const ThemeDraftDialog: FC<ThemeDraftDialogProps> = ({
 
         {state.kind === "failed" && (
           <p
-            className="bg-destructive/20 text-destructive-foreground p-3 rounded text-sm"
+            className="rounded border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
             role="alert"
           >
             {state.message}
