@@ -3,14 +3,17 @@
  *
  * 目的: パイプライン設定（管理画面で編集できる指針）が LLM に渡るメッセージに含まれ、
  *       会話履歴・既存項目・入力テキスト・出力形式はコード側で埋め込まれ続けることを検証する。
- *       チャット抽出では、AI の発言にだけある内容を参加者の意見として書かないルール（issue #209）が、
- *       指針の設定に関わらず渡ることも検証する。
+ *       チャット抽出では、AI の発言にだけある内容を参加者の意見として書かないルール（issue #209）と、
+ *       参加者が述べていない細部を補わないルール（issue #219）が、指針の設定に関わらず渡ることも検証する。
  * 注意: DB・LLM・リンキング・Socket はモックしている。
  */
 
 import mongoose from "mongoose";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { EXTRACTION_ASSISTANT_STATEMENT_RULE } from "../constants/defaultPrompts.js";
+import {
+  EXTRACTION_ASSISTANT_STATEMENT_RULE,
+  EXTRACTION_GROUNDING_RULE,
+} from "../constants/defaultPrompts.js";
 
 vi.mock("../models/ChatThread.js", () => ({
   default: { findById: vi.fn(), updateOne: vi.fn() },
@@ -151,6 +154,22 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
       expect(rulePosition).toBeLessThan(prompt.indexOf("Output Format"));
     });
 
+    test("参加者が述べていない細部を補わないルールが、指針の設定に関わらず Rules の中で渡る（issue #219）", async () => {
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "chat", sourceOriginId: スレッドID },
+      } as never);
+
+      const prompt = getSentPrompt();
+      const rulePosition = prompt.indexOf(EXTRACTION_GROUNDING_RULE);
+      expect(rulePosition).toBeGreaterThan(prompt.indexOf("Rules:"));
+      expect(rulePosition).toBeLessThan(prompt.indexOf("Output Format"));
+    });
+
     test("指針が空のときは暗黙のフォールバックをせず、LLM を呼ばない", async () => {
       vi.mocked(resolveStageConfig).mockResolvedValue({
         model: "テスト用モデル",
@@ -210,6 +229,19 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
       expect(getSentPrompt()).not.toContain(
         EXTRACTION_ASSISTANT_STATEMENT_RULE
       );
+    });
+
+    test("細部を補わないルール（チャット抽出用、issue #219）は渡さない", async () => {
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "tweet", sourceOriginId: 取り込みID },
+      } as never);
+
+      expect(getSentPrompt()).not.toContain(EXTRACTION_GROUNDING_RULE);
     });
   });
 });
