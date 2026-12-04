@@ -21,6 +21,7 @@ import type {
   Theme,
   ThemeDocument,
   ThemeDocumentList,
+  ThemeDraft,
   ThemeImportStats,
   UpdateSiteConfigPayload,
   UpdateSystemConfigPayload,
@@ -127,6 +128,34 @@ export class ApiClient {
     return this.request<Theme>("/themes", {
       method: "POST",
       body: JSON.stringify(theme),
+    });
+  }
+
+  /**
+   * 仮のタイトル（「無題のテーマ」）で下書きのテーマを作る（issue #201）
+   *
+   * 「資料から作る」で、参考資料を添付する前にテーマIDを得るために使う。
+   * 同じタイトルのテーマがあれば、サーバーが番号を付ける（「無題のテーマ 2」など）。
+   */
+  async createUntitledTheme(): Promise<ApiResult<Theme>> {
+    return this.request<Theme>("/themes/untitled", { method: "POST" });
+  }
+
+  /**
+   * テーマの参考資料から、タイトル・説明・タグの下書きを AI に作らせる（issue #201）
+   *
+   * 注意: 下書きは保存されない。下書きのテーマで、参考資料が1つ以上あるときだけ作れる。
+   *
+   * @param themeId - 下書きを作るテーマのID
+   * @param purpose - 参加者に聞きたいこと（任意。空文字なら書いていない扱い）
+   */
+  async generateThemeDraft(
+    themeId: string,
+    purpose: string
+  ): Promise<ApiResult<ThemeDraft>> {
+    return this.request<ThemeDraft>(`/themes/${themeId}/draft`, {
+      method: "POST",
+      body: JSON.stringify({ purpose }),
     });
   }
 
