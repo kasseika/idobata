@@ -1,12 +1,14 @@
 /**
- * 参考資料からテーマ設定の下書きを作るAPIのテスト（issue #201）
+ * テーマの新規作成と、テーマ設定の下書きを AI に作らせるAPIのテスト（issue #201, #241）
  *
- * 目的: 「資料から作る」流れで使う2つのAPIの振る舞いを、HTTP の応答として検証する。
+ * 目的: 2つのAPIの振る舞いを、HTTP の応答として検証する。
  *       - POST /api/themes/untitled: 仮のタイトル「無題のテーマ」で draft のテーマを作る。
  *         同じタイトルのテーマがあれば「無題のテーマ 2」「無題のテーマ 3」…と、空いている一番小さい番号を付ける
- *       - POST /api/themes/:themeId/draft: テーマの参考資料（と、任意の「何を聞きたいか」）から、
- *         タイトル・説明・タグの下書きを AI に作らせて返す。テーマは保存しない
- *         - draft のテーマだけで使える。参考資料がなければ作れない
+ *       - POST /api/themes/:themeId/draft: フォームに入力中のタイトル・説明・タグ、テーマの参考資料（あれば）、
+ *         任意の「参加者に聞きたいこと」から、タイトル・説明・タグの下書きを AI に作らせて返す。テーマは保存しない
+ *         - どのステータスのテーマでも使える
+ *         - 参考資料・説明・「参加者に聞きたいこと」のどれもないときは作らない（材料なしで想像で書かせないため）
+ *         - 仮のタイトル（「無題のテーマ」）は、材料として AI に渡さない
  *         - AI の出力の形が違う・呼び出しに失敗したときは 502 を返す（壊れた下書きを返さない）
  *       - どちらも管理者（admin）だけが使える
  * 前提: 実際のルーターとコントローラーを使い、Mongoose のモデルと LLM の呼び出しをモックする。
@@ -144,11 +146,15 @@ const validDraftOutput = {
   tags: ["働き方", "在宅勤務"],
 };
 
+/** 作った直後のテーマのフォームの内容（仮のタイトルだけ） */
+const untitledCurrent = { title: "無題のテーマ", description: "", tags: [] };
+
+/** 下書きを頼む。フォームの内容（current）を指定しなければ、作った直後の内容を送る */
 const postDraft = (body: Record<string, unknown> = {}, themeId?: string) =>
   request(createApp())
     .post(`/api/themes/${themeId ?? fixtures.themeId}/draft`)
     .set("Authorization", adminAuth)
-    .send(body);
+    .send({ current: untitledCurrent, ...body });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -229,7 +235,7 @@ describe("POST /api/themes/untitled（仮のタイトルでテーマを作る）
   });
 });
 
-describe("POST /api/themes/:themeId/draft（参考資料から下書きを作る）", () => {
+describe("POST /api/themes/:themeId/draft（テーマの情報から下書きを作る）", () => {
   beforeEach(() => {
     givenTheme("無題のテーマ", "draft", fixtures.themeId);
   });
@@ -345,22 +351,108 @@ describe("POST /api/themes/:themeId/draft（参考資料から下書きを作る
     expect(res.status).toBe(502);
   });
 
-  test("参考資料がないテーマでは 409 を返し、AI を呼ばない", async () => {
-    const res = await postDraft();
+  test("フォームに入力中のタイトル・説明・タグを AI に渡す", async () => {
+    vi.mocked(callLLM).mockResolvedValue(validDraftOutput);
+
+    const res = await postDraft({
+      current: {
+        title: "在宅勤務の見直し",
+        description: "在宅勤務の日数について意見を集めます。",
+        tags: ["人事", "働き方"],
+      },
+    });
+
+    expect(res.status).toBe(200);
+    const [messages] = vi.mocked(callLLM).mock.calls[0];
+    const allContent = messages.map((m) => m.content).join("\n");
+    expect(allContent).toContain("在宅勤務の見直し");
+    expect(allContent).toContain("在宅勤務の日数について意見を集めます。");
+    expect(allContent).toContain("人事");
+    expect(allContent).toContain("働き方");
+  });
+
+  test.each(["無題のテーマ", "無題のテーマ 3"])(
+    "仮のタイトル「%s」は、材料として AI に渡さない",
+    async (title) => {
+      vi.mocked(callLLM).mockResolvedValue(validDraftOutput);
+
+      await postDraft({
+        current: {
+          title,
+          description: "在宅勤務について話し合います。",
+          tags: [],
+        },
+      });
+
+      const [messages] = vi.mocked(callLLM).mock.calls[0];
+      const allContent = messages.map((m) => m.content).join("\n");
+      expect(allContent).not.toContain(title);
+    }
+  );
+
+  test("参考資料がなくても、説明があれば下書きを作れる", async () => {
+    vi.mocked(callLLM).mockResolvedValue(validDraftOutput);
+
+    const res = await postDraft({
+      current: {
+        title: "無題のテーマ",
+        description: "在宅勤務の日数について意見を集めます。",
+        tags: [],
+      },
+    });
+
+    expect(res.status).toBe(200);
+  });
+
+  test("参考資料がなくても、「参加者に聞きたいこと」があれば下書きを作れる", async () => {
+    vi.mocked(callLLM).mockResolvedValue(validDraftOutput);
+
+    const res = await postDraft({
+      purpose: "在宅勤務の日数の上限を変えるべきか聞きたい",
+    });
+
+    expect(res.status).toBe(200);
+  });
+
+  test("参考資料・説明・「参加者に聞きたいこと」のどれもないときは 409 を返し、AI を呼ばない", async () => {
+    // 前提: タイトルとタグはあるが、空白だけの説明と「参加者に聞きたいこと」しかない
+    const res = await postDraft({
+      current: { title: "在宅勤務の見直し", description: "  ", tags: ["人事"] },
+      purpose: " ",
+    });
 
     expect(res.status).toBe(409);
+    expect(res.body.message).toEqual(expect.any(String));
     expect(callLLM).not.toHaveBeenCalled();
   });
 
   test.each(["active", "closed", "archived"])(
-    "ステータスが %s のテーマでは 409 を返し、AI を呼ばない",
+    "ステータスが %s のテーマでも下書きを作れる",
     async (status) => {
       givenTheme("在宅勤務の制度の見直し", status, fixtures.themeId);
       givenDocument("就業規則.md", "在宅勤務は週2日まで認められています。", 0);
+      vi.mocked(callLLM).mockResolvedValue(validDraftOutput);
 
       const res = await postDraft();
 
-      expect(res.status).toBe(409);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(validDraftOutput);
+    }
+  );
+
+  test.each([
+    ["ない", undefined],
+    ["タイトルが文字列でない", { title: 1, description: "", tags: [] }],
+    ["説明が文字列でない", { title: "", description: null, tags: [] }],
+    ["タグが文字列の配列でない", { title: "", description: "", tags: [1] }],
+  ])(
+    "フォームの内容（current）が%s場合は 400 を返し、AI を呼ばない",
+    async (_label, current) => {
+      givenDocument("就業規則.md", "在宅勤務は週2日まで認められています。", 0);
+
+      const res = await postDraft({ current });
+
+      expect(res.status).toBe(400);
       expect(callLLM).not.toHaveBeenCalled();
     }
   );

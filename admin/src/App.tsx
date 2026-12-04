@@ -12,7 +12,6 @@ import SiteConfigEdit from "./pages/SiteConfigEdit";
 import SystemConfigEdit from "./pages/SystemConfigEdit";
 import ThemeChatThreads from "./pages/ThemeChatThreads";
 import ThemeClustering from "./pages/ThemeClustering";
-import ThemeCreate from "./pages/ThemeCreate";
 import ThemeEdit from "./pages/ThemeEdit";
 import ThemeEmbedding from "./pages/ThemeEmbedding";
 import ThemeList from "./pages/ThemeList";
@@ -41,7 +40,6 @@ const App: React.FC = () => {
                       <Routes>
                         <Route path="/" element={<Dashboard />} />
                         <Route path="/themes" element={<ThemeList />} />
-                        <Route path="/themes/new" element={<ThemeCreate />} />
                         <Route
                           path="/themes/:themeId"
                           element={<ThemeEdit />}

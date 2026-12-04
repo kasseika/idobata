@@ -1,17 +1,14 @@
 /**
- * テーマの作成・編集フォーム
+ * テーマの編集フォーム
  *
  * 「基本情報」（タイトル・説明・タグ）と「公開設定」（ステータス・最小寄与人数）を区分に分けて表示し、
- * 画面下に固定した保存バーの「作成」「更新」ボタンでまとめて保存する。
- * 新規作成では「AIパイプライン」（ステージ別のモデルとプロンプト）の区分も表示し、テーマと一緒に作成する。
- * 保存に成功すると、編集ではテーマ一覧へ戻り、新規作成では作成したテーマの編集画面の「設定」タブを開く。
- * 新規作成では「参考資料（任意）」の区分で資料を選べる。作成時には送らず、設定タブへ引き渡す（issue #236）。
- * 参考資料の API はテーマIDを必要とするため、添付は設定タブの参考資料パネルが行う。
- * 意見募集中のテーマへの添付には変更理由が要るため、資料を選べるのは下書きで作成するときだけとする。
- * 下書きのテーマの編集では「AIで下書きを作る」で、参考資料からタイトル・説明・タグの下書きを作れる（issue #201）。
+ * 画面下に固定した保存バーの「更新」ボタンでまとめて保存する。保存に成功すると、テーマ一覧へ戻る。
+ * 「AIで下書きを作る」で、入力中のタイトル・説明・タグ、参考資料、「参加者に聞きたいこと」から、
+ * タイトル・説明・タグの下書きを作れる（issue #201, #241）。どのステータスのテーマでも使える。
  * 下書きは今の内容と並べて確認してからフォームに反映する。反映しても保存はせず、「更新」で保存する。
  *
- * 注意: 編集ではAIパイプラインを扱わない。テーマ編集ページの「AIパイプライン」タブで別に保存するため、
+ * 注意: テーマの新規作成は、テーマ一覧の「新規テーマ作成」が仮のタイトルのテーマを作って、このフォームを開く（issue #241）。
+ *       AIパイプラインは扱わない。テーマ編集ページの「AIパイプライン」タブで別に保存するため、
  *       更新のときにパイプライン設定を送ると、タブで保存した新しい設定を古い値で上書きしてしまう。
  *       最小寄与人数は、保存済みのステータスが下書きの間だけ編集できる。
  */
@@ -22,7 +19,6 @@ import { useNavigate } from "react-router-dom";
 import { apiClient } from "../../services/api/apiClient";
 import { ApiErrorType } from "../../services/api/apiError";
 import type {
-  CreateThemePayload,
   Theme,
   ThemeStatus,
   UpdateThemePayload,
@@ -32,14 +28,7 @@ import { THEME_STATUS_LABELS } from "../../utils/themeStatus";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import MinContributorsField from "./MinContributorsField";
-import PendingThemeDocumentsField from "./PendingThemeDocumentsField";
-import PipelineConfigEditor from "./PipelineConfigEditor";
 import ThemeDraftDialog from "./ThemeDraftDialog";
-import {
-  describeThemeDocumentProblems,
-  toPendingThemeDocumentsState,
-} from "./pendingThemeDocuments";
-import { usePipelineConfig } from "./usePipelineConfig";
 
 /** 保存済みのステータスから遷移できる次のステータス */
 const ALLOWED_NEXT_STATUSES: Record<ThemeStatus, ThemeStatus[]> = {
@@ -87,31 +76,22 @@ const FormSection: FC<FormSectionProps> = ({
 );
 
 interface ThemeFormProps {
-  theme?: Theme;
-  isEdit?: boolean;
+  /** 編集するテーマ */
+  theme: Theme;
   /**
    * フォームの区分の後ろ、保存バーの前に置く区分（参考資料など）
    *
-   * 注意: ここに置いた区分はフォームの外にあり、「作成」「更新」では保存されない。
+   * 注意: ここに置いた区分はフォームの外にあり、「更新」では保存されない。
    *       その場で API を呼び出す区分だけを置くこと。
    */
   afterSections?: ReactNode;
-  /** 保存中かどうかが変わったときに呼ぶ（新規作成画面が、保存中に作り方を切り替えられないようにするため） */
-  onSubmittingChange?: (isSubmitting: boolean) => void;
 }
 
-const ThemeForm: FC<ThemeFormProps> = ({
-  theme,
-  isEdit = false,
-  afterSections,
-  onSubmittingChange,
-}) => {
+const ThemeForm: FC<ThemeFormProps> = ({ theme, afterSections }) => {
   const navigate = useNavigate();
   // 保存バーのボタンはフォームの外にあるため、form 属性でこのフォームに結び付ける
   const formId = useId();
-  const [formData, setFormData] = useState<
-    CreateThemePayload | UpdateThemePayload
-  >({
+  const [formData, setFormData] = useState<UpdateThemePayload>({
     title: "",
     description: "",
     status: "draft",
@@ -120,36 +100,24 @@ const ThemeForm: FC<ThemeFormProps> = ({
     embeddingModel: undefined,
   });
   // 保存済みステータス（未保存の formData.status と分離して管理）
-  const [savedStatus, setSavedStatus] = useState<ThemeStatus>(
-    theme?.status ?? "draft"
-  );
+  const [savedStatus, setSavedStatus] = useState<ThemeStatus>(theme.status);
   const [tagInput, setTagInput] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  // 新規作成で選んだ参考資料。作成時には送らず、作成後の設定タブへ引き渡す（issue #236）
-  const [documentFiles, setDocumentFiles] = useState<File[]>([]);
   // 「AIで下書きを作る」のダイアログを開いているか（issue #201）
   const [isDraftDialogOpen, setIsDraftDialogOpen] = useState(false);
-  // AIパイプラインは新規作成のときだけ扱う。編集では既定値も読み込まない
-  const pipeline = usePipelineConfig(undefined, { enabled: !isEdit });
 
   useEffect(() => {
-    onSubmittingChange?.(isSubmitting);
-  }, [isSubmitting, onSubmittingChange]);
-
-  useEffect(() => {
-    if (isEdit && theme) {
-      setFormData({
-        title: theme.title,
-        description: theme.description || "",
-        status: theme.status || "draft",
-        tags: theme.tags || [],
-        minContributors: theme.minContributors ?? null,
-        embeddingModel: theme.embeddingModel,
-      });
-      setSavedStatus(theme.status ?? "draft");
-    }
-  }, [isEdit, theme]);
+    setFormData({
+      title: theme.title,
+      description: theme.description || "",
+      status: theme.status || "draft",
+      tags: theme.tags || [],
+      minContributors: theme.minContributors ?? null,
+      embeddingModel: theme.embeddingModel,
+    });
+    setSavedStatus(theme.status ?? "draft");
+  }, [theme]);
 
   const handleChange = (
     e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -228,16 +196,6 @@ const ThemeForm: FC<ThemeFormProps> = ({
       newErrors.minContributors = "最小寄与人数が不正です";
     }
 
-    // テーマだけ作られて資料の添付が失敗するのを防ぐため、添付できない資料があれば作成を止める
-    const documentProblems = describeThemeDocumentProblems(documentFiles);
-    if (documentProblems !== null) {
-      newErrors.documentFiles = documentProblems;
-    } else if (documentFiles.length > 0 && formData.status !== "draft") {
-      // 意見募集中のテーマへの添付には変更理由が要るため、資料を一緒に添付できるのは下書きだけとする
-      newErrors.documentFiles =
-        "参考資料を一緒に添付できるのは、下書きで作成するときだけです。資料を外すか、ステータスを下書きにしてください。";
-    }
-
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -251,34 +209,12 @@ const ThemeForm: FC<ThemeFormProps> = ({
 
     setIsSubmitting(true);
 
-    // 編集ではパイプライン設定を送らない（ファイル冒頭の注意を参照）
-    const result =
-      isEdit && theme
-        ? await apiClient.updateTheme(theme._id, formData)
-        : await apiClient.createTheme({
-            // validate() で title の存在確認済み。?? "" で型安全にマッピングする
-            title: formData.title ?? "",
-            description: formData.description,
-            status: formData.status,
-            customPrompt: formData.customPrompt,
-            tags: formData.tags,
-            // デフォルト値と同一の項目を除外して正規化する
-            pipelineConfig: pipeline.toPayload(),
-            minContributors: formData.minContributors,
-            embeddingModel: formData.embeddingModel,
-          });
+    // パイプライン設定は送らない（ファイル冒頭の注意を参照）
+    const result = await apiClient.updateTheme(theme._id, formData);
 
     result.match(
-      (savedTheme) => {
-        if (isEdit) {
-          navigate("/themes");
-          return;
-        }
-        // 新規作成では、作成したテーマの設定タブを開き、選んだ参考資料を引き渡す。
-        // 参考資料の API はテーマIDを必要とするため、添付は設定タブの参考資料パネルが行う
-        navigate(`/themes/${savedTheme._id}?tab=settings`, {
-          state: toPendingThemeDocumentsState(documentFiles),
-        });
+      () => {
+        navigate("/themes");
       },
       (error) => {
         console.error("Form submission error:", error);
@@ -304,21 +240,18 @@ const ThemeForm: FC<ThemeFormProps> = ({
         )}
 
         <FormSection title="基本情報">
-          {/* 下書きのテーマの編集だけで、参考資料から下書きを作れる（保存済みステータスで判定する） */}
-          {isEdit && theme && savedStatus === "draft" && (
-            <div className="mb-4 flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setIsDraftDialogOpen(true)}
-              >
-                AIで下書きを作る
-              </Button>
-              <p className="text-muted-foreground text-sm">
-                下の「参考資料」に添付した資料から、タイトル・説明・タグの下書きを作ります。
-              </p>
-            </div>
-          )}
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsDraftDialogOpen(true)}
+            >
+              AIで下書きを作る
+            </Button>
+            <p className="text-muted-foreground text-sm">
+              入力中のタイトル・説明・タグと、下の「参考資料」をもとに、タイトル・説明・タグの下書きを提案します。
+            </p>
+          </div>
           <div className="mb-4">
             <label
               htmlFor="title"
@@ -454,39 +387,14 @@ const ThemeForm: FC<ThemeFormProps> = ({
             isLocked={savedStatus !== "draft"}
           />
         </FormSection>
-
-        {!isEdit && (
-          <FormSection
-            title="参考資料（任意）"
-            description="ここでは資料を選ぶだけです。テーマを作成すると設定タブが開き、選んだ資料を自動で添付します。資料から文字を取り出した後、ソースガイドの生成が始まります。下書きで作成するときだけ選べます。"
-          >
-            <PendingThemeDocumentsField
-              files={documentFiles}
-              onFilesChange={(files) => {
-                setDocumentFiles(files);
-                setErrors((prev) => ({ ...prev, documentFiles: "" }));
-              }}
-              error={errors.documentFiles}
-            />
-          </FormSection>
-        )}
-
-        {!isEdit && (
-          <FormSection
-            title="AIパイプライン"
-            description="各AIステージで使用するモデルとプロンプトをテーマ単位でカスタマイズできます。デフォルト値が入力済みなので、変えたい箇所だけ編集してください。作成後もテーマ編集の「AIパイプライン」タブで変更できます。"
-          >
-            {/* 新規作成のテーマは下書きのため、常に編集できる */}
-            <PipelineConfigEditor pipeline={pipeline} isLocked={false} />
-          </FormSection>
-        )}
       </form>
 
       {afterSections}
 
-      {isDraftDialogOpen && theme && (
+      {isDraftDialogOpen && (
         <ThemeDraftDialog
           themeId={theme._id}
+          savedStatus={savedStatus}
           current={{
             title: formData.title ?? "",
             description: formData.description ?? "",
@@ -508,11 +416,9 @@ const ThemeForm: FC<ThemeFormProps> = ({
 
       {/* 保存バー。区分が縦に長くても押せるよう、画面下に固定する */}
       <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t bg-background py-3">
-        {isEdit && (
-          <p className="mr-auto text-sm text-muted-foreground">
-            「更新」で保存されるのは、基本情報と公開設定です。
-          </p>
-        )}
+        <p className="mr-auto text-sm text-muted-foreground">
+          「更新」で保存されるのは、基本情報と公開設定です。
+        </p>
         <Button
           type="button"
           variant="secondary"
@@ -521,7 +427,7 @@ const ThemeForm: FC<ThemeFormProps> = ({
           キャンセル
         </Button>
         <Button type="submit" form={formId} disabled={isSubmitting}>
-          {isSubmitting ? "送信中..." : isEdit ? "更新" : "作成"}
+          {isSubmitting ? "送信中..." : "更新"}
         </Button>
       </div>
     </div>

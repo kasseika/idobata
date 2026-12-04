@@ -1,17 +1,20 @@
 /**
- * 参考資料からテーマ設定の下書きを AI に作らせるダイアログ（issue #201）
+ * テーマの情報からテーマ設定の下書きを AI に作らせるダイアログ（issue #201, #241）
  *
+ * 材料: フォームに入力中のタイトル・説明・タグ、テーマの参考資料、「参加者に聞きたいこと」。
  * 流れ: 管理者が「参加者に聞きたいこと」（任意）を書き、「下書きを作る」を押す。
  *       AI の下書きが届いたら、タイトル・説明・タグごとに「今の内容」と「AIの下書き」を並べて表示する。
  *       「反映する」でフォームの内容を下書きで置き換え、「反映しない」でフォームを変えずに閉じる。
  * 注意: - 下書きは保存しない。反映した後、管理者がフォームの「更新」で保存する
  *       - 「参加者に聞きたいこと」は保存しない。ダイアログを開くたびに書き、内容を変えて作り直せる
  *       - 「今の内容」は保存済みの値ではなく、フォームに入力中の値である
+ *       - 意見募集中のテーマでは、説明を変えるとチャットAIの振る舞いも変わることを示す
+ *         （説明はチャットのプロンプトの {{theme_description}} に入るため）
  */
 import { useId, useState } from "react";
 import type { FC } from "react";
 import { apiClient } from "../../services/api/apiClient";
-import type { ThemeDraft } from "../../services/api/types";
+import type { ThemeDraft, ThemeStatus } from "../../services/api/types";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -42,6 +45,8 @@ type DraftState =
 interface ThemeDraftDialogProps {
   /** 下書きを作るテーマのID */
   themeId: string;
+  /** テーマの保存済みのステータス */
+  savedStatus: ThemeStatus;
   /** フォームに入力中の今の内容 */
   current: ThemeDraft;
   /** 「反映する」を押したときに、下書きを渡して呼ぶ */
@@ -86,6 +91,7 @@ const ComparisonRow: FC<ComparisonRowProps> = ({
 
 const ThemeDraftDialog: FC<ThemeDraftDialogProps> = ({
   themeId,
+  savedStatus,
   current,
   onApply,
   onClose,
@@ -98,7 +104,10 @@ const ThemeDraftDialog: FC<ThemeDraftDialogProps> = ({
   /** 書いた「参加者に聞きたいこと」を添えて、下書きを作らせる */
   const handleGenerate = async () => {
     setState({ kind: "generating" });
-    const result = await apiClient.generateThemeDraft(themeId, purpose);
+    const result = await apiClient.generateThemeDraft(themeId, {
+      current,
+      purpose,
+    });
     result.match(
       (draft) => setState({ kind: "ready", draft }),
       (error) => {
@@ -120,9 +129,15 @@ const ThemeDraftDialog: FC<ThemeDraftDialogProps> = ({
         <DialogHeader>
           <DialogTitle>AIで下書きを作る</DialogTitle>
           <DialogDescription>
-            添付した参考資料から、タイトル・説明・タグの下書きを作ります。下書きは今の内容と並べて確認してから反映できます。反映しても保存はされません。
+            入力中のタイトル・説明・タグと参考資料をもとに、タイトル・説明・タグの下書きを提案します。下書きは今の内容と並べて確認してから反映できます。反映しても保存はされません。
           </DialogDescription>
         </DialogHeader>
+
+        {savedStatus === "active" && (
+          <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
+            意見募集中のテーマです。説明を変えて保存すると、参加者と対話するAIの振る舞いも変わります。
+          </p>
+        )}
 
         <div>
           <label
@@ -142,7 +157,7 @@ const ThemeDraftDialog: FC<ThemeDraftDialogProps> = ({
             className="w-full px-3 py-2 border border-input rounded focus:outline-none focus:ring-2 focus:ring-ring"
           />
           <p className="text-muted-foreground text-sm mt-1">
-            資料には背景が書かれていても、意見募集の目的は書かれていないことがあります。書いておくと、下書きの手がかりになります。この内容は保存されません。
+            資料には背景が書かれていても、意見募集の目的は書かれていないことがあります。書いておくと、下書きの手がかりになります。参考資料も説明もないときは、ここに書いた内容が材料になります。この内容は保存されません。
           </p>
           <div className="mt-3">
             <Button
@@ -157,7 +172,7 @@ const ThemeDraftDialog: FC<ThemeDraftDialogProps> = ({
 
         {state.kind === "failed" && (
           <p
-            className="bg-destructive/20 text-destructive-foreground p-3 rounded text-sm"
+            className="rounded border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
             role="alert"
           >
             {state.message}
