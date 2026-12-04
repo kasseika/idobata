@@ -144,7 +144,11 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
         data: { sourceType: "chat", sourceOriginId: スレッドID },
       } as never);
 
-      expect(getSentPrompt()).toContain(EXTRACTION_ASSISTANT_STATEMENT_RULE);
+      // ルールとして扱われるよう、「Rules:」の中（出力形式の指定より前）に置かれる
+      const prompt = getSentPrompt();
+      const rulePosition = prompt.indexOf(EXTRACTION_ASSISTANT_STATEMENT_RULE);
+      expect(rulePosition).toBeGreaterThan(prompt.indexOf("Rules:"));
+      expect(rulePosition).toBeLessThan(prompt.indexOf("Output Format"));
     });
 
     test("指針が空のときは暗黙のフォールバックをせず、LLM を呼ばない", async () => {
@@ -191,6 +195,21 @@ describe("processExtraction: 設定したプロンプトの利用", () => {
       expect(prompt).toContain("バス停に屋根がなく");
       expect(prompt).toContain("Output Format");
       expect(prompt).toContain('"additions"');
+    });
+
+    test("会話ではないため、AI の発言の扱いのルールは渡さない（issue #209）", async () => {
+      vi.mocked(resolveStageConfig).mockResolvedValue({
+        model: "テスト用モデル",
+        prompt: 設定した指針,
+      });
+
+      await processExtraction({
+        data: { sourceType: "tweet", sourceOriginId: 取り込みID },
+      } as never);
+
+      expect(getSentPrompt()).not.toContain(
+        EXTRACTION_ASSISTANT_STATEMENT_RULE
+      );
     });
   });
 });

@@ -127,6 +127,8 @@ function buildExtractionPrompt(
         : "None";
 
     // Construct the prompt for chat
+    // AI の発言の扱いのルール（EXTRACTION_ASSISTANT_STATEMENT_RULE、issue #209）は Rules に入れ、
+    // 管理者が編集する Guidelines より優先させる（ルールの文面でも優先を明示している）
     prompt = `
 Conversation History:
 ---
