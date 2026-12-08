@@ -7,12 +7,18 @@
  *         （iframe の高さが固定のままだと、はみ出した部分が印刷されないため）
  *       - 中身の高さは、印刷用紙に収まる幅（640px）で測ること
  *         （画面の幅で測ると、用紙の幅で折り返しが増えたぶん末尾が切れるため）
+ *       - 印刷中だけ、ページのタイトル（PDFの既定のファイル名になる）を「設問_レポート名」にすること
+ *       - 印刷中だけ、イラスト要約の背景色も印刷させること
+ *         （印刷画面で「背景のグラフィック」がオフだと、濃い背景に白い文字の見出しが読めなくなるため）
  *       - 印刷しないカードの iframe は調べないこと
  *         （iframe 内のリンクで別のサイトへ移ると文書を読めなくなり、ほかのレポートまで印刷できなくなるため）
  * 前提: jsdom には印刷も描画もないため、window.print をモックし、iframe の中身の高さは値を差し込む。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { printReport } from "./printReport";
+
+/** 印刷するレポートの設問（PDFのファイル名に使う） */
+const SUBJECT = "会議の時間";
 
 describe("printReport", () => {
   let printSpy: ReturnType<typeof vi.fn>;
@@ -27,6 +33,7 @@ describe("printReport", () => {
   });
 
   afterEach(() => {
+    document.title = "";
     section.remove();
     delete document.body.dataset.printTarget;
     vi.unstubAllGlobals();
@@ -60,7 +67,7 @@ describe("printReport", () => {
       targetWhilePrinting = document.body.dataset.printTarget;
     });
 
-    printReport("debate");
+    printReport("debate", SUBJECT);
 
     expect(printSpy).toHaveBeenCalledTimes(1);
     expect(targetWhilePrinting).toBe("debate");
@@ -69,6 +76,34 @@ describe("printReport", () => {
 
     window.dispatchEvent(new Event("afterprint"));
     expect(document.body.dataset.printTarget).toBeUndefined();
+  });
+
+  it("印刷中だけ、ページのタイトルを「設問_レポート名」にすること", () => {
+    // 前提: ページのタイトルはサイト名になっている
+    document.title = "みんなの政策フォーラム";
+    const titlesWhilePrinting: string[] = [];
+    printSpy.mockImplementation(() => {
+      titlesWhilePrinting.push(document.title);
+    });
+
+    printReport("debate", SUBJECT);
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.title).toBe("みんなの政策フォーラム");
+
+    printReport("opinion", SUBJECT);
+    window.dispatchEvent(new Event("afterprint"));
+    printReport("illustration", SUBJECT);
+    window.dispatchEvent(new Event("afterprint"));
+    printReport("all", SUBJECT);
+    window.dispatchEvent(new Event("afterprint"));
+
+    expect(titlesWhilePrinting).toEqual([
+      "会議の時間_論点まとめ",
+      "会議の時間_意見まとめ",
+      "会議の時間_イラスト要約",
+      "会議の時間_生成されたレポート",
+    ]);
+    expect(document.title).toBe("みんなの政策フォーラム");
   });
 
   it("印刷中だけ、イラスト要約の iframe の高さを中身に合わせること", () => {
@@ -82,13 +117,74 @@ describe("printReport", () => {
       };
     });
 
-    printReport("illustration");
+    printReport("illustration", SUBJECT);
 
     expect(sizeWhilePrinting).toEqual({ width: "640px", height: "4000px" });
 
     window.dispatchEvent(new Event("afterprint"));
     expect(iframe.style.width).toBe("100%");
     expect(iframe.style.height).toBe("100%");
+  });
+
+  it("印刷中だけ、イラスト要約の背景色も印刷させること", () => {
+    const iframe = appendIframe(() => 3000);
+    const contentDocument = iframe.contentDocument;
+    if (!contentDocument) throw new Error("iframe の文書を取得できません");
+    const printColorAdjustOf = (element: Element) =>
+      getComputedStyle(element).getPropertyValue("print-color-adjust");
+    const target = contentDocument.createElement("h1");
+    target.textContent = "本音の対話を自然に生み出すには？";
+    contentDocument.body.appendChild(target);
+    let adjustWhilePrinting = "";
+    printSpy.mockImplementation(() => {
+      adjustWhilePrinting = printColorAdjustOf(target);
+    });
+
+    printReport("illustration", SUBJECT);
+
+    expect(adjustWhilePrinting).toBe("exact");
+    window.dispatchEvent(new Event("afterprint"));
+    expect(printColorAdjustOf(target)).not.toBe("exact");
+  });
+
+  it("イラスト要約の html に背景がなければ、印刷中だけ html を白にして body の背景を印刷させること", () => {
+    // 前提: 生成されたイラスト要約は、背景のグラデーションを body に指定している
+    // （html に背景がないと、body の背景はページ全体の背景として扱われ、要素の背景として印刷されない）
+    const iframe = appendIframe(() => 3000);
+    const contentDocument = iframe.contentDocument;
+    if (!contentDocument) throw new Error("iframe の文書を取得できません");
+    contentDocument.body.style.background = "rgb(10, 36, 99)";
+    const htmlBackground = () =>
+      getComputedStyle(contentDocument.documentElement).backgroundColor;
+    const originalBackground = htmlBackground();
+    let backgroundWhilePrinting = "";
+    printSpy.mockImplementation(() => {
+      backgroundWhilePrinting = htmlBackground();
+    });
+
+    printReport("illustration", SUBJECT);
+
+    expect(backgroundWhilePrinting).toBe("rgb(255, 255, 255)");
+    window.dispatchEvent(new Event("afterprint"));
+    expect(htmlBackground()).toBe(originalBackground);
+  });
+
+  it("イラスト要約の html に背景があれば、その背景を変えないこと", () => {
+    const iframe = appendIframe(() => 3000);
+    const contentDocument = iframe.contentDocument;
+    if (!contentDocument) throw new Error("iframe の文書を取得できません");
+    contentDocument.documentElement.style.backgroundColor = "rgb(0, 168, 232)";
+    let backgroundWhilePrinting = "";
+    printSpy.mockImplementation(() => {
+      backgroundWhilePrinting = getComputedStyle(
+        contentDocument.documentElement
+      ).backgroundColor;
+    });
+
+    printReport("illustration", SUBJECT);
+    window.dispatchEvent(new Event("afterprint"));
+
+    expect(backgroundWhilePrinting).toBe("rgb(0, 168, 232)");
   });
 
   it("イラスト要約の文書を読めなくても、ほかのレポートは印刷できること", () => {
@@ -100,7 +196,7 @@ describe("printReport", () => {
     debateSection.dataset.printSection = "debate";
     document.body.appendChild(debateSection);
 
-    printReport("debate");
+    printReport("debate", SUBJECT);
     window.dispatchEvent(new Event("afterprint"));
     debateSection.remove();
 
@@ -113,14 +209,14 @@ describe("printReport", () => {
     section.appendChild(iframe);
     Object.defineProperty(iframe, "contentDocument", { value: null });
 
-    expect(() => printReport("illustration")).toThrow();
+    expect(() => printReport("illustration", SUBJECT)).toThrow();
     expect(printSpy).not.toHaveBeenCalled();
   });
 
   it("印刷を2回続けても、印刷後の片付けが1回ずつ行われること", () => {
-    printReport("opinion");
+    printReport("opinion", SUBJECT);
     window.dispatchEvent(new Event("afterprint"));
-    printReport("all");
+    printReport("all", SUBJECT);
 
     expect(document.body.dataset.printTarget).toBe("all");
     window.dispatchEvent(new Event("afterprint"));

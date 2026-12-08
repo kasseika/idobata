@@ -8,6 +8,8 @@ interface IllustrationReportCardProps {
   downloadButtonText: string;
   /** このカードが表すレポート。ダウンロードボタンで、このレポートだけを印刷にかける */
   printSection: PrintSection;
+  /** レポートの設問（重要論点の見出しなど）。印刷したPDFの既定のファイル名に使う */
+  printSubject: string;
   children: ReactNode;
   className?: string;
   isEmpty?: boolean;
@@ -19,6 +21,7 @@ const IllustrationReportCard = ({
   title,
   downloadButtonText,
   printSection,
+  printSubject,
   children,
   className = "",
   isEmpty = false,
@@ -37,10 +40,15 @@ const IllustrationReportCard = ({
       data-print-section={printSection}
       data-print-empty={isEmpty || undefined}
     >
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-6">
+      {/* 印刷時は見出しの行を出さない。生成されたイラスト要約が自分の見出しを持ち、
+          見出しだけが前のページに残る（iframe は次のページへ送られる）のを防ぐため */}
+      <div
+        className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-6"
+        data-print-hide
+      >
         <h3 className="text-xl md:text-2xl font-bold text-gray-800">{title}</h3>
         <DownloadButton
-          onClick={() => printReport(printSection)}
+          onClick={() => printReport(printSection, printSubject)}
           disabled={isEmpty}
         >
           {downloadButtonText}

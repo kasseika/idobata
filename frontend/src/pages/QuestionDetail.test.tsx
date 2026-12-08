@@ -10,7 +10,8 @@
  *       自分の意見（isMine）のカードには「私もそう思う」等を出さず、「この意見を直す・足す」で
  *       その意見を起点に対話を始めることも検証する（issue #186）。
  *       重要論点の文への反応で、その論点を起点に対話を始めることも検証する。
- *       「すべてダウンロード」で、生成されたレポートをまとめて印刷にかけることも検証する（issue #253）。
+ *       「すべてダウンロード」で、生成されたレポートをまとめて印刷にかけることと、
+ *       印刷した資料の冒頭に載せる見出し（テーマ名と設問）を用意することも検証する（issue #253）。
  * 前提: 詳細の取得（useQuestionDetail）・テーマの取得・認証・Socket.IO・チャットの管理はモックする。
  *       参加者の userId は、チャットを作るテストでだけ設定する。
  *       レポートなど、この検証に関係しない子コンポーネントは空の部品に置き換える。
@@ -396,7 +397,7 @@ describe("QuestionDetail の「すべてダウンロード」", () => {
       button.click();
     });
 
-    expect(mocks.printReport).toHaveBeenCalledWith("all");
+    expect(mocks.printReport).toHaveBeenCalledWith("all", "会議の時間");
   });
 
   it("レポートが1つも生成されていなければ、押せないこと", () => {
@@ -409,5 +410,15 @@ describe("QuestionDetail の「すべてダウンロード」", () => {
       button.click();
     });
     expect(mocks.printReport).not.toHaveBeenCalled();
+  });
+
+  it("印刷した資料の冒頭に載せる見出しに、テーマ名と設問を書くこと", () => {
+    mocks.questionDetail = buildDetail([]);
+
+    renderAndFindDownloadAllButton();
+
+    const header = container.querySelector("[data-print-header]");
+    expect(header?.textContent).toContain("定例会議の在り方");
+    expect(header?.textContent).toContain("定例会議の時間をどう短くするか");
   });
 });

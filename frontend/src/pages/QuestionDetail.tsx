@@ -361,7 +361,7 @@ const QuestionDetail = () => {
                   </h2>
                 </div>
                 <DownloadButton
-                  onClick={() => printReport("all")}
+                  onClick={() => printReport("all", questionTitle)}
                   disabled={
                     isDebateEmpty && isOpinionEmpty && isIllustrationEmpty
                   }
@@ -371,11 +371,18 @@ const QuestionDetail = () => {
               </div>
             </div>
 
+            {/* 印刷した資料の冒頭に載せる見出し。画面には出さず、印刷するときだけ表示する（src/index.css の @media print） */}
+            <div data-print-header className="hidden">
+              <p data-print-header-theme>{themeInfo?.theme?.title}</p>
+              <h1 data-print-header-question>{questionData.question}</h1>
+            </div>
+
             {/* 論点まとめカード */}
             <ReportCard
               title="論点まとめ"
               downloadButtonText="PDFダウンロード"
               printSection="debate"
+              printSubject={questionTitle}
               isEmpty={isDebateEmpty}
               emptyDescription="多くの対話が集まると、論点をまとめたレポートが表示されるようになります。"
             >
@@ -387,6 +394,7 @@ const QuestionDetail = () => {
               title="意見まとめ"
               downloadButtonText="PDFダウンロード"
               printSection="opinion"
+              printSubject={questionTitle}
               isEmpty={isOpinionEmpty}
               emptyDescription="多くの対話が集まると、意見をまとめたレポートが表示されるようになります。"
             >
@@ -406,6 +414,7 @@ const QuestionDetail = () => {
               title="イラスト要約"
               downloadButtonText="PDFダウンロード"
               printSection="illustration"
+              printSubject={questionTitle}
               isEmpty={isIllustrationEmpty}
               emptyDescription="多くの対話が集まると、意見をまとめたイラストが表示されるようになります。"
             >
