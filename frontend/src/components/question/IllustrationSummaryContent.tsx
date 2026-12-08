@@ -19,7 +19,8 @@ const IllustrationSummaryContent = ({
       visualReport.includes("<html")
     ) {
       return (
-        <div className="w-full h-[600px] md:h-[800px]">
+        // 印刷時は高さの固定を外す（iframe の高さは printReport が中身に合わせる）
+        <div className="w-full h-[600px] md:h-[800px]" data-print-expand>
           <iframe
             srcDoc={visualReport}
             className="w-full h-full border-0 rounded-2xl"

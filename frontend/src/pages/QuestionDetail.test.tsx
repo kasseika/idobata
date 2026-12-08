@@ -10,6 +10,8 @@
  *       自分の意見（isMine）のカードには「私もそう思う」等を出さず、「この意見を直す・足す」で
  *       その意見を起点に対話を始めることも検証する（issue #186）。
  *       重要論点の文への反応で、その論点を起点に対話を始めることも検証する。
+ *       「すべてダウンロード」で、生成されたレポートをまとめて印刷にかけることと、
+ *       印刷した資料の冒頭に載せる見出し（テーマ名と設問）を用意することも検証する（issue #253）。
  * 前提: 詳細の取得（useQuestionDetail）・テーマの取得・認証・Socket.IO・チャットの管理はモックする。
  *       参加者の userId は、チャットを作るテストでだけ設定する。
  *       レポートなど、この検証に関係しない子コンポーネントは空の部品に置き換える。
@@ -27,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   newExtractionCallbacks: [] as Array<(event: unknown) => void>,
   createdChatManagers: 0,
   startFromOpinion: vi.fn(),
+  printReport: vi.fn(),
 }));
 
 vi.mock("../hooks/useQuestionDetail", () => ({
@@ -64,6 +67,7 @@ vi.mock("../services/socket/socketClient", () => ({
   },
 }));
 vi.mock("../components/chat", () => ({ FloatingChat: () => null }));
+vi.mock("../lib/printReport", () => ({ printReport: mocks.printReport }));
 vi.mock("../components/question/DebatePointsContent", () => ({
   default: () => null,
 }));
@@ -333,5 +337,88 @@ describe("QuestionDetail のほかの人の意見", () => {
       opinionStart.origin,
       opinionStart.opinionText
     );
+  });
+});
+
+describe("QuestionDetail の「すべてダウンロード」", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    mocks.userId = undefined;
+    mocks.printReport.mockReset();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({
+        matches: true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }))
+    );
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  /** ページを描画し、「すべてダウンロード」のボタンを返す */
+  function renderAndFindDownloadAllButton(): HTMLButtonElement {
+    act(() => {
+      root.render(buildPageTree());
+    });
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (element) => element.textContent?.includes("すべてダウンロード")
+    );
+    if (!button) throw new Error("「すべてダウンロード」が描画されていません");
+    return button;
+  }
+
+  it("レポートが1つでも生成されていれば、押すとすべてのレポートを印刷にかけること", () => {
+    // 前提: 論点まとめだけが生成されている
+    mocks.questionDetail = {
+      ...buildDetail([]),
+      debateData: {
+        axes: [{ title: "会議の長さ", options: [] }],
+        agreementPoints: ["結論を出すことは大事"],
+        disagreementPoints: [],
+      },
+    };
+
+    const button = renderAndFindDownloadAllButton();
+    expect(button.disabled).toBe(false);
+    act(() => {
+      button.click();
+    });
+
+    expect(mocks.printReport).toHaveBeenCalledWith("all", "会議の時間");
+  });
+
+  it("レポートが1つも生成されていなければ、押せないこと", () => {
+    mocks.questionDetail = buildDetail([]);
+
+    const button = renderAndFindDownloadAllButton();
+
+    expect(button.disabled).toBe(true);
+    act(() => {
+      button.click();
+    });
+    expect(mocks.printReport).not.toHaveBeenCalled();
+  });
+
+  it("印刷した資料の冒頭に載せる見出しに、テーマ名と設問を書くこと", () => {
+    mocks.questionDetail = buildDetail([]);
+
+    renderAndFindDownloadAllButton();
+
+    const header = container.querySelector("[data-print-header]");
+    expect(header?.textContent).toContain("定例会議の在り方");
+    expect(header?.textContent).toContain("定例会議の時間をどう短くするか");
   });
 });
