@@ -20,6 +20,7 @@ import {
   type OpinionReaction,
   readPendingOpinionStart,
 } from "../lib/opinionReaction";
+import { printReport } from "../lib/printReport";
 import { QuestionChatManager } from "../services/chatManagers/QuestionChatManager";
 import { type MessageType, SystemNotification } from "../types";
 
@@ -172,6 +173,13 @@ const QuestionDetail = () => {
     };
 
     // This is now handled by the separate useEffect above
+
+    // 生成されたレポートが未生成（空の状態）かどうか。空のレポートはダウンロードできない
+    const isDebateEmpty = !questionDetail.debateData;
+    const isOpinionEmpty =
+      !questionDetail.reportExample ||
+      questionDetail.reportExample.issues?.length === 0;
+    const isIllustrationEmpty = !questionDetail.visualReport;
 
     const breadcrumbItems = [
       { label: "テーマ一覧", href: "/themes" },
@@ -352,7 +360,14 @@ const QuestionDetail = () => {
                     生成されたレポート
                   </h2>
                 </div>
-                <DownloadButton>すべてダウンロード</DownloadButton>
+                <DownloadButton
+                  onClick={() => printReport("all")}
+                  disabled={
+                    isDebateEmpty && isOpinionEmpty && isIllustrationEmpty
+                  }
+                >
+                  すべてダウンロード
+                </DownloadButton>
               </div>
             </div>
 
@@ -360,7 +375,8 @@ const QuestionDetail = () => {
             <ReportCard
               title="論点まとめ"
               downloadButtonText="PDFダウンロード"
-              isEmpty={!questionDetail?.debateData}
+              printSection="debate"
+              isEmpty={isDebateEmpty}
               emptyDescription="多くの対話が集まると、論点をまとめたレポートが表示されるようになります。"
             >
               <DebatePointsContent debateData={questionDetail?.debateData} />
@@ -370,10 +386,8 @@ const QuestionDetail = () => {
             <ReportCard
               title="意見まとめ"
               downloadButtonText="PDFダウンロード"
-              isEmpty={
-                !questionDetail?.reportExample ||
-                questionDetail?.reportExample?.issues?.length === 0
-              }
+              printSection="opinion"
+              isEmpty={isOpinionEmpty}
               emptyDescription="多くの対話が集まると、意見をまとめたレポートが表示されるようになります。"
             >
               <OpinionSummaryContent
@@ -390,8 +404,9 @@ const QuestionDetail = () => {
             {/* イラスト要約カード */}
             <IllustrationReportCard
               title="イラスト要約"
-              downloadButtonText="画像ダウンロード"
-              isEmpty={!questionDetail?.visualReport}
+              downloadButtonText="PDFダウンロード"
+              printSection="illustration"
+              isEmpty={isIllustrationEmpty}
               emptyDescription="多くの対話が集まると、意見をまとめたイラストが表示されるようになります。"
             >
               <IllustrationSummaryContent

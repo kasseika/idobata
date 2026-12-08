@@ -608,3 +608,45 @@
   margin-top: 1em;
   margin-bottom: 1em;
 }
+
+/*
+ * 生成されたレポートの印刷（issue #253）
+ *
+ * src/lib/printReport.ts が印刷中だけ body に data-print-target を設定する。
+ * そのあいだは、印刷対象のレポートのカード（data-print-section）だけを印刷し、
+ * 折りたたんだ本文（data-print-expand）を全文表示し、ボタンやぼかし（data-print-hide）を隠す。
+ * data-print-target がない通常の印刷（Ctrl+P など）には影響しない。
+ */
+@media print {
+  /*
+   * 次のものを隠す
+   * - カードを含まない要素（ヘッダー・フッター・チャット・ほかの欄）
+   * - 対象ではないカード。「すべて」のときは、未生成のカードだけ
+   * - ボタンやぼかし
+   */
+  body[data-print-target]
+    :not(:has([data-print-section])):not([data-print-section]):not(
+      [data-print-section] *
+    ),
+  body[data-print-target="debate"]
+    [data-print-section]:not([data-print-section="debate"]),
+  body[data-print-target="opinion"]
+    [data-print-section]:not([data-print-section="opinion"]),
+  body[data-print-target="illustration"]
+    [data-print-section]:not([data-print-section="illustration"]),
+  body[data-print-target="all"] [data-print-section][data-print-empty],
+  body[data-print-target] [data-print-hide] {
+    display: none !important;
+  }
+
+  body[data-print-target] [data-print-expand] {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  /* カードの背景色（イラスト要約の色を含む）も印刷する */
+  body[data-print-target] [data-print-section] {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
