@@ -2,7 +2,8 @@
  * システム設定コントローラー
  *
  * 目的: OpenRouter APIキーなどのシステム設定を取得・更新・削除するAPIを提供する。
- * 注意: GET/PUT/DELETEともにadmin権限が必要（ルートでミドルウェアを適用すること）。
+ * 注意: 設定の取得・更新・削除はadmin権限が必要（ルートでミドルウェアを適用すること）。
+ *       利用上限の状態（getCreditStatus）はログイン中のユーザーなら取得できる。
  *       GETレスポンスにAPIキーの実値は含めず、OpenRouterのUIに合わせた部分マスク表示のみ返す。
  */
 
@@ -10,6 +11,7 @@ import type { Request, Response } from "express";
 import SystemConfig from "../models/SystemConfig.js";
 import { invalidateApiKeyCache } from "../services/apiKeyService.js";
 import { decrypt, encrypt } from "../services/encryptionService.js";
+import { getOpenRouterCreditStatus } from "../services/openRouterKeyStatusService.js";
 
 /**
  * APIキーをOpenRouterのUIに合わせた部分マスク表示に変換する
@@ -138,5 +140,25 @@ export const deleteOpenrouterApiKey = async (req: Request, res: Response) => {
     const message =
       error instanceof Error ? error.message : "Internal server error";
     res.status(500).json({ message });
+  }
+};
+
+/**
+ * OpenRouter の APIキーが利用上限に達しているかを返す
+ * 管理画面は、上限に達しているときに全ページの上部へバナーを表示する。
+ * OpenRouter から取得できない場合は、判定できないことを 502 で伝える。
+ */
+export const getCreditStatus = async (_req: Request, res: Response) => {
+  try {
+    const status = await getOpenRouterCreditStatus();
+    res.status(200).json(status);
+  } catch (error) {
+    console.error(
+      "[SystemConfig] OpenRouter の APIキーの状態を取得できませんでした:",
+      error
+    );
+    res.status(502).json({
+      message: "OpenRouter から APIキーの状態を取得できませんでした。",
+    });
   }
 };
