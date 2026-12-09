@@ -93,6 +93,56 @@ describe("llmService", () => {
       expect(response).toEqual(mockJsonResponse);
     });
 
+    it("JSON Schema を渡したら、そのスキーマに従う出力（structured output）を要求し、対応するプロバイダーだけに送る", async () => {
+      // 前提: 判定結果の形（真偽値と 0〜1 の数値）を LLM 側でも守らせたい呼び出し元がある（issue #263）
+      const judgementSchema = {
+        name: "linking_judgement",
+        schema: {
+          type: "object",
+          properties: { is_relevant: { type: "boolean" } },
+          required: ["is_relevant"],
+          additionalProperties: false,
+        },
+      };
+      mockCreate.mockResolvedValue({
+        choices: [{ message: { content: '{"is_relevant":true}' } }],
+      });
+
+      const response = await callLLM(
+        messages,
+        true,
+        "google/gemini-3.1-flash-lite-preview",
+        { jsonSchema: judgementSchema }
+      );
+
+      // 検証: OpenRouter に送るリクエストに、厳密なスキーマ指定と、指定に対応するプロバイダーに限る指定が入る
+      // （限らないと、対応しないプロバイダーに回ったときにスキーマが黙って無視されるため）
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "linking_judgement",
+              strict: true,
+              schema: judgementSchema.schema,
+            },
+          },
+          provider: { require_parameters: true },
+        })
+      );
+      expect(response).toEqual({ is_relevant: true });
+    });
+
+    it("JSON Schema を渡したのに JSON 出力を要求していなければ、LLM を呼ばずにエラーにする", async () => {
+      // 前提: スキーマは JSON 出力のときだけ意味を持つ。黙って無視すると呼び出し元の意図と食い違う
+      await expect(
+        callLLM(messages, false, "google/gemini-3.1-flash-lite-preview", {
+          jsonSchema: { name: "linking_judgement", schema: {} },
+        })
+      ).rejects.toThrow();
+      expect(mockCreate).not.toHaveBeenCalled();
+    });
+
     it("should parse JSON response enclosed in ```json ... ```", async () => {
       const mockJsonResponse = { key: "value" };
       const rawContent = `\`\`\`json\n${JSON.stringify(mockJsonResponse)}\n\`\`\``;

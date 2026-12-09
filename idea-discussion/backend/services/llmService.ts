@@ -10,7 +10,10 @@
 
 import dotenv from "dotenv";
 import OpenAI from "openai";
-import type { ChatCompletionMessageParam } from "openai/resources/chat/completions.js";
+import type {
+  ChatCompletionCreateParamsNonStreaming,
+  ChatCompletionMessageParam,
+} from "openai/resources/chat/completions.js";
 import { getOpenRouterApiKey } from "./apiKeyService.js";
 import {
   LlmCreditLimitExceededError,
@@ -27,19 +30,82 @@ export interface LLMMessage {
   content: string;
 }
 
+/** LLM に従わせる出力の JSON Schema */
+export interface LLMJsonSchema {
+  /** スキーマの名前（英数字・アンダースコア・ハイフン） */
+  name: string;
+  /** JSON Schema 本体 */
+  schema: Record<string, unknown>;
+}
+
+/** callLLM の追加の指定 */
+export interface LLMCallOptions {
+  /** 指定すると、このスキーマに従う出力（structured output）を要求する */
+  jsonSchema?: LLMJsonSchema;
+}
+
+/**
+ * OpenRouter に送るチャット補完のリクエスト
+ *
+ * provider は OpenRouter 独自のフィールドで、OpenAI SDK の型にはないため加えている。
+ */
+type OpenRouterChatCompletionParams = ChatCompletionCreateParamsNonStreaming & {
+  provider?: { require_parameters: boolean };
+};
+
+/**
+ * 出力形式に関するリクエストのフィールドを組み立てる
+ *
+ * - jsonSchema あり: スキーマに厳密に従う出力を要求し、スキーマ指定に対応するプロバイダーだけに送る
+ * - JSON 出力のみ: JSON オブジェクトの出力を要求する
+ * - どちらもなし: 何も加えない（テキスト出力）
+ */
+const outputFormatParams = (
+  useJsonOutput: boolean,
+  jsonSchema: LLMJsonSchema | undefined
+): Partial<OpenRouterChatCompletionParams> => {
+  if (jsonSchema) {
+    return {
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: jsonSchema.name,
+          strict: true,
+          schema: jsonSchema.schema,
+        },
+      },
+      provider: { require_parameters: true },
+    };
+  }
+  return useJsonOutput ? { response_format: { type: "json_object" } } : {};
+};
+
 /**
  * OpenRouter API 経由で LLM を呼び出す
  * @param messages - メッセージオブジェクトの配列（role と content を持つ）
  * @param jsonOutput - JSON 出力を要求するかどうか
  * @param model - 使用するモデル ID（デフォルト: google/gemini-3.1-flash-lite-preview）
+ * @param options - jsonSchema を渡すと、そのスキーマに従う出力（structured output）を要求する
  * @returns jsonOutput=true の場合はパース済みオブジェクト、それ以外は文字列
+ * @throws jsonSchema を渡したのに jsonOutput が false の場合（LLM は呼ばない）
+ * 注意: jsonSchema を渡すと、スキーマ指定に対応するプロバイダーだけに送る（require_parameters）。
+ *       対応しないプロバイダーに回ると、スキーマが黙って無視されるため。
+ *       対応するプロバイダーがないモデルでは、OpenRouter がエラーを返す。
+ *       スキーマの守られ方はプロバイダーによって異なるため、呼び出し元は応答を検証すること。
  */
 async function callLLM(
   messages: LLMMessage[],
   jsonOutput = false,
-  model = "google/gemini-3.1-flash-lite-preview"
+  model = "google/gemini-3.1-flash-lite-preview",
+  options: LLMCallOptions = {}
 ): Promise<string | object> {
   const useJsonOutput = jsonOutput;
+  const { jsonSchema } = options;
+  if (jsonSchema && !useJsonOutput) {
+    throw new Error(
+      "jsonSchema を指定する場合は、jsonOutput を true にしてください。"
+    );
+  }
   if (useJsonOutput) {
     // Ensure the last message prompts for JSON output explicitly
     if (messages.length > 0 && messages[messages.length - 1].role === "user") {
@@ -48,12 +114,15 @@ async function callLLM(
     }
   }
 
-  const logOptions = {
+  const requestParams: OpenRouterChatCompletionParams = {
     model,
-    messages,
-    ...(useJsonOutput ? { response_format: { type: "json_object" } } : {}),
+    messages: messages as ChatCompletionMessageParam[],
+    ...outputFormatParams(useJsonOutput, jsonSchema),
   };
-  console.log("Calling LLM with options:", JSON.stringify(logOptions, null, 2)); // Log request details
+  console.log(
+    "Calling LLM with options:",
+    JSON.stringify(requestParams, null, 2)
+  ); // Log request details
 
   // APIキーをDB優先・環境変数フォールバックで動的取得する
   const apiKey = await getOpenRouterApiKey();
@@ -63,13 +132,7 @@ async function callLLM(
   });
 
   try {
-    const completion = await openai.chat.completions.create({
-      model: model,
-      messages: messages as ChatCompletionMessageParam[],
-      ...(useJsonOutput
-        ? { response_format: { type: "json_object" as const } }
-        : {}),
-    });
+    const completion = await openai.chat.completions.create(requestParams);
     console.log("LLM Response:", JSON.stringify(completion, null, 2)); // Log full response
     const content = completion.choices[0].message?.content;
 
