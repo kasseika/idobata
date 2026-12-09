@@ -115,8 +115,12 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
     return screen.findByRole("dialog", { name: "新規テーマ作成" });
   };
 
-  /** 一覧に留まっている（テーマの画面へ移っていない）ことを確かめる */
-  const expectStayingOnList = () => {
+  /**
+   * 一覧に留まっている（テーマの画面へ移っていない）ことを確かめる
+   * 遷移は非同期の処理のあとで起きうるため、保留中の処理（Promise とタイマー）を一巡させてから判定する。
+   */
+  const expectStayingOnList = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.getByTestId("current-location")).toHaveTextContent("/themes");
     expect(screen.getByTestId("current-location")).not.toHaveTextContent(
       "/themes/"
@@ -150,10 +154,6 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "作成" }));
 
-    expect(apiClient.createTheme).toHaveBeenCalledTimes(1);
-    expect(apiClient.createTheme).toHaveBeenCalledWith({
-      title: "在宅勤務の制度の見直し",
-    });
     // 現在地の表示は遷移前から "/themes" として存在するため、要素を探すだけでは遷移を待てない。
     // テーマの作成が終わって編集画面に移るまで待ってから判定する
     await waitFor(() =>
@@ -161,6 +161,11 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
         "/themes/650000000000000000000007?tab=settings"
       )
     );
+    // 編集画面に移った時点で、作成の API は呼び終わっている
+    expect(apiClient.createTheme).toHaveBeenCalledTimes(1);
+    expect(apiClient.createTheme).toHaveBeenCalledWith({
+      title: "在宅勤務の制度の見直し",
+    });
   });
 
   test("タイトル欄で Enter を押しても作成できる", async () => {
@@ -179,6 +184,12 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
       "通勤手当の見直し{Enter}"
     );
 
+    // 「作成」ボタンと同じく、編集画面の設定タブに移るまで待ってから判定する
+    await waitFor(() =>
+      expect(screen.getByTestId("current-location")).toHaveTextContent(
+        "/themes/650000000000000000000008?tab=settings"
+      )
+    );
     expect(apiClient.createTheme).toHaveBeenCalledWith({
       title: "通勤手当の見直し",
     });
@@ -208,7 +219,7 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(apiClient.createTheme).not.toHaveBeenCalled();
-    expectStayingOnList();
+    await expectStayingOnList();
   });
 
   test("テーマを作れなかったときは、理由をダイアログに表示し、入力を残して一覧に留まる", async () => {
@@ -237,7 +248,7 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
     expect(within(dialog).getByLabelText("タイトル")).toHaveValue(
       "在宅勤務の制度の見直し"
     );
-    expectStayingOnList();
+    await expectStayingOnList();
 
     // タイトルを直し始めたら、前のタイトルについての理由は消す
     await userEvent.type(
