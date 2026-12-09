@@ -1,11 +1,14 @@
 /**
  * OpenRouter の APIキーの状態取得サービス
  *
- * 目的: OpenRouter の GET /api/v1/key を呼び、設定済みの APIキーが利用上限（Credit Limit）に
- *       達しているかを判定する。管理画面のバナー表示に使う。
+ * 目的: OpenRouter の GET /api/v1/key を呼び、設定済みの APIキーについて次を返す。
+ *       - 利用上限（Credit Limit）に達しているか（管理画面のバナー表示に使う。issue #255）
+ *       - 当月の利用額・上限・残り・次のリセット日時（管理画面のダッシュボードに使う。issue #256）
  * 注意: GET /api/v1/key は通常の APIキーで呼べる（管理キーは不要）。
- *       応答の limit / limit_remaining は USD 建てで、上限が未設定なら null になる。
+ *       金額は USD 建てで、上限が未設定なら limit / limit_remaining / limit_reset は null になる。
+ *       上限は UTC の暦で区切ってリセットされる（日: 毎日 00:00、週: 月曜 00:00、月: 1日 00:00）。
  *       参考: https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key
+ *             https://openrouter.ai/docs/api-reference/limits
  */
 import axios from "axios";
 import { getOpenRouterApiKey } from "./apiKeyService.js";
@@ -16,10 +19,45 @@ const OPENROUTER_KEY_ENDPOINT = "https://openrouter.ai/api/v1/key";
 /** OpenRouter への問い合わせのタイムアウト（ミリ秒） */
 const OPENROUTER_KEY_TIMEOUT_MS = 10_000;
 
+/** OpenRouter の上限のリセット周期 */
+const LIMIT_RESETS = ["daily", "weekly", "monthly"] as const;
+export type LimitReset = (typeof LIMIT_RESETS)[number];
+
+/** 1日のミリ秒数 */
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** Date#getUTCDay() における月曜日 */
+const MONDAY = 1;
+
+/** 1週間の日数 */
+const DAYS_PER_WEEK = 7;
+
 /** APIキーの利用上限の状態 */
 export interface OpenRouterCreditStatus {
   /** 利用上限が設定されており、残りが 0 以下なら true */
   creditLimitReached: boolean;
+}
+
+/** APIキーの利用額と上限（金額は USD） */
+export interface OpenRouterUsage {
+  /** 上限。未設定なら null */
+  limitUsd: number | null;
+  /** 上限までの残り。上限が未設定なら null */
+  limitRemainingUsd: number | null;
+  /** 上限のリセット周期。リセットしない、または上限が未設定なら null */
+  limitReset: LimitReset | null;
+  /** 当月（UTC の暦月）の利用額 */
+  usageMonthlyUsd: number;
+  /** 次に上限がリセットされる日時（ISO 8601、UTC）。リセットしないなら null */
+  nextResetAt: string | null;
+}
+
+/** GET /api/v1/key の応答から読み取った値 */
+interface OpenRouterKeyInfo {
+  limit: number | null;
+  limitRemaining: number | null;
+  limitReset: LimitReset | null;
+  usageMonthly: number;
 }
 
 /**
@@ -31,26 +69,101 @@ function isNumberOrNull(value: unknown): value is number | null {
 }
 
 /**
- * OpenRouter の応答本文から、残りの利用上限（USD）を取り出す
+ * 値が OpenRouter のリセット周期または null かを判定する
+ * @param value - OpenRouter の応答から取り出した値
+ */
+function isLimitResetOrNull(value: unknown): value is LimitReset | null {
+  return (
+    value === null || LIMIT_RESETS.some((limitReset) => limitReset === value)
+  );
+}
+
+/**
+ * GET /api/v1/key の応答本文を検証し、必要な値を取り出す
  * @param body - GET /api/v1/key の応答本文
- * @returns 残りの利用上限。上限が未設定なら null
  * @throws 応答の形が想定と違う場合
  */
-function parseLimitRemaining(body: unknown): number | null {
+function parseKeyInfo(body: unknown): OpenRouterKeyInfo {
   if (
-    typeof body === "object" &&
-    body !== null &&
-    "data" in body &&
-    typeof body.data === "object" &&
-    body.data !== null &&
-    "limit_remaining" in body.data &&
-    isNumberOrNull(body.data.limit_remaining)
+    typeof body !== "object" ||
+    body === null ||
+    !("data" in body) ||
+    typeof body.data !== "object" ||
+    body.data === null
   ) {
-    return body.data.limit_remaining;
+    throw new Error(
+      "OpenRouter の GET /api/v1/key の応答に data がありません。"
+    );
   }
-  throw new Error(
-    "OpenRouter の GET /api/v1/key の応答に limit_remaining（数値または null）がありません。"
+  const data: Record<string, unknown> = { ...body.data };
+  const { limit, limit_remaining, limit_reset, usage_monthly } = data;
+  if (
+    !isNumberOrNull(limit) ||
+    !isNumberOrNull(limit_remaining) ||
+    !isLimitResetOrNull(limit_reset) ||
+    typeof usage_monthly !== "number"
+  ) {
+    throw new Error(
+      "OpenRouter の GET /api/v1/key の応答の limit / limit_remaining / limit_reset / usage_monthly の形が想定と違います。"
+    );
+  }
+  return {
+    limit,
+    limitRemaining: limit_remaining,
+    limitReset: limit_reset,
+    usageMonthly: usage_monthly,
+  };
+}
+
+/**
+ * 設定済みの APIキーで GET /api/v1/key を呼び、応答を検証して返す
+ * @throws APIキーが未設定・OpenRouter への通信に失敗・応答の形が想定と違う場合
+ */
+async function fetchKeyInfo(): Promise<OpenRouterKeyInfo> {
+  const apiKey = await getOpenRouterApiKey();
+  const response = await axios.get(OPENROUTER_KEY_ENDPOINT, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    timeout: OPENROUTER_KEY_TIMEOUT_MS,
+  });
+  return parseKeyInfo(response.data);
+}
+
+/**
+ * 次に上限がリセットされる日時を、UTC の暦で計算する
+ * @param limitReset - 上限のリセット周期
+ * @param now - 基準にする現在時刻
+ * @returns 次のリセット日時。リセットしないなら null
+ */
+function computeNextResetAt(
+  limitReset: LimitReset | null,
+  now: Date
+): Date | null {
+  // 当日の 00:00 UTC
+  const startOfToday = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate()
   );
+  switch (limitReset) {
+    case null:
+      return null;
+    case "daily":
+      return new Date(startOfToday + MS_PER_DAY);
+    case "weekly": {
+      // 次の月曜日までの日数（今日が月曜日なら翌週の月曜日）
+      const daysUntilMonday =
+        (DAYS_PER_WEEK + MONDAY - now.getUTCDay()) % DAYS_PER_WEEK ||
+        DAYS_PER_WEEK;
+      return new Date(startOfToday + daysUntilMonday * MS_PER_DAY);
+    }
+    case "monthly":
+      // Date.UTC は月の繰り上がり（12月 → 翌年1月）を自動で処理する
+      return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+    default: {
+      const exhaustive: never = limitReset;
+      throw new Error(`未知のリセット周期です: ${String(exhaustive)}`);
+    }
+  }
 }
 
 /**
@@ -59,14 +172,29 @@ function parseLimitRemaining(body: unknown): number | null {
  * @throws APIキーが未設定・OpenRouter への通信に失敗・応答の形が想定と違う場合
  */
 export async function getOpenRouterCreditStatus(): Promise<OpenRouterCreditStatus> {
-  const apiKey = await getOpenRouterApiKey();
-  const response = await axios.get(OPENROUTER_KEY_ENDPOINT, {
-    headers: { Authorization: `Bearer ${apiKey}` },
-    timeout: OPENROUTER_KEY_TIMEOUT_MS,
-  });
-  const limitRemaining = parseLimitRemaining(response.data);
+  const { limitRemaining } = await fetchKeyInfo();
   // 上限が未設定（null）なら、上限に達することはない
   return {
     creditLimitReached: limitRemaining !== null && limitRemaining <= 0,
+  };
+}
+
+/**
+ * 設定済みの OpenRouter APIキーの利用額・上限・次のリセット日時を取得する
+ * @param now - 次のリセット日時の計算に使う現在時刻（テストで固定するために受け取る）
+ * @returns 利用額と上限
+ * @throws APIキーが未設定・OpenRouter への通信に失敗・応答の形が想定と違う場合
+ */
+export async function getOpenRouterUsage(
+  now: Date = new Date()
+): Promise<OpenRouterUsage> {
+  const keyInfo = await fetchKeyInfo();
+  const nextResetAt = computeNextResetAt(keyInfo.limitReset, now);
+  return {
+    limitUsd: keyInfo.limit,
+    limitRemainingUsd: keyInfo.limitRemaining,
+    limitReset: keyInfo.limitReset,
+    usageMonthlyUsd: keyInfo.usageMonthly,
+    nextResetAt: nextResetAt === null ? null : nextResetAt.toISOString(),
   };
 }

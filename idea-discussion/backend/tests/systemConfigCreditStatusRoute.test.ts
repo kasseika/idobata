@@ -1,9 +1,10 @@
 /**
- * GET /api/system-config/credit-status のルートのテスト
+ * GET /api/system-config/credit-status・usage のルートのテスト
  *
  * 目的: OpenRouter の APIキーが利用上限に達しているかを、管理画面にログインしている人が
  *       役割（admin・editor）にかかわらず取得できることを検証する（issue #255）。
  *       editor も AI の処理を実行するため、上限到達のバナーを見られる必要がある。
+ *       利用額（usage）は admin だけが取得できることも検証する（issue #256）。
  * 前提: 実際の Express ルーターをマウントし、認証と OpenRouter への問い合わせはモックする。
  */
 import express from "express";
@@ -41,10 +42,14 @@ vi.mock("../models/AdminUser.js", () => ({
 }));
 vi.mock("../services/openRouterKeyStatusService.js", () => ({
   getOpenRouterCreditStatus: vi.fn(),
+  getOpenRouterUsage: vi.fn(),
 }));
 
 import systemConfigRoutes from "../routes/systemConfigRoutes.js";
-import { getOpenRouterCreditStatus } from "../services/openRouterKeyStatusService.js";
+import {
+  getOpenRouterCreditStatus,
+  getOpenRouterUsage,
+} from "../services/openRouterKeyStatusService.js";
 
 const createApp = () => {
   const app = express();
@@ -85,5 +90,48 @@ describe("GET /api/system-config/credit-status", () => {
 
     expect(res.status).toBe(401);
     expect(getOpenRouterCreditStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/system-config/usage", () => {
+  /** 月 $20 の上限のうち、今月は $7.5 を使った状態 */
+  const usage = {
+    limitUsd: 20,
+    limitRemainingUsd: 12.5,
+    limitReset: "monthly" as const,
+    usageMonthlyUsd: 7.5,
+    nextResetAt: "2027-01-01T00:00:00.000Z",
+  };
+
+  const getUsage = (authorization: string) =>
+    request(createApp())
+      .get("/api/system-config/usage")
+      .set("Authorization", authorization);
+
+  test("admin は利用額・上限・次のリセット日時を取得できる", async () => {
+    vi.mocked(getOpenRouterUsage).mockResolvedValue(usage);
+
+    const res = await getUsage(`Bearer ${fixtures.adminToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(usage);
+  });
+
+  test("editor は利用額を取得できず 403 になり、OpenRouter に問い合わせない", async () => {
+    const res = await getUsage(`Bearer ${fixtures.editorToken}`);
+
+    expect(res.status).toBe(403);
+    expect(getOpenRouterUsage).not.toHaveBeenCalled();
+  });
+
+  test("OpenRouter から取得できない場合は 502 を返す", async () => {
+    // 前提: OpenRouter が応答しない
+    vi.mocked(getOpenRouterUsage).mockRejectedValue(
+      new Error("OpenRouter が応答しません")
+    );
+
+    const res = await getUsage(`Bearer ${fixtures.adminToken}`);
+
+    expect(res.status).toBe(502);
   });
 });
