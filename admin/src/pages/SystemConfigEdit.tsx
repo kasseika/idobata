@@ -5,13 +5,17 @@
  * 注意: APIキーの実値はサーバーから返されない。部分マスク表示（先頭12+末尾3）のみ表示する。
  *       「再設定」ボタンでインライン入力フィールドを表示し、保存時に暗号化してDBに保存する。
  *       「削除」ボタンでAPIキーを削除し、未設定状態にする（AI機能は利用不可になる）。
+ *       admin には OpenRouter API の利用状況も表示する（利用額の API は admin 専用のため。issue #256）。
  */
 
 import React, { useEffect, useState } from "react";
 import type { FC } from "react";
+import OpenRouterUsageCard from "../components/dashboard/OpenRouterUsageCard";
+import { useAuth } from "../contexts/AuthContext";
 import { apiClient } from "../services/api/apiClient";
 
 const SystemConfigEdit: FC = () => {
+  const { user } = useAuth();
   const [hasKey, setHasKey] = useState(false);
   const [maskedKey, setMaskedKey] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -286,6 +290,13 @@ const SystemConfigEdit: FC = () => {
           APIキーはAES-256-GCMで暗号化してデータベースに保存されます。
         </p>
       </div>
+
+      {user?.role === "admin" && (
+        <div className="max-w-2xl">
+          {/* APIキーを再設定・削除したら、カードを作り直して新しいキーの利用状況を取り直す */}
+          <OpenRouterUsageCard key={maskedKey ?? "未設定"} />
+        </div>
+      )}
     </div>
   );
 };

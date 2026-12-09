@@ -12,6 +12,7 @@ import type {
   InitializeAdminResponse,
   LoginCredentials,
   LoginResponse,
+  OpenRouterUsage,
   OtherOpinions,
   PipelineStageDefault,
   Question,
@@ -249,6 +250,11 @@ export class ApiClient {
   /** OpenRouter の APIキーが利用上限に達しているかを取得する */
   async getCreditStatus(): Promise<ApiResult<CreditStatus>> {
     return this.request<CreditStatus>("/system-config/credit-status");
+  }
+
+  /** OpenRouter の APIキーの当月の利用額・上限・次のリセット日時を取得する（admin のみ） */
+  async getUsage(): Promise<ApiResult<OpenRouterUsage>> {
+    return this.request<OpenRouterUsage>("/system-config/usage");
   }
 
   async updateSystemConfig(

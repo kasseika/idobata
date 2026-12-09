@@ -11,6 +11,7 @@ import {
   deleteOpenrouterApiKey,
   getCreditStatus,
   getSystemConfig,
+  getUsage,
   updateSystemConfig,
 } from "../controllers/systemConfigController.js";
 import { admin, protect } from "../middleware/authMiddleware.js";
@@ -23,6 +24,9 @@ router.get("/", protect, admin, getSystemConfig);
 // OpenRouter の APIキーが利用上限に達しているか（管理画面のバナー表示用）
 // 返すのは上限に達しているかの真偽値だけのため、admin に限らずログイン中のユーザーに返す
 router.get("/credit-status", protect, getCreditStatus);
+
+// OpenRouter の APIキーの当月の利用額・上限・次のリセット日時（ダッシュボード表示用、admin のみ）
+router.get("/usage", protect, admin, getUsage);
 
 router.put("/", protect, admin, express.json(), updateSystemConfig);
 

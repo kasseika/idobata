@@ -9,9 +9,15 @@
 
 import type { Request, Response } from "express";
 import SystemConfig from "../models/SystemConfig.js";
-import { invalidateApiKeyCache } from "../services/apiKeyService.js";
+import {
+  OpenRouterApiKeyNotConfiguredError,
+  invalidateApiKeyCache,
+} from "../services/apiKeyService.js";
 import { decrypt, encrypt } from "../services/encryptionService.js";
-import { getOpenRouterCreditStatus } from "../services/openRouterKeyStatusService.js";
+import {
+  getOpenRouterCreditStatus,
+  getOpenRouterUsage,
+} from "../services/openRouterKeyStatusService.js";
 
 /**
  * APIキーをOpenRouterのUIに合わせた部分マスク表示に変換する
@@ -159,6 +165,34 @@ export const getCreditStatus = async (_req: Request, res: Response) => {
     );
     res.status(502).json({
       message: "OpenRouter から APIキーの状態を取得できませんでした。",
+    });
+  }
+};
+
+/**
+ * OpenRouter の APIキーの当月の利用額・上限・次のリセット日時を返す
+ * 管理画面のダッシュボードに表示する。金額は USD 建て。
+ * APIキーが未登録なら 404、OpenRouter から取得できない場合は 502 を返す。
+ */
+export const getUsage = async (_req: Request, res: Response) => {
+  try {
+    const usage = await getOpenRouterUsage();
+    res.status(200).json(usage);
+  } catch (error) {
+    // APIキーの未登録は障害ではないため、ログを残さず画面に案内を出せるコードを返す
+    if (error instanceof OpenRouterApiKeyNotConfiguredError) {
+      return res.status(404).json({
+        message:
+          "OpenRouter の APIキーが設定されていません。システム設定で登録してください。",
+        code: "OPENROUTER_API_KEY_NOT_CONFIGURED",
+      });
+    }
+    console.error(
+      "[SystemConfig] OpenRouter の APIキーの利用額を取得できませんでした:",
+      error
+    );
+    res.status(502).json({
+      message: "OpenRouter から APIキーの利用額を取得できませんでした。",
     });
   }
 };

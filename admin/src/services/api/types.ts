@@ -181,6 +181,23 @@ export interface CreditStatus {
   creditLimitReached: boolean;
 }
 
+/** OpenRouter の上限のリセット周期 */
+export type LimitReset = "daily" | "weekly" | "monthly";
+
+/** OpenRouter の APIキーの利用額と上限（GET /api/system-config/usage、金額は USD） */
+export interface OpenRouterUsage {
+  /** 上限。未設定なら null */
+  limitUsd: number | null;
+  /** 上限までの残り。上限が未設定なら null */
+  limitRemainingUsd: number | null;
+  /** 上限のリセット周期。リセットしない、または上限が未設定なら null */
+  limitReset: LimitReset | null;
+  /** 当月（UTC の暦月）の利用額 */
+  usageMonthlyUsd: number;
+  /** 次に上限がリセットされる日時（ISO 8601、UTC）。リセットしないなら null */
+  nextResetAt: string | null;
+}
+
 export interface SystemConfig {
   /** APIキーが設定済みかどうかのフラグ */
   hasOpenrouterApiKey: boolean;
