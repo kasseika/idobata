@@ -1,6 +1,7 @@
 import React from "react";
 import { Route, BrowserRouter as Router, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
+import CreditLimitBanner from "./components/layout/CreditLimitBanner";
 import Header from "./components/layout/Header";
 import MainContent from "./components/layout/MainContent";
 import Sidebar from "./components/layout/Sidebar";
@@ -37,6 +38,7 @@ const App: React.FC = () => {
                   <div className="flex flex-1 overflow-hidden">
                     <Sidebar />
                     <MainContent>
+                      <CreditLimitBanner />
                       <Routes>
                         <Route path="/" element={<Dashboard />} />
                         <Route path="/themes" element={<ThemeList />} />

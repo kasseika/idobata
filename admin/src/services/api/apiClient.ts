@@ -7,6 +7,7 @@ import type {
   ClusteringParams,
   ClusteringResult,
   CreateUserPayload,
+  CreditStatus,
   EmergencyUpdatePipelineConfigPayload,
   InitializeAdminResponse,
   LoginCredentials,
@@ -243,6 +244,11 @@ export class ApiClient {
 
   async getSystemConfig(): Promise<ApiResult<SystemConfig>> {
     return this.request<SystemConfig>("/system-config");
+  }
+
+  /** OpenRouter の APIキーが利用上限に達しているかを取得する */
+  async getCreditStatus(): Promise<ApiResult<CreditStatus>> {
+    return this.request<CreditStatus>("/system-config/credit-status");
   }
 
   async updateSystemConfig(

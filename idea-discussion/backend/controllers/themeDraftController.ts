@@ -19,6 +19,10 @@ import {
 } from "../constants/themeDraft.js";
 import Theme from "../models/Theme.js";
 import ThemeDocument from "../models/ThemeDocument.js";
+import {
+  AI_CREDIT_LIMIT_EXCEEDED_CODE,
+  LlmCreditLimitExceededError,
+} from "../services/llmErrors.js";
 import { generateThemeDraft } from "../services/themeDraftGenerator.js";
 
 /**
@@ -89,6 +93,14 @@ export const createThemeDraft = async (req: Request, res: Response) => {
         themeId,
         error
       );
+      // 利用上限への到達は、再試行しても直らないため別の案内にする
+      if (error instanceof LlmCreditLimitExceededError) {
+        return res.status(503).json({
+          message:
+            "OpenRouter の APIキーの利用上限に達しているため、AIで下書きを作れません。",
+          code: AI_CREDIT_LIMIT_EXCEEDED_CODE,
+        });
+      }
       return res.status(502).json({
         message:
           "AIで下書きを作れませんでした。時間をおいて、もう一度お試しください。",

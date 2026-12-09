@@ -91,6 +91,7 @@ import {
   THEME_DRAFT_INSTRUCTION,
 } from "../constants/themeDraft.js";
 import themeDraftRoutes from "../routes/themeDraftRoutes.js";
+import { LlmCreditLimitExceededError } from "../services/llmErrors.js";
 import { callLLM } from "../services/llmService.js";
 
 /** server.ts と同じパスにルーターをマウントしたアプリを作る */
@@ -262,6 +263,19 @@ describe("POST /api/themes/:themeId/draft（テーマの情報から下書きを
     const res = await postDraft();
 
     expect(res.status).toBe(502);
+  });
+
+  test("AI の利用上限に達しているときは、503 と AI_CREDIT_LIMIT_EXCEEDED のエラーコードを返す", async () => {
+    // 前提: OpenRouter の APIキーの月間上限に達しており、LLM 呼び出しが専用のエラーで失敗する
+    givenDocument("就業規則.md", "在宅勤務は週2日まで認められています。", 0);
+    vi.mocked(callLLM).mockRejectedValue(new LlmCreditLimitExceededError());
+
+    const res = await postDraft();
+
+    // 検証: 「時間をおいて再試行」ではなく、上限に達したことを管理者に伝える
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe("AI_CREDIT_LIMIT_EXCEEDED");
+    expect(res.body.message).toContain("上限");
   });
 
   test("フォームに入力中のタイトル・説明・タグを AI に渡す", async () => {

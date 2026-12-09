@@ -25,14 +25,20 @@ vi.mock("../services/apiKeyService.js", () => ({
   invalidateApiKeyCache: vi.fn(),
 }));
 
+vi.mock("../services/openRouterKeyStatusService.js", () => ({
+  getOpenRouterCreditStatus: vi.fn(),
+}));
+
 import {
   deleteOpenrouterApiKey,
+  getCreditStatus,
   getSystemConfig,
   updateSystemConfig,
 } from "../controllers/systemConfigController.js";
 import SystemConfig from "../models/SystemConfig.js";
 import { invalidateApiKeyCache } from "../services/apiKeyService.js";
 import { decrypt, encrypt } from "../services/encryptionService.js";
+import { getOpenRouterCreditStatus } from "../services/openRouterKeyStatusService.js";
 
 const mockFindOne = vi.mocked(SystemConfig.findOne);
 const mockFindOneAndUpdate = vi.mocked(SystemConfig.findOneAndUpdate);
@@ -206,6 +212,33 @@ describe("systemConfigController", () => {
       await deleteOpenrouterApiKey(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
+    });
+  });
+
+  describe("getCreditStatus", () => {
+    it("OpenRouter の APIキーが上限に達しているかを 200 で返すこと", async () => {
+      // 前提: OpenRouter の APIキーの月間上限を使い切っている
+      vi.mocked(getOpenRouterCreditStatus).mockResolvedValue({
+        creditLimitReached: true,
+      });
+      const res = createMockRes();
+
+      await getCreditStatus(createMockReq(), res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ creditLimitReached: true });
+    });
+
+    it("OpenRouter から状態を取得できない場合は 502 を返すこと", async () => {
+      // 前提: OpenRouter が応答しない
+      vi.mocked(getOpenRouterCreditStatus).mockRejectedValue(
+        new Error("OpenRouter が応答しません")
+      );
+      const res = createMockRes();
+
+      await getCreditStatus(createMockReq(), res);
+
+      expect(res.status).toHaveBeenCalledWith(502);
     });
   });
 });

@@ -175,6 +175,12 @@ export interface UpdateSiteConfigPayload {
 }
 
 /** システム設定レスポンス（APIキーは実値を返さずマスク表示のみ） */
+/** OpenRouter の APIキーの利用上限の状態（GET /api/system-config/credit-status） */
+export interface CreditStatus {
+  /** 利用上限が設定されており、残りが 0 以下なら true */
+  creditLimitReached: boolean;
+}
+
 export interface SystemConfig {
   /** APIキーが設定済みかどうかのフラグ */
   hasOpenrouterApiKey: boolean;
