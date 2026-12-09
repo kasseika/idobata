@@ -60,4 +60,16 @@ describe("Sidebar", () => {
     screen.getByRole("link", { name: "テーマ管理" });
     expect(screen.queryByRole("link", { name: "ユーザー管理" })).toBeNull();
   });
+
+  test.each(["admin", "editor"] as const)(
+    "%s のユーザーには「更新履歴」のリンクが表示されること",
+    (role) => {
+      loginAs(role);
+      renderSidebar();
+
+      expect(
+        screen.getByRole("link", { name: "更新履歴" }).getAttribute("href")
+      ).toBe("/changelog");
+    }
+  );
 });

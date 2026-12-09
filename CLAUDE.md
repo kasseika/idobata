@@ -102,6 +102,10 @@ idobata/
 - **shadcn/ui** コンポーネントを優先使用
 - アイコンは **lucide-react** を使用
 
+### 更新履歴（管理画面）
+
+管理者や参加者から見える変更（新機能・改善・修正）を加える PR では、`admin/src/changelog.ts` の `changelogEntries` の先頭に、管理者に伝わる言葉で1件以上を追記する。依存パッケージの更新・テストの修正・内部処理だけの変更は書かない。日付・種別・並び順の決まりは `admin/src/changelog.test.ts` が検証する。
+
 ---
 
 ## Git ブランチワークフロー

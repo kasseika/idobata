@@ -1,0 +1,268 @@
+/**
+ * いどばたの更新履歴（管理者向け）
+ *
+ * 目的: 管理画面の「更新履歴」ページに、いどばたに加わった新機能・改善・修正を表示する。
+ * 内容: 更新の一覧（changelogEntries）と、種別の表示名、日付ごとにまとめる関数を持つ。
+ * 注意:
+ *   - 管理者や参加者から見える変更をPRで加えたときは、そのPRで changelogEntries の先頭に追記する。
+ *     依存パッケージの更新・テストの修正など、画面や動作に表れない変更は書かない。
+ *   - 説明文は開発者向けの用語を避け、管理者に伝わる言葉で「〜できるようになりました」等と書く。
+ *   - 並びは新しい日付が先頭。日付は main にマージした日（YYYY-MM-DD）とする。
+ *     本番への反映は承認後になるため、日付と本番に届いた日は一致しないことがある。
+ *   - 形式の決まりは changelog.test.ts で検証している。
+ */
+
+/** 更新の種別と、画面に表示する名前 */
+export const changelogCategories = {
+  feature: "新機能",
+  improvement: "改善",
+  fix: "修正",
+} as const;
+
+/** 更新の種別 */
+export type ChangelogCategory = keyof typeof changelogCategories;
+
+/** 更新履歴の1件 */
+export interface ChangelogEntry {
+  /** main にマージした日（YYYY-MM-DD） */
+  date: string;
+  /** 更新の種別 */
+  category: ChangelogCategory;
+  /** 管理者向けの説明文 */
+  description: string;
+}
+
+/** 同じ日付の更新をまとめたもの */
+export interface ChangelogDateGroup {
+  /** 日付（YYYY-MM-DD） */
+  date: string;
+  /** その日の更新（元の並び順） */
+  entries: ChangelogEntry[];
+}
+
+/**
+ * 更新の一覧（新しい順）
+ */
+export const changelogEntries: readonly ChangelogEntry[] = [
+  {
+    date: "2026-12-09",
+    category: "feature",
+    description:
+      "ダッシュボードで OpenRouter API の利用状況（当月の利用額・上限・上限までの残り）を確認できるようになりました（管理者のみ）。",
+  },
+  {
+    date: "2026-12-09",
+    category: "feature",
+    description:
+      "AI の利用上限に達したとき、管理画面の上部のバナーでお知らせするようになりました。",
+  },
+  {
+    date: "2026-12-09",
+    category: "feature",
+    description:
+      "AI の利用上限に達したとき、参加者のチャットに管理者への問い合わせを案内するようになりました。",
+  },
+  {
+    date: "2026-12-08",
+    category: "feature",
+    description:
+      "設問詳細ページのレポートを、ブラウザの印刷機能で PDF として保存できるようになりました。",
+  },
+  {
+    date: "2026-12-04",
+    category: "feature",
+    description:
+      "テーマに参考資料を添付できるようになりました。チャットの AI は参考資料の全文を踏まえて対話します。添付・テキストの編集・削除は、テーマ編集画面で行えます。",
+  },
+  {
+    date: "2026-12-04",
+    category: "feature",
+    description:
+      "参考資料のソースガイド（AI が作る要約と主なトピック）を管理画面で確認・編集できるようになりました。参加者はテーマページで参考資料を読めます。",
+  },
+  {
+    date: "2026-12-04",
+    category: "feature",
+    description:
+      "チャットの AI が挙げた参考資料の名前がリンクになり、押すと参考資料を開けるようになりました。",
+  },
+  {
+    date: "2026-12-04",
+    category: "feature",
+    description:
+      "参考資料の変更履歴を、透明性ページで公開するようになりました。",
+  },
+  {
+    date: "2026-12-04",
+    category: "feature",
+    description:
+      "テーマの新規作成で「資料から作る」を選ぶと、参考資料をもとに AI がテーマ設定の下書きを作るようになりました。",
+  },
+  {
+    date: "2026-12-04",
+    category: "improvement",
+    description:
+      "テーマの新規作成は、タイトルを入力するダイアログで確定したときだけテーマを作るようになりました。作成後は編集画面の設定タブが開き、続けて参考資料を追加できます。",
+  },
+  {
+    date: "2026-12-04",
+    category: "improvement",
+    description:
+      "テーマ編集画面をタブに分け、AI パイプラインの設定を独立したタブで保存できるようになりました。",
+  },
+  {
+    date: "2026-12-04",
+    category: "fix",
+    description:
+      "参加を受け付けていないテーマへの書き込みを拒否し、公開前のテーマを参加者が読めないようにしました。",
+  },
+  {
+    date: "2026-12-04",
+    category: "fix",
+    description:
+      "チャットとインポートから意見を抽出するとき、参加者が言っていない細部や AI の発言だけにある内容を、参加者の意見として書かないようにしました。",
+  },
+  {
+    date: "2026-12-04",
+    category: "fix",
+    description:
+      "タグの入力で、日本語入力の変換を確定する Enter ではタグを追加しないようにしました。",
+  },
+  {
+    date: "2026-12-02",
+    category: "feature",
+    description:
+      "ポータルの閲覧にログインを必須にできるようになりました。ユーザー管理で「ポータル閲覧用（viewer）」のアカウントを作り、サイト設定で切り替えます。",
+  },
+  {
+    date: "2026-12-02",
+    category: "feature",
+    description:
+      "管理画面で管理者ユーザーの追加・一覧・編集・削除ができるようになりました（管理者のみ）。",
+  },
+  {
+    date: "2026-12-02",
+    category: "feature",
+    description:
+      "参加者が、他の人の意見・重要論点・「その他の意見」を起点に、チャットで対話を始められるようになりました。",
+  },
+  {
+    date: "2026-12-02",
+    category: "feature",
+    description:
+      "参加者が、AI が抽出した自分の意見を起点に、補足や訂正の対話を始められるようになりました。",
+  },
+  {
+    date: "2026-12-02",
+    category: "feature",
+    description:
+      "「その他の意見」を、テーマのエクスポート・インポートの対象に加えました。",
+  },
+  {
+    date: "2026-12-02",
+    category: "improvement",
+    description:
+      "自分の意見には「私もそう思う」などの反応ボタンを表示しないようにしました。",
+  },
+  {
+    date: "2026-12-02",
+    category: "fix",
+    description:
+      "意見の抽出で、AI に見せていない課題・解決策を更新しないようにしました。",
+  },
+  {
+    date: "2026-11-25",
+    category: "feature",
+    description:
+      "重要論点の「気になる」ボタンを戻し、その集計を管理画面に表示するようになりました。",
+  },
+  {
+    date: "2026-11-25",
+    category: "fix",
+    description:
+      "準備中・アーカイブ済みのテーマの論点を、参加者に表示しないようにしました。",
+  },
+  {
+    date: "2026-11-20",
+    category: "fix",
+    description:
+      "AI パイプラインの抽出ステージで設定したプロンプトが、実際の抽出に使われるようにしました。",
+  },
+  {
+    date: "2026-11-19",
+    category: "improvement",
+    description:
+      "課題・解決策と重要論点の文を、参加者が読みやすい長さと言葉で作るようにしました。",
+  },
+  {
+    date: "2026-11-19",
+    category: "improvement",
+    description:
+      "チャットで課題・解決策が登録されたときの通知を短い1行にし、全文は開いたときだけ表示するようにしました。",
+  },
+  {
+    date: "2026-11-19",
+    category: "fix",
+    description:
+      "重要論点のページのチャットで、AI がその論点について意見を聞くようにしました。",
+  },
+  {
+    date: "2026-11-13",
+    category: "feature",
+    description:
+      "重要論点に拾われなかった意見を「その他の意見」としてまとめ、参加者画面と管理画面に表示するようになりました。",
+  },
+  {
+    date: "2026-11-12",
+    category: "fix",
+    description:
+      "チャットの「登録されました」の通知を、自分の発言から抽出したときに1回だけ表示するようにしました。",
+  },
+  {
+    date: "2026-11-12",
+    category: "fix",
+    description:
+      "重要論点のページで、紐付いた意見がページを再読み込みしなくても表示されるようにしました。",
+  },
+  {
+    date: "2026-11-10",
+    category: "feature",
+    description:
+      "最小寄与人数（k）を有効にしたテーマでは、レポート例・ダイジェスト・ビジュアルレポート・討論分析などの生成物に参加者の原文を引用しないようにしました。原文がほぼそのまま含まれた生成物は書き直させ、保存しません。",
+  },
+  {
+    date: "2026-11-10",
+    category: "feature",
+    description:
+      "最小寄与人数（k）に満たない論点では、生成物の作成・公開をできないようにしました。",
+  },
+  {
+    date: "2026-11-09",
+    category: "feature",
+    description:
+      "最小寄与人数（k）を有効にしたテーマでは、管理者にも参加者の原文を返さないようにしました。",
+  },
+];
+
+/**
+ * 更新を日付ごとにまとめる
+ *
+ * @param entries 新しい順に並んだ更新の一覧
+ * @returns 日付ごとのまとまり。並びは入力の順を保つ
+ * 注意: 入力が日付順に並んでいる前提で、隣り合う同じ日付だけをまとめる。
+ *       並びの正しさは changelog.test.ts で検証している。
+ */
+export const groupChangelogByDate = (
+  entries: readonly ChangelogEntry[]
+): ChangelogDateGroup[] => {
+  const groups: ChangelogDateGroup[] = [];
+  for (const entry of entries) {
+    const lastGroup = groups.at(-1);
+    if (lastGroup?.date === entry.date) {
+      lastGroup.entries.push(entry);
+    } else {
+      groups.push({ date: entry.date, entries: [entry] });
+    }
+  }
+  return groups;
+};
