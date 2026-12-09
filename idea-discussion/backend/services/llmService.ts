@@ -12,6 +12,10 @@ import dotenv from "dotenv";
 import OpenAI from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions.js";
 import { getOpenRouterApiKey } from "./apiKeyService.js";
+import {
+  LlmCreditLimitExceededError,
+  isCreditLimitError,
+} from "./llmErrors.js";
 
 // dotenv is loaded in server.js, no need to load it again here.
 
@@ -106,7 +110,10 @@ async function callLLM(
     return content;
   } catch (error) {
     console.error("Error calling OpenRouter:", error);
-    // Implement retry logic if needed
+    // 利用上限への到達は、呼び出し元が利用者向けの案内に切り替えられるよう専用のエラーにする
+    if (isCreditLimitError(error)) {
+      throw new LlmCreditLimitExceededError({ cause: error });
+    }
     throw error;
   }
 }

@@ -22,6 +22,7 @@ vi.mock("openai", () => {
 });
 
 import { getOpenRouterApiKey } from "./apiKeyService.js";
+import { LlmCreditLimitExceededError } from "./llmErrors.js";
 import { callLLM, testLLM } from "./llmService.js";
 
 // Mock process.env
@@ -160,6 +161,31 @@ describe("llmService", () => {
       mockCreate.mockRejectedValue(apiError);
 
       await expect(callLLM(messages)).rejects.toThrow("API Error");
+    });
+
+    it("OpenRouter が 402（APIキーの利用上限に到達）を返したら、LlmCreditLimitExceededError を投げる", async () => {
+      // 前提: OpenAI SDK の APIError は HTTP ステータスを status に持つ
+      const creditLimitError = Object.assign(
+        new Error("402 Key limit exceeded"),
+        { status: 402 }
+      );
+      mockCreate.mockRejectedValue(creditLimitError);
+
+      // 検証: 呼び出し元が上限到達を判別できる専用のエラーになる
+      await expect(callLLM(messages)).rejects.toBeInstanceOf(
+        LlmCreditLimitExceededError
+      );
+    });
+
+    it("402 以外のステータスのエラーは、LlmCreditLimitExceededError にせずそのまま投げる", async () => {
+      // 前提: 429（レート制限）は利用上限とは別の失敗として扱う
+      const rateLimitError = Object.assign(new Error("429 Too Many Requests"), {
+        status: 429,
+      });
+      mockCreate.mockRejectedValue(rateLimitError);
+
+      // 検証: 元のエラーがそのまま呼び出し元に届く
+      await expect(callLLM(messages)).rejects.toBe(rateLimitError);
     });
   });
 
