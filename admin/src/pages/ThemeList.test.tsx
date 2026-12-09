@@ -8,7 +8,7 @@
  *       その編集画面の設定タブを開くことも検証する（何もせず戻ったときに空のテーマを残さないため。issue #241）。
  * 前提: apiClient と window.alert はモックする。
  */
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import React from "react";
@@ -154,8 +154,12 @@ describe("ThemeList の新規テーマ作成（issue #241）", () => {
     expect(apiClient.createTheme).toHaveBeenCalledWith({
       title: "在宅勤務の制度の見直し",
     });
-    expect(await screen.findByTestId("current-location")).toHaveTextContent(
-      "/themes/650000000000000000000007?tab=settings"
+    // 現在地の表示は遷移前から "/themes" として存在するため、要素を探すだけでは遷移を待てない。
+    // テーマの作成が終わって編集画面に移るまで待ってから判定する
+    await waitFor(() =>
+      expect(screen.getByTestId("current-location")).toHaveTextContent(
+        "/themes/650000000000000000000007?tab=settings"
+      )
     );
   });
 
