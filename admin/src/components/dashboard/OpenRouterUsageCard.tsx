@@ -5,10 +5,12 @@
  *       次のリセット日時を表示する（issue #256）。
  * 注意: 金額は OpenRouter の値のまま USD で表示する（円への換算はしない）。
  *       リセット日時は日本時間で表示する。利用額の API は admin 専用のため、admin のときだけ置くこと。
+ *       APIキーが未登録（バックエンドが 404 を返す）のときは、エラーではなく登録を促す案内を出す。
  */
 import type React from "react";
 import { useEffect, useState } from "react";
 import { apiClient } from "../../services/api/apiClient";
+import { ApiErrorType } from "../../services/api/apiError";
 import type { LimitReset, OpenRouterUsage } from "../../services/api/types";
 
 /** カードの見出し。region の名前にも使う */
@@ -42,6 +44,7 @@ const resetDateFormatter = new Intl.DateTimeFormat("ja-JP", {
 type UsageState =
   | { kind: "loading" }
   | { kind: "loaded"; usage: OpenRouterUsage }
+  | { kind: "notConfigured"; message: string }
   | { kind: "failed"; message: string };
 
 /** 上限の行の表示内容（リセット周期があれば括弧で添える） */
@@ -68,7 +71,7 @@ const UsageDetails: React.FC<{ usage: OpenRouterUsage }> = ({ usage }) => (
     )}
     {usage.nextResetAt !== null && (
       <>
-        <dt className="text-gray-600">次のリセット</dt>
+        <dt className="text-gray-600">次のリセット（予定）</dt>
         <dd className="font-medium">
           {resetDateFormatter.format(new Date(usage.nextResetAt))}
         </dd>
@@ -86,6 +89,11 @@ const OpenRouterUsageCard: React.FC = () => {
     void apiClient.getUsage().then((result) => {
       if (!isActive) return;
       if (result.isErr()) {
+        // APIキーの未登録（404）は障害ではないため、エラーとしては扱わず登録を促す
+        if (result.error.type === ApiErrorType.NOT_FOUND) {
+          setState({ kind: "notConfigured", message: result.error.message });
+          return;
+        }
         console.error(
           "OpenRouter の APIキーの利用額を取得できませんでした:",
           result.error
@@ -111,16 +119,24 @@ const OpenRouterUsageCard: React.FC = () => {
       {state.kind === "loading" && (
         <p className="text-gray-600">読み込み中です…</p>
       )}
+      {state.kind === "notConfigured" && (
+        <p className="text-gray-600">{state.message}</p>
+      )}
       {state.kind === "failed" && (
         <p className="text-destructive" role="alert">
           {state.message}
         </p>
       )}
-      {state.kind === "loaded" && <UsageDetails usage={state.usage} />}
-      <p className="text-gray-500 text-sm mt-4">
-        金額は OpenRouter の値（米ドル）です。当月の利用額は UTC
-        の暦月で集計されます。
-      </p>
+      {state.kind === "loaded" && (
+        <>
+          <UsageDetails usage={state.usage} />
+          <p className="text-gray-500 text-sm mt-4">
+            金額は OpenRouter の値（米ドル）です。当月の利用額は UTC
+            の暦月で集計されます。次のリセット日時は、OpenRouter
+            のリセットの規則（UTC の暦）から計算した予定です。
+          </p>
+        </>
+      )}
     </section>
   );
 };

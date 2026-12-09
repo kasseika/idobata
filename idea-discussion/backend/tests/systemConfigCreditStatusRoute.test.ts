@@ -46,6 +46,7 @@ vi.mock("../services/openRouterKeyStatusService.js", () => ({
 }));
 
 import systemConfigRoutes from "../routes/systemConfigRoutes.js";
+import { OpenRouterApiKeyNotConfiguredError } from "../services/apiKeyService.js";
 import {
   getOpenRouterCreditStatus,
   getOpenRouterUsage,
@@ -122,6 +123,18 @@ describe("GET /api/system-config/usage", () => {
 
     expect(res.status).toBe(403);
     expect(getOpenRouterUsage).not.toHaveBeenCalled();
+  });
+
+  test("OpenRouter の APIキーが未設定なら、障害ではないため 404 と OPENROUTER_API_KEY_NOT_CONFIGURED を返す", async () => {
+    // 前提: 導入直後で、システム設定に APIキーをまだ登録していない
+    vi.mocked(getOpenRouterUsage).mockRejectedValue(
+      new OpenRouterApiKeyNotConfiguredError()
+    );
+
+    const res = await getUsage(`Bearer ${fixtures.adminToken}`);
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe("OPENROUTER_API_KEY_NOT_CONFIGURED");
   });
 
   test("OpenRouter から取得できない場合は 502 を返す", async () => {

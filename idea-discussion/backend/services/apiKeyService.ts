@@ -21,6 +21,17 @@ interface CacheEntry {
 let cache: CacheEntry | null = null;
 
 /**
+ * OpenRouter の APIキーがシステム設定に登録されていないことを表すエラー
+ * 導入直後など、障害ではない状態を呼び出し元が見分けるために使う。
+ */
+export class OpenRouterApiKeyNotConfiguredError extends Error {
+  constructor() {
+    super("OpenRouter APIキーが設定されていません");
+    this.name = "OpenRouterApiKeyNotConfiguredError";
+  }
+}
+
+/**
  * OpenRouter APIキーを取得する
  *
  * DB（SystemConfig）に暗号化保存されたキーを復号して返す。
@@ -53,7 +64,7 @@ export async function getOpenRouterApiKey(): Promise<string> {
     return key;
   }
 
-  throw new Error("OpenRouter APIキーが設定されていません");
+  throw new OpenRouterApiKeyNotConfiguredError();
 }
 
 /**

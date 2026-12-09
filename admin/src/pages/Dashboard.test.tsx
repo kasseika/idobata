@@ -67,7 +67,7 @@ describe("Dashboard の OpenRouter API の利用状況", () => {
     expect(card).toHaveTextContent("当月の利用額$7.50");
     expect(card).toHaveTextContent("上限$20.00（毎月リセット）");
     expect(card).toHaveTextContent("上限までの残り$12.50");
-    expect(card).toHaveTextContent("次のリセット2027年1月1日 09:00");
+    expect(card).toHaveTextContent("次のリセット（予定）2027年1月1日 09:00");
   });
 
   test("上限が設定されていなければ、上限は「設定なし」と表示し、残りとリセット日時は表示しない", async () => {
@@ -90,7 +90,7 @@ describe("Dashboard の OpenRouter API の利用状況", () => {
     expect(card).toHaveTextContent("当月の利用額$2.25");
     expect(card).toHaveTextContent("上限設定なし");
     expect(card).not.toHaveTextContent("上限までの残り");
-    expect(card).not.toHaveTextContent("次のリセット");
+    expect(screen.queryByText("次のリセット（予定）")).not.toBeInTheDocument();
   });
 
   test("利用状況を取得できなかったときは、取得できなかったことを表示する", async () => {
@@ -108,11 +108,35 @@ describe("Dashboard の OpenRouter API の利用状況", () => {
 
     render(<Dashboard />);
 
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "OpenRouter から APIキーの利用額を取得できませんでした。"
+    );
+    // 検証: 金額を表示していないので、金額の注記は出さない
+    expect(screen.queryByText(/米ドル/)).not.toBeInTheDocument();
+  });
+
+  test("APIキーが未設定のときは、エラーではなく登録を促す案内を表示する", async () => {
+    // 前提: 導入直後で、システム設定に APIキーをまだ登録していない（バックエンドは 404 を返す）
+    loginAs("admin");
+    vi.mocked(apiClient.getUsage).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.NOT_FOUND,
+          "OpenRouter の APIキーが設定されていません。システム設定で登録してください。",
+          404
+        )
+      )
+    );
+
+    render(<Dashboard />);
+
+    // 検証: 案内は表示するが、エラー（role="alert"）としては扱わない
     expect(
       await screen.findByText(
-        "OpenRouter から APIキーの利用額を取得できませんでした。"
+        "OpenRouter の APIキーが設定されていません。システム設定で登録してください。"
       )
     ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   test("editor には利用状況を表示せず、利用額の API も呼ばない", () => {

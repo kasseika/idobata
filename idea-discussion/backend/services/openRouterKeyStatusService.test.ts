@@ -101,6 +101,17 @@ describe("getOpenRouterCreditStatus", () => {
     });
   });
 
+  it("応答に limit_reset や usage_monthly が無くても、limit_remaining だけで判定できる", async () => {
+    // 前提: 上限到達のバナーは limit_remaining だけを使うため、ほかの項目が欠けても判定を止めない
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { data: { limit: 20, limit_remaining: 0, usage: 20 } },
+    });
+
+    await expect(getOpenRouterCreditStatus()).resolves.toEqual({
+      creditLimitReached: true,
+    });
+  });
+
   it("応答に limit_remaining が数値でも null でもない場合は、判定せずエラーにする", async () => {
     // 前提: OpenRouter の応答の形が想定と違う
     vi.mocked(axios.get).mockResolvedValue(

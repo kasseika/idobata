@@ -79,6 +79,21 @@ describe("apiKeyService", () => {
       );
     });
 
+    it("DBにAPIキーが未設定の場合は、呼び出し元が見分けられる OpenRouterApiKeyNotConfiguredError をスローすること", async () => {
+      const {
+        getOpenRouterApiKey,
+        invalidateApiKeyCache,
+        OpenRouterApiKeyNotConfiguredError,
+      } = await import("./apiKeyService.js");
+      invalidateApiKeyCache();
+
+      mockFindOne.mockResolvedValue(null);
+
+      await expect(getOpenRouterApiKey()).rejects.toBeInstanceOf(
+        OpenRouterApiKeyNotConfiguredError
+      );
+    });
+
     it("2回目の呼び出しはキャッシュから返すこと（DBアクセスが1回のみ）", async () => {
       const { getOpenRouterApiKey, invalidateApiKeyCache } = await import(
         "./apiKeyService.js"

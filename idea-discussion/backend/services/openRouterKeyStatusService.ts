@@ -79,11 +79,11 @@ function isLimitResetOrNull(value: unknown): value is LimitReset | null {
 }
 
 /**
- * GET /api/v1/key の応答本文を検証し、必要な値を取り出す
+ * 応答本文から data オブジェクトを取り出す
  * @param body - GET /api/v1/key の応答本文
- * @throws 応答の形が想定と違う場合
+ * @throws data が無い場合
  */
-function parseKeyInfo(body: unknown): OpenRouterKeyInfo {
+function extractKeyData(body: unknown): Record<string, unknown> {
   if (
     typeof body !== "object" ||
     body === null ||
@@ -95,7 +95,31 @@ function parseKeyInfo(body: unknown): OpenRouterKeyInfo {
       "OpenRouter の GET /api/v1/key の応答に data がありません。"
     );
   }
-  const data: Record<string, unknown> = { ...body.data };
+  return { ...body.data };
+}
+
+/**
+ * 上限到達の判定に使う limit_remaining だけを検証して取り出す
+ * バナーの判定を、利用額の表示にしか使わない項目の有無に左右させないため、ほかの項目は見ない。
+ * @param data - GET /api/v1/key の応答の data
+ * @throws limit_remaining が数値でも null でもない場合
+ */
+function parseLimitRemaining(data: Record<string, unknown>): number | null {
+  const { limit_remaining } = data;
+  if (!isNumberOrNull(limit_remaining)) {
+    throw new Error(
+      "OpenRouter の GET /api/v1/key の応答に limit_remaining（数値または null）がありません。"
+    );
+  }
+  return limit_remaining;
+}
+
+/**
+ * 利用額の表示に使う値を検証して取り出す
+ * @param data - GET /api/v1/key の応答の data
+ * @throws limit / limit_remaining / limit_reset / usage_monthly の形が想定と違う場合
+ */
+function parseKeyInfo(data: Record<string, unknown>): OpenRouterKeyInfo {
   const { limit, limit_remaining, limit_reset, usage_monthly } = data;
   if (
     !isNumberOrNull(limit) ||
@@ -116,16 +140,16 @@ function parseKeyInfo(body: unknown): OpenRouterKeyInfo {
 }
 
 /**
- * 設定済みの APIキーで GET /api/v1/key を呼び、応答を検証して返す
- * @throws APIキーが未設定・OpenRouter への通信に失敗・応答の形が想定と違う場合
+ * 設定済みの APIキーで GET /api/v1/key を呼び、応答の data を返す
+ * @throws APIキーが未設定・OpenRouter への通信に失敗・応答に data が無い場合
  */
-async function fetchKeyInfo(): Promise<OpenRouterKeyInfo> {
+async function fetchKeyData(): Promise<Record<string, unknown>> {
   const apiKey = await getOpenRouterApiKey();
   const response = await axios.get(OPENROUTER_KEY_ENDPOINT, {
     headers: { Authorization: `Bearer ${apiKey}` },
     timeout: OPENROUTER_KEY_TIMEOUT_MS,
   });
-  return parseKeyInfo(response.data);
+  return extractKeyData(response.data);
 }
 
 /**
@@ -172,7 +196,7 @@ function computeNextResetAt(
  * @throws APIキーが未設定・OpenRouter への通信に失敗・応答の形が想定と違う場合
  */
 export async function getOpenRouterCreditStatus(): Promise<OpenRouterCreditStatus> {
-  const { limitRemaining } = await fetchKeyInfo();
+  const limitRemaining = parseLimitRemaining(await fetchKeyData());
   // 上限が未設定（null）なら、上限に達することはない
   return {
     creditLimitReached: limitRemaining !== null && limitRemaining <= 0,
@@ -181,6 +205,8 @@ export async function getOpenRouterCreditStatus(): Promise<OpenRouterCreditStatu
 
 /**
  * 設定済みの OpenRouter APIキーの利用額・上限・次のリセット日時を取得する
+ * 注意: 次のリセット日時は OpenRouter から受け取るのではなく、ドキュメントにあるリセットの規則
+ *       （UTC の暦: 日は毎日 00:00、週は月曜 00:00、月は1日 00:00）から計算した予定である。
  * @param now - 次のリセット日時の計算に使う現在時刻（テストで固定するために受け取る）
  * @returns 利用額と上限
  * @throws APIキーが未設定・OpenRouter への通信に失敗・応答の形が想定と違う場合
@@ -188,7 +214,7 @@ export async function getOpenRouterCreditStatus(): Promise<OpenRouterCreditStatu
 export async function getOpenRouterUsage(
   now: Date = new Date()
 ): Promise<OpenRouterUsage> {
-  const keyInfo = await fetchKeyInfo();
+  const keyInfo = parseKeyInfo(await fetchKeyData());
   const nextResetAt = computeNextResetAt(keyInfo.limitReset, now);
   return {
     limitUsd: keyInfo.limit,
