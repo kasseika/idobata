@@ -8,6 +8,7 @@
 
 import type { Request, Response } from "express";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
 import Problem from "../models/Problem.js";
@@ -122,6 +123,7 @@ export const getTopPageData = async (req: Request, res: Response) => {
         const questionLink = await QuestionLink.findOne({
           linkedItemId: opinion._id,
           linkedItemType: opinion.type,
+          ...relevantQuestionLinkCondition,
         }).populate<{ questionId: ISharpQuestion }>("questionId");
 
         // Get author info from chat thread
@@ -195,11 +197,13 @@ export const getTopPageData = async (req: Request, res: Response) => {
         const issueCount = await QuestionLink.countDocuments({
           questionId,
           linkedItemType: "problem",
+          ...relevantQuestionLinkCondition,
         });
 
         const solutionCount = await QuestionLink.countDocuments({
           questionId,
           linkedItemType: "solution",
+          ...relevantQuestionLinkCondition,
         });
 
         const likeCount = await Like.countDocuments({

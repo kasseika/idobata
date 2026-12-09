@@ -4,8 +4,8 @@
  * 目的: 重要論点に拾われなかった意見を、テーマごとにまとめる（issue #147）。
  *       #146 の追加実験では、匿名投稿の40%がどの重要論点にもリンクされず、参加者向けの集約に現れなかった。
  * 仕様:
- *   - 材料は、テーマの課題のうち、表示される重要論点のどれにも relevanceScore
- *     CONTRIBUTION_MIN_RELEVANCE_SCORE 以上でリンクされていないもの。
+ *   - 材料は、テーマの課題のうち、表示される重要論点のどれにも関連度の基準
+ *     （constants/questionLinkRelevance.ts）を満たすリンクがないもの。
  *     リンクがない課題・弱いリンクしかない課題・k で非表示の論点にだけリンクされた課題が入る
  *   - LLM で趣旨が近い課題をグループに分け、グループごとに要約させる
  *   - k が有効なテーマでは、次の条件をかける
@@ -17,6 +17,7 @@
  * 注意: プロンプトはパイプライン設定（Theme.pipelineConfig）で上書きできない。
  *       脅威モデルに管理者を含むため（#146）、k が有効なテーマで管理者が条件を外せないようにする。
  */
+import { isRelevantQuestionLink } from "../constants/questionLinkRelevance.js";
 import OtherOpinions from "../models/OtherOpinions.js";
 import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
@@ -24,7 +25,6 @@ import SharpQuestion from "../models/SharpQuestion.js";
 import Theme from "../models/Theme.js";
 import { type LLMMessage, callLLM } from "../services/llmService.js";
 import {
-  CONTRIBUTION_MIN_RELEVANCE_SCORE,
   resolveAuthorIds,
   selectVisibleQuestions,
 } from "../services/minContributorsService.js";
@@ -129,11 +129,7 @@ const findUncoveredProblems = async (themeId: string) => {
   // スコアの閾値はクエリではなくここで判定する（スコアのないリンクを確実に除くため）
   const coveredProblemIds = new Set(
     links
-      .filter(
-        (link) =>
-          typeof link.relevanceScore === "number" &&
-          link.relevanceScore >= CONTRIBUTION_MIN_RELEVANCE_SCORE
-      )
+      .filter(isRelevantQuestionLink)
       .map((link) => String(link.linkedItemId))
   );
 

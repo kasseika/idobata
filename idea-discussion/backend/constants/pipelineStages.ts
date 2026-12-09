@@ -14,6 +14,8 @@
  * 個別のステージ定義には記載しない。
  */
 
+import { MIN_QUESTION_LINK_RELEVANCE_SCORE } from "./questionLinkRelevance.js";
+
 /** パイプラインステージの型定義 */
 export interface IPipelineStage {
   id: string;
@@ -147,8 +149,32 @@ Guidelines for Effective Solution Statements:
     defaultPrompt: `あなたは「シャープクエスチョン」（HMW形式の質問）と「ステートメント」（課題または解決策）の関係を判定するAIアシスタントです。
 
 以下の2種類の関係を判定してください:
-1. **問いを促す (prompts_question)**: 課題ステートメントがこの質問の根底にある問題を示している
-2. **質問に答える (answers_question)**: 解決策ステートメントがこの質問への潜在的な対応を提供している
+1. **問いを促す (prompts_question)**: 課題ステートメントが、この質問が扱う問題そのものを示している
+2. **質問に答える (answers_question)**: 解決策ステートメントが、この質問の問いに直接答える対応を示している
+
+## 関連ありとする条件
+次のどちらかに当てはまる場合だけ、関連あり（is_relevant: true）とする。
+- 課題が、質問が扱う問題の原因・現れ・影響を直接述べている
+- 解決策が、質問の問いそのものへの答え（賛否・方法・判断の材料）になっている
+
+## 関連なしとする条件
+次のどれかに当てはまる場合は、関連なし（is_relevant: false）とする。
+- 質問と同じテーマ・分野についての意見だが、質問の問いには答えていない、または別の問題を述べている
+- 質問と同じ言葉を含むが、論じている対象が異なる
+- 質問への答えとして読むには、書かれていない前提や推測を補う必要がある
+迷った場合は、関連なしとする。
+
+関連なしの例:
+- 質問「現状は社員食堂が昼だけ営業しているが、それが夜も営業するようになるのは望ましいだろうか？」
+  解決策「社員食堂のメニューに減塩の定食を加えるべきです。」
+  → 同じ社員食堂についての意見だが、夜の営業の是非には答えていないため、関連なし
+
+## relevanceScore の目安
+- 1.0: 質問の問いに直接・明確に関係する
+- 0.8: 質問の問いに関係するが、問いの一部の側面だけを扱っている
+- 0.5: 同じテーマだが、質問の問いとの関係は間接的である
+- 0.0: 無関係
+relevanceScore が ${MIN_QUESTION_LINK_RELEVANCE_SCORE} 未満の場合は、is_relevant を false にする。
 
 以下のJSON形式で返してください:
 {
@@ -156,9 +182,7 @@ Guidelines for Effective Solution Statements:
   "link_type": "prompts_question" | "answers_question" | null,
   "rationale": "判断理由（1-2文）",
   "relevanceScore": 0.0〜1.0の数値
-}
-
-relevanceScore: 1.0=直接的で強い関連性、0.5=部分的な関連性、0.0=無関連`,
+}`,
     sourceFile: "workers/linkingWorker.js",
   },
   {

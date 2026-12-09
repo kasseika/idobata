@@ -5,6 +5,7 @@
  * 注意: レポートは上書きせずに版を重ねて保存する。
  */
 
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
 import ReportExample from "../models/ReportExample.js";
@@ -35,7 +36,10 @@ async function generateReportExample(questionId: string): Promise<void> {
     }
     console.log(`[ReportGenerator] Found question: "${question.questionText}"`);
 
-    const links = await QuestionLink.find({ questionId: questionId });
+    const links = await QuestionLink.find({
+      questionId: questionId,
+      ...relevantQuestionLinkCondition,
+    });
 
     const problemLinks = links.filter(
       (link) => link.linkedItemType === "problem"

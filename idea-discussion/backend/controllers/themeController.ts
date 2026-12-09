@@ -12,6 +12,7 @@ import mongoose from "mongoose";
 import { DEFAULT_CHAT_SYSTEM_PROMPT } from "../constants/defaultPrompts.js";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { PIPELINE_STAGES } from "../constants/pipelineStages.js";
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import { isHiddenFromParticipants } from "../constants/themeStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
@@ -386,12 +387,14 @@ export const getThemeDetail = async (req: Request, res: Response) => {
         const issueCount = await QuestionLink.countDocuments({
           questionId,
           linkedItemType: "problem",
+          ...relevantQuestionLinkCondition,
         });
 
         // このキークエスチョンに関連する解決策数を取得
         const solutionCount = await QuestionLink.countDocuments({
           questionId,
           linkedItemType: "solution",
+          ...relevantQuestionLinkCondition,
         });
 
         const voteCount = await Like.countDocuments({

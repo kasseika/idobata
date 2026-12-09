@@ -70,6 +70,10 @@ import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import {
+  type FakeQuestionLink,
+  matchesLinkFilter,
+} from "./helpers/fakeQuestionLinks.js";
 
 /**
  * モック用のテーマデータを生成するヘルパー関数
@@ -969,6 +973,54 @@ describe("getThemeDetail コントローラー - 表示順の検証", () => {
     expect(responseData.keyQuestions[0].questionText).toBe("関連数5の論点");
     expect(responseData.keyQuestions[1].questionText).toBe("関連数3の論点");
     expect(responseData.keyQuestions[2].questionText).toBe("関連数1の論点");
+  });
+
+  test("課題数・解決策数に、関連度 0.8 未満の紐付けと関連度のない紐付けを数えないこと（issue #263）", async () => {
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockThemeDoc()
+    );
+    mockSharpQuestionFind([
+      {
+        _id: "論点ID001",
+        questionText: "通信費の自己負担は望ましいか",
+        toObject: () => ({
+          _id: "論点ID001",
+          questionText: "通信費の自己負担は望ましいか",
+        }),
+      },
+    ]);
+    mockProblemFind([]);
+    mockSolutionFind([]);
+    // 前提: 論点ID001 に、課題が3件（関連度 0.9・0.5・なし）、解決策が2件（関連度 0.8・0.6）紐付いている
+    const links: FakeQuestionLink[] = [
+      { relevanceScore: 0.9, type: "problem" as const },
+      { relevanceScore: 0.5, type: "problem" as const },
+      { relevanceScore: undefined, type: "problem" as const },
+      { relevanceScore: 0.8, type: "solution" as const },
+      { relevanceScore: 0.6, type: "solution" as const },
+    ].map(({ relevanceScore, type }, index) => ({
+      questionId: "論点ID001",
+      linkedItemId: `意見ID00${index + 1}`,
+      linkedItemType: type,
+      linkType: type === "problem" ? "prompts_question" : "answers_question",
+      relevanceScore,
+    }));
+    (
+      QuestionLink.countDocuments as ReturnType<typeof vi.fn>
+    ).mockImplementation(
+      async (filter: Record<string, unknown>) =>
+        links.filter((link) => matchesLinkFilter(link, filter)).length
+    );
+    (Like.countDocuments as ReturnType<typeof vi.fn>).mockResolvedValue(0);
+
+    const { req, res } = createDetailReqRes();
+    await getThemeDetail(req as unknown as Request, res as unknown as Response);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const [keyQuestion] = res.json.mock.calls[0][0].keyQuestions;
+    // 関連度 0.8 以上の紐付けだけを数える
+    expect(keyQuestion.issueCount).toBe(1);
+    expect(keyQuestion.solutionCount).toBe(1);
   });
 });
 

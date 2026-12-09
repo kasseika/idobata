@@ -289,3 +289,159 @@ describe("linkItemToQuestions の更新通知", () => {
     );
   });
 });
+
+describe("linkItemToQuestions の紐付けの保存（issue #263）", () => {
+  const themeId = "650000000000000000000001";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: "質問ID001",
+        questionText:
+          "現状は在宅勤務の通信費を会社が負担しているが、それが自己負担になるのは望ましいだろうか？",
+        themeId,
+      },
+    ]);
+    (resolveStageConfig as ReturnType<typeof vi.fn>).mockResolvedValue({
+      model: "テスト用モデル",
+      prompt: "テスト用プロンプト",
+    });
+    (Problem.findById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      _id: "課題ID001",
+      statement: "在宅勤務の通信費を自己負担にすると、家計を圧迫します。",
+      themeId,
+      sourceType: "chat",
+      sourceOriginId: "650000000000000000000099",
+    });
+  });
+
+  /** 保存した紐付けの内容（findOneAndUpdate の更新内容）を返す */
+  const savedLink = () =>
+    (QuestionLink.findOneAndUpdate as ReturnType<typeof vi.fn>).mock
+      .calls[0][1];
+
+  test("LLM が関連ありとした紐付けは、関連度が閾値未満でも、その関連度のまま保存すること", async () => {
+    // 前提: 閾値は読む側でかけるため、保存時には除かない
+    (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+      is_relevant: true,
+      link_type: "prompts_question",
+      relevanceScore: 0.5,
+      rationale: "通信費の負担に触れている",
+    });
+
+    await linkItemToQuestions("課題ID001", "problem");
+
+    expect(savedLink().relevanceScore).toBe(0.5);
+  });
+
+  test.each([
+    {
+      condition: "関連度を返さない",
+      response: { is_relevant: true, link_type: "prompts_question" },
+    },
+    {
+      condition: "関連度が 0〜1 の範囲外",
+      response: {
+        is_relevant: true,
+        link_type: "prompts_question",
+        relevanceScore: 90,
+      },
+    },
+    {
+      condition: "関連度が数値でない",
+      response: {
+        is_relevant: true,
+        link_type: "prompts_question",
+        relevanceScore: "高い",
+      },
+    },
+    {
+      condition: '関連ありかどうかが真偽値でない（文字列の "false"）',
+      response: {
+        is_relevant: "false",
+        link_type: "prompts_question",
+        relevanceScore: 0.9,
+      },
+    },
+  ])(
+    "LLM の応答の形が不正（$condition）なら、紐付けを保存しないこと",
+    async ({ response }) => {
+      // 前提: 不正な応答を保存すると、関連度の基準をすり抜けたり、関連なしの判定が関連ありとして扱われたりする
+      (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue(response);
+
+      await linkItemToQuestions("課題ID001", "problem");
+
+      expect(QuestionLink.findOneAndUpdate).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each([
+    { itemType: "problem" as const, expected: "prompts_question" },
+    { itemType: "solution" as const, expected: "answers_question" },
+  ])(
+    "$itemType の紐付けは、LLM が返した関係の種類にかかわらず $expected として保存すること",
+    async ({ itemType, expected }) => {
+      // 前提: 関係の種類は課題か解決策かで決まる。実際の LLM は、課題にも answers_question を返すことがあった
+      const item = {
+        _id: "意見ID001",
+        statement: "在宅勤務の通信費を自己負担にすると、家計を圧迫します。",
+        themeId,
+        sourceType: "chat",
+        sourceOriginId: "650000000000000000000099",
+      };
+      (Problem.findById as ReturnType<typeof vi.fn>).mockResolvedValue(item);
+      (Solution.findById as ReturnType<typeof vi.fn>).mockResolvedValue(item);
+      (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+        is_relevant: true,
+        link_type:
+          expected === "prompts_question"
+            ? "answers_question"
+            : "prompts_question",
+        relevanceScore: 0.9,
+        rationale: "通信費の負担に直接触れている",
+      });
+
+      await linkItemToQuestions("意見ID001", itemType);
+
+      expect(savedLink().linkType).toBe(expected);
+    }
+  );
+
+  test("判定の形（真偽値・関係の種類・0〜1 の関連度）を JSON Schema で LLM に指定すること", async () => {
+    (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+      is_relevant: false,
+      link_type: null,
+      relevanceScore: 0.1,
+      rationale: "別の問題を述べている",
+    });
+
+    await linkItemToQuestions("課題ID001", "problem");
+
+    // 検証: LLM 呼び出しの4番目の引数で、判定の各項目の型と範囲を指定している
+    const [, , , options] = (callLLM as ReturnType<typeof vi.fn>).mock.calls[0];
+    const { properties, required } = options.jsonSchema.schema;
+    expect(properties.is_relevant).toEqual({ type: "boolean" });
+    expect(properties.relevanceScore).toMatchObject({
+      type: "number",
+      minimum: 0,
+      maximum: 1,
+    });
+    expect(required).toEqual(
+      expect.arrayContaining(["is_relevant", "link_type", "relevanceScore"])
+    );
+  });
+
+  test("LLM が関連なしとした紐付けは、保存しないこと", async () => {
+    (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+      is_relevant: false,
+      link_type: null,
+      relevanceScore: 0.2,
+      rationale: "別の問題を述べている",
+    });
+
+    await linkItemToQuestions("課題ID001", "problem");
+
+    expect(QuestionLink.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+});

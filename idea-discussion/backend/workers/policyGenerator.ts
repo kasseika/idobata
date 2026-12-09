@@ -11,6 +11,7 @@
 const QUOTE_INSTRUCTION =
   "- できる限り具体性が高く、生の声（引用など）を取り入れてください。";
 
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import PolicyDraft from "../models/PolicyDraft.js";
 import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
@@ -46,7 +47,10 @@ async function generatePolicyDraft(questionId: string): Promise<void> {
       (await resolveNoQuoteInstruction(question.themeId)) ?? QUOTE_INSTRUCTION;
 
     // 2. Fetch related Problem and Solution statements via QuestionLink with relevanceScore
-    const links = await QuestionLink.find({ questionId: questionId });
+    const links = await QuestionLink.find({
+      questionId: questionId,
+      ...relevantQuestionLinkCondition,
+    });
 
     // Separate problem and solution links
     const problemLinks = links.filter(

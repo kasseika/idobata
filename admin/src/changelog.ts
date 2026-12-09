@@ -46,6 +46,12 @@ export interface ChangelogDateGroup {
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
     date: "2026-12-09",
+    category: "fix",
+    description:
+      "重要論点との関連が薄い意見まで論点に結び付けて扱っていたため、論点ごとのレポート例・論点分析・ビジュアルレポート・ダイジェスト・政策ドラフトが似通っていた問題を修正しました。論点に強く関連する意見だけを使い、論点詳細ページの意見一覧や件数にも関連の強い意見だけを表示します。",
+  },
+  {
+    date: "2026-12-09",
     category: "feature",
     description:
       "ダッシュボードで OpenRouter API の利用状況（当月の利用額・上限・上限までの残り）を確認できるようになりました（管理者のみ）。",

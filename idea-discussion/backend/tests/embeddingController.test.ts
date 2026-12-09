@@ -77,6 +77,11 @@ import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
 import { generateEmbeddings } from "../services/embedding/embeddingService.js";
+import {
+  type FakeQuestionLink,
+  fakeQuery,
+  matchesLinkFilter,
+} from "./helpers/fakeQuestionLinks.js";
 
 /** モック用ヘルパー: req/res オブジェクトを生成する */
 const createMockReqRes = (
@@ -331,6 +336,67 @@ describe("generateQuestionEmbeddings", () => {
       expect.objectContaining({ _id: { $in: ["課題ID001"] } }),
       { $addToSet: { embeddingGeneratedCollections: 別モデルQuestionマーカー } }
     );
+  });
+
+  test("関連度 0.8 未満の紐付けと関連度のない紐付けの課題・解決策は、embedding の生成対象にしないこと（issue #263）", async () => {
+    // 前提: 課題は関連度 0.9・0.5・なし、解決策は関連度 0.8・0.6 で、この論点に紐付いている
+    const links: FakeQuestionLink[] = [
+      ["strongProblemId", "problem", 0.9],
+      ["weakProblemId", "problem", 0.5],
+      ["unscoredProblemId", "problem", undefined],
+      ["strongSolutionId", "solution", 0.8],
+      ["weakSolutionId", "solution", 0.6],
+    ].map(([linkedItemId, linkedItemType, relevanceScore]) => ({
+      questionId: 質問ID,
+      linkedItemId: linkedItemId as string,
+      linkedItemType: linkedItemType as "problem" | "solution",
+      linkType:
+        linkedItemType === "problem" ? "prompts_question" : "answers_question",
+      relevanceScore: relevanceScore as number | undefined,
+    }));
+    (QuestionLink.find as ReturnType<typeof vi.fn>).mockImplementation(
+      (filter: Record<string, unknown>) =>
+        fakeQuery(links.filter((link) => matchesLinkFilter(link, filter)))
+    );
+    // 課題・解決策は、_id の $in で絞って返す
+    const itemFind =
+      (statements: Record<string, string>) =>
+      (filter: { _id: { $in: string[] } }) => ({
+        lean: vi.fn().mockResolvedValue(
+          filter._id.$in.map((id) => ({
+            _id: id,
+            statement: statements[id],
+            embeddingGeneratedCollections: [],
+          }))
+        ),
+      });
+    (Problem.find as ReturnType<typeof vi.fn>).mockImplementation(
+      itemFind({
+        strongProblemId: "在宅勤務の通信費を自己負担にすると家計を圧迫します。",
+        weakProblemId: "在宅勤務の日は同僚と雑談する機会が減ります。",
+        unscoredProblemId: "在宅勤務の勤怠の記録方法が部署ごとに違います。",
+      })
+    );
+    (Solution.find as ReturnType<typeof vi.fn>).mockImplementation(
+      itemFind({
+        strongSolutionId: "通信費は会社が一律で月額を補助します。",
+        weakSolutionId: "共用の端末を数台だけ残して貸し出します。",
+      })
+    );
+    const { req, res } = createMockReqRes({ questionId: 質問ID }, {});
+
+    await generateQuestionEmbeddings(
+      req as unknown as Request,
+      res as unknown as Response
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const [items] = (generateEmbeddings as ReturnType<typeof vi.fn>).mock
+      .calls[0];
+    expect(items.map((item: { id: string }) => item.id)).toEqual([
+      "strongProblemId",
+      "strongSolutionId",
+    ]);
   });
 });
 

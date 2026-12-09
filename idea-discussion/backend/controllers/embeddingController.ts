@@ -7,6 +7,7 @@
 
 import type { Request, Response } from "express";
 import { DEFAULT_EMBEDDING_MODEL } from "../constants/pipelineStages.js";
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
@@ -218,6 +219,7 @@ const generateQuestionEmbeddings = async (req: Request, res: Response) => {
       const problemLinks = await QuestionLink.find({
         questionId,
         linkedItemType: "problem",
+        ...relevantQuestionLinkCondition,
       });
       const problemIds = problemLinks.map((link) => link.linkedItemId);
       const problems = await Problem.find({
@@ -240,6 +242,7 @@ const generateQuestionEmbeddings = async (req: Request, res: Response) => {
       const solutionLinks = await QuestionLink.find({
         questionId,
         linkedItemType: "solution",
+        ...relevantQuestionLinkCondition,
       });
       const solutionIds = solutionLinks.map((link) => link.linkedItemId);
       const solutions = await Solution.find({

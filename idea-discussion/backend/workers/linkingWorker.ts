@@ -2,6 +2,10 @@
  * リンキングワーカー
  *
  * 目的: 課題・解決策と重要論点（SharpQuestion）の関連性を LLM で判定し、QuestionLink を生成する。
+ * 仕様: LLM が関連あり（is_relevant: true）とした紐付けは、関連度（relevanceScore）に関係なく保存する。
+ *       「関連あり」として使う関連度の基準は、読む側が constants/questionLinkRelevance.ts の基準でかける（issue #263）。
+ *       判定の形（真偽値・関係の種類・0〜1 の関連度）は JSON Schema で LLM に指定し、受け取った応答も検証する。
+ *       形が不正な応答は保存せず、理由をログに残す（スキーマの守られ方がプロバイダーによって異なるため）。
  * 注意: linkQuestionToAllItems は DB アクセスをループ外に集約し、N+1 問題を回避している。
  *       linkSpecificQuestionToItem は外部から呼び出されるため既存シグネチャを維持し、
  *       内部で DB 取得後に _executeLinking を呼ぶ。
@@ -13,19 +17,91 @@ import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
-import { callLLM } from "../services/llmService.js";
+import { type LLMJsonSchema, callLLM } from "../services/llmService.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
 import { emitExtractionUpdate } from "../services/socketService.js";
 
 const DEFAULT_CONCURRENCY_LIMIT = 10;
 
-/** リンキング判定 LLM レスポンスの型 */
-interface LinkingLLMResponse {
-  is_relevant?: boolean;
-  link_type?: string;
-  relevanceScore?: number;
-  rationale?: string;
-}
+/** 紐付けの関係の種類（QuestionLink.linkType の値） */
+const LINK_TYPES = ["prompts_question", "answers_question"] as const;
+type LinkType = (typeof LINK_TYPES)[number];
+
+/**
+ * 意見の種類ごとの、紐付けの関係の種類
+ *
+ * 関係の種類は課題か解決策かで決まるため、LLM の返す link_type ではなくこの対応で決める。
+ * 実際の LLM は、課題にも answers_question を返すことがあった（issue #263 の検証）。
+ */
+const LINK_TYPE_BY_ITEM_TYPE = {
+  problem: "prompts_question",
+  solution: "answers_question",
+} as const satisfies Record<"problem" | "solution", LinkType>;
+
+/** LLM に指定する、リンキング判定の出力の形 */
+const LINKING_JUDGEMENT_SCHEMA: LLMJsonSchema = {
+  name: "linking_judgement",
+  schema: {
+    type: "object",
+    properties: {
+      is_relevant: { type: "boolean" },
+      link_type: { type: ["string", "null"], enum: [...LINK_TYPES, null] },
+      rationale: { type: "string" },
+      relevanceScore: { type: "number", minimum: 0, maximum: 1 },
+    },
+    required: ["is_relevant", "link_type", "rationale", "relevanceScore"],
+    additionalProperties: false,
+  },
+};
+
+/** 検証済みのリンキング判定（関連ありの場合だけ、保存に使う項目を持つ） */
+type LinkingJudgement =
+  | { isRelevant: false }
+  | { isRelevant: true; relevanceScore: number; rationale: string };
+
+/**
+ * LLM の応答を、リンキング判定として検証する
+ *
+ * @param response - callLLM が返した、JSON をパースした値
+ * @returns 検証済みの判定
+ * @throws 形が不正な場合（is_relevant が真偽値でない。関連ありなのに関連度が 0〜1 の数値でない）
+ * 注意: 関連なしの判定は保存しないため、関連度などの他の項目は検証しない。
+ *       link_type は使わない（関係の種類は LINK_TYPE_BY_ITEM_TYPE で決める）ため、検証しない。
+ */
+const parseLinkingJudgement = (response: unknown): LinkingJudgement => {
+  if (typeof response !== "object" || response === null) {
+    throw new Error(
+      `リンキング判定の応答がオブジェクトではありません: ${JSON.stringify(response)}`
+    );
+  }
+  const { is_relevant, relevanceScore, rationale } = response as Record<
+    string,
+    unknown
+  >;
+  if (typeof is_relevant !== "boolean") {
+    throw new Error(
+      `is_relevant が真偽値ではありません: ${JSON.stringify(is_relevant)}`
+    );
+  }
+  if (!is_relevant) {
+    return { isRelevant: false };
+  }
+  if (
+    typeof relevanceScore !== "number" ||
+    !Number.isFinite(relevanceScore) ||
+    relevanceScore < 0 ||
+    relevanceScore > 1
+  ) {
+    throw new Error(
+      `relevanceScore が 0〜1 の数値ではありません: ${JSON.stringify(relevanceScore)}`
+    );
+  }
+  return {
+    isRelevant: true,
+    relevanceScore,
+    rationale: typeof rationale === "string" && rationale ? rationale : "N/A",
+  };
+};
 
 /** リンキング対象アイテムの最小限の型 */
 interface LinkableItem {
@@ -65,15 +141,15 @@ Analyze the relationship and provide the JSON output.`,
   ];
 
   try {
-    const llmResponse = (await callLLM(
-      promptMessages,
-      true,
-      linkingModel
-    )) as LinkingLLMResponse;
+    const judgement = parseLinkingJudgement(
+      await callLLM(promptMessages, true, linkingModel, {
+        jsonSchema: LINKING_JUDGEMENT_SCHEMA,
+      })
+    );
 
-    if (llmResponse?.is_relevant) {
+    if (judgement.isRelevant) {
       console.log(
-        `[LinkingWorker] Found relevant link: Question ${question._id} <-> ${itemType} ${item._id} (Type: ${llmResponse.link_type})`
+        `[LinkingWorker] Found relevant link: Question ${question._id} <-> ${itemType} ${item._id} (Type: ${LINK_TYPE_BY_ITEM_TYPE[itemType]})`
       );
       await QuestionLink.findOneAndUpdate(
         { questionId: question._id, linkedItemId: item._id },
@@ -81,16 +157,16 @@ Analyze the relationship and provide the JSON output.`,
           questionId: question._id,
           linkedItemId: item._id,
           linkedItemType: itemType,
-          linkType: llmResponse.link_type,
-          relevanceScore: llmResponse.relevanceScore ?? 0.8,
-          rationale: llmResponse.rationale || "N/A",
+          linkType: LINK_TYPE_BY_ITEM_TYPE[itemType],
+          relevanceScore: judgement.relevanceScore,
+          rationale: judgement.rationale,
         },
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
     }
   } catch (llmError) {
     console.error(
-      "[LinkingWorker] LLM call failed for Question %s and %s %s:",
+      "[LinkingWorker] Linking judgement failed (LLM call or response validation) for Question %s and %s %s:",
       question._id,
       itemType,
       item._id,
