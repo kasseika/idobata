@@ -48,7 +48,6 @@ vi.mock("../models/OtherOpinions.js", () => {
   };
 });
 vi.mock("../services/minContributorsService.js", () => ({
-  CONTRIBUTION_MIN_RELEVANCE_SCORE: 0.8,
   selectVisibleQuestions: vi.fn(),
   resolveAuthorIds: vi.fn(),
 }));

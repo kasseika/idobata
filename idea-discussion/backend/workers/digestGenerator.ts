@@ -5,6 +5,7 @@
  * 注意: 最新の政策ドラフトが存在しない場合は生成をスキップする。
  */
 
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import DigestDraft from "../models/DigestDraft.js";
 import PolicyDraft from "../models/PolicyDraft.js";
 import Problem from "../models/Problem.js";
@@ -35,7 +36,10 @@ async function generateDigestDraft(questionId: string): Promise<void> {
     }
     console.log(`[DigestGenerator] Found question: "${question.questionText}"`);
 
-    const links = await QuestionLink.find({ questionId: questionId });
+    const links = await QuestionLink.find({
+      questionId: questionId,
+      ...relevantQuestionLinkCondition,
+    });
 
     const problemLinks = links.filter(
       (link) => link.linkedItemType === "problem"

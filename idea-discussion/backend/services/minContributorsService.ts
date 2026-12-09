@@ -1,3 +1,4 @@
+import { hidesIndividualOpinions } from "../constants/minContributors.js";
 /**
  * 最小寄与人数（k）による表示判定サービス
  *
@@ -7,7 +8,7 @@
  *   - k が有効なテーマでは、個々の課題文・解決策文を寄与人数に関係なく常に隠す（第1層）
  *   - 重要論点は、寄与人数が k 以上のものだけを表示する（第2層）
  *   - 寄与人数は、論点にリンクされた課題・解決策の抽出元スレッドの、異なる userId の数とする
- *   - relevanceScore が CONTRIBUTION_MIN_RELEVANCE_SCORE 未満、またはスコアのないリンクは数えない
+ *   - 関連度の基準（constants/questionLinkRelevance.ts）を満たさないリンクは数えない
  *     （linkingWorker は閾値なしでリンクを保存するため、緩い関連づけで寄与人数が水増しされるのを防ぐ）
  *   - チャット以外（インポート等）から抽出された課題・解決策と、userId が空のスレッドは、
  *     書き手が分からないため数えない（数えない側に倒すことで、判定は常に「隠す」方向にだけ誤る）
@@ -15,15 +16,12 @@
  * 制約: 同じ人が複数の userId（端末・ブラウザ）で参加した場合は、別人として数えてしまう。
  * 注意: 寄与人数はリンクの追加で増えるため、保存せずに呼び出しのたびに計算する。
  */
-import { hidesIndividualOpinions } from "../constants/minContributors.js";
+import { isRelevantQuestionLink } from "../constants/questionLinkRelevance.js";
 import ChatThread from "../models/ChatThread.js";
 import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
-
-/** 寄与人数に数えるリンクの relevanceScore の下限（チャットの参考意見の閾値と同じ値） */
-export const CONTRIBUTION_MIN_RELEVANCE_SCORE = 0.8;
 
 /** 課題・解決策のうち、チャットから抽出されたことを表す sourceType */
 const CHAT_SOURCE_TYPE = "chat";
@@ -107,11 +105,7 @@ const countContributorsByQuestion = async (
     questionId: { $in: questionIds },
   }).lean();
   // スコアの閾値はクエリではなくここで判定する（スコアのないリンクを確実に除くため）
-  const countedLinks = links.filter(
-    (link) =>
-      typeof link.relevanceScore === "number" &&
-      link.relevanceScore >= CONTRIBUTION_MIN_RELEVANCE_SCORE
-  );
+  const countedLinks = links.filter(isRelevantQuestionLink);
 
   const problemIds = countedLinks
     .filter((link) => link.linkedItemType === "problem")

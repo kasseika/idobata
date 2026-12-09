@@ -2,6 +2,8 @@
  * リンキングワーカー
  *
  * 目的: 課題・解決策と重要論点（SharpQuestion）の関連性を LLM で判定し、QuestionLink を生成する。
+ * 仕様: LLM が関連あり（is_relevant: true）とした紐付けは、関連度（relevanceScore）に関係なく保存する。
+ *       「関連あり」として使う関連度の基準は、読む側が constants/questionLinkRelevance.ts の基準でかける（issue #263）。
  * 注意: linkQuestionToAllItems は DB アクセスをループ外に集約し、N+1 問題を回避している。
  *       linkSpecificQuestionToItem は外部から呼び出されるため既存シグネチャを維持し、
  *       内部で DB 取得後に _executeLinking を呼ぶ。
@@ -82,7 +84,8 @@ Analyze the relationship and provide the JSON output.`,
           linkedItemId: item._id,
           linkedItemType: itemType,
           linkType: llmResponse.link_type,
-          relevanceScore: llmResponse.relevanceScore ?? 0.8,
+          // 関連度を補わない。関連度のない紐付けは、読む側の基準で除かれる（issue #263）
+          relevanceScore: llmResponse.relevanceScore,
           rationale: llmResponse.rationale || "N/A",
         },
         { upsert: true, new: true, setDefaultsOnInsert: true }

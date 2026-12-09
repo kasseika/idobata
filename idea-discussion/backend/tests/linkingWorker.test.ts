@@ -289,3 +289,76 @@ describe("linkItemToQuestions の更新通知", () => {
     );
   });
 });
+
+describe("linkItemToQuestions の紐付けの保存（issue #263）", () => {
+  const themeId = "650000000000000000000001";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: "質問ID001",
+        questionText:
+          "現状は在宅勤務の通信費を会社が負担しているが、それが自己負担になるのは望ましいだろうか？",
+        themeId,
+      },
+    ]);
+    (resolveStageConfig as ReturnType<typeof vi.fn>).mockResolvedValue({
+      model: "テスト用モデル",
+      prompt: "テスト用プロンプト",
+    });
+    (Problem.findById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      _id: "課題ID001",
+      statement: "在宅勤務の通信費を自己負担にすると、家計を圧迫します。",
+      themeId,
+      sourceType: "chat",
+      sourceOriginId: "650000000000000000000099",
+    });
+  });
+
+  /** 保存した紐付けの内容（findOneAndUpdate の更新内容）を返す */
+  const savedLink = () =>
+    (QuestionLink.findOneAndUpdate as ReturnType<typeof vi.fn>).mock
+      .calls[0][1];
+
+  test("LLM が関連ありとした紐付けは、関連度が閾値未満でも、その関連度のまま保存すること", async () => {
+    // 前提: 閾値は読む側でかけるため、保存時には除かない
+    (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+      is_relevant: true,
+      link_type: "prompts_question",
+      relevanceScore: 0.5,
+      rationale: "通信費の負担に触れている",
+    });
+
+    await linkItemToQuestions("課題ID001", "problem");
+
+    expect(savedLink().relevanceScore).toBe(0.5);
+  });
+
+  test("LLM が関連度を返さなかった紐付けは、関連度を補わずに保存すること", async () => {
+    // 前提: 関連度を補うと、関連が確かめられていない紐付けが閾値を通ってしまう
+    (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+      is_relevant: true,
+      link_type: "prompts_question",
+      rationale: "通信費の負担に触れている",
+    });
+
+    await linkItemToQuestions("課題ID001", "problem");
+
+    expect(QuestionLink.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(savedLink().relevanceScore).toBeUndefined();
+  });
+
+  test("LLM が関連なしとした紐付けは、保存しないこと", async () => {
+    (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+      is_relevant: false,
+      link_type: null,
+      relevanceScore: 0.2,
+      rationale: "別の問題を述べている",
+    });
+
+    await linkItemToQuestions("課題ID001", "problem");
+
+    expect(QuestionLink.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+});

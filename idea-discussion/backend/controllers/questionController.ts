@@ -10,6 +10,7 @@
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
 import Problem from "../models/Problem.js";
@@ -58,7 +59,11 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
     }
 
     // Find links related to this question
-    const links = await QuestionLink.find({ questionId: questionId });
+    // 関連度が閾値以上の紐付けだけを、論点に関連する意見として扱う（issue #263）
+    const links = await QuestionLink.find({
+      questionId: questionId,
+      ...relevantQuestionLinkCondition,
+    });
 
     // Separate problem and solution links
     const problemLinks = links.filter(

@@ -23,6 +23,7 @@ import {
   QUESTION_CHAT_INSTRUCTION,
 } from "../constants/defaultPrompts.js";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import ChatThread from "../models/ChatThread.js";
 import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
@@ -324,7 +325,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
                   questionId: question._id,
                   linkedItemType: "problem",
                   linkType: "prompts_question",
-                  relevanceScore: { $gte: 0.8 },
+                  ...relevantQuestionLinkCondition,
                 },
               },
               { $sort: { relevanceScore: -1 } },
@@ -382,7 +383,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
                   questionId: question._id,
                   linkedItemType: "solution",
                   linkType: "answers_question",
-                  relevanceScore: { $gte: 0.8 },
+                  ...relevantQuestionLinkCondition,
                 },
               },
               { $sort: { relevanceScore: -1 } },
@@ -467,7 +468,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
                     questionId: question._id,
                     linkedItemType: "problem",
                     linkType: "prompts_question",
-                    relevanceScore: { $gte: 0.8 },
+                    ...relevantQuestionLinkCondition,
                   },
                 },
                 { $sample: { size: 10 } },
@@ -520,7 +521,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
                     questionId: question._id,
                     linkedItemType: "solution",
                     linkType: "answers_question",
-                    relevanceScore: { $gte: 0.8 },
+                    ...relevantQuestionLinkCondition,
                   },
                 },
                 { $sample: { size: 10 } },

@@ -8,6 +8,7 @@
 
 import mongoose from "mongoose";
 import { getPipelineStageById } from "../constants/pipelineStages.js";
+import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
 import QuestionVisualReport from "../models/QuestionVisualReport.js";
@@ -48,7 +49,10 @@ export async function generateQuestionVisualReport(questionId: string) {
       throw new Error("Question not found");
     }
 
-    const links = await QuestionLink.find({ questionId: questionId });
+    const links = await QuestionLink.find({
+      questionId: questionId,
+      ...relevantQuestionLinkCondition,
+    });
 
     const problemLinks = links.filter(
       (link) => link.linkedItemType === "problem"
