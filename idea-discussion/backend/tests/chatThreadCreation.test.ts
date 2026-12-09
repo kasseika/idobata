@@ -80,6 +80,7 @@ vi.mock("../workers/extractionWorker.js", () => ({
 import ChatThread from "../models/ChatThread.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import themeChatRoutes from "../routes/themeChatRoutes.js";
+import { LlmCreditLimitExceededError } from "../services/llmErrors.js";
 import { callLLM } from "../services/llmService.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
 
@@ -280,6 +281,21 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
     });
 
     expect(res.status).toBe(500);
+  });
+
+  test("LLM の利用上限に達しているときは、503 と AI_CREDIT_LIMIT_EXCEEDED のエラーコードを返す", async () => {
+    // 前提: OpenRouter の APIキーの月間上限に達しており、LLM 呼び出しが専用のエラーで失敗する
+    vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
+    vi.mocked(callLLM).mockRejectedValue(new LlmCreditLimitExceededError());
+
+    const res = await request(createApp()).post(`${basePath}/messages`).send({
+      userId: fixtures.userId,
+      message: "研修の進め方について",
+    });
+
+    // 検証: 画面側が「管理者にお問い合わせください」と案内できるよう、識別できるコードを返す
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe("AI_CREDIT_LIMIT_EXCEEDED");
   });
 
   test("userId が文字列でない（クエリ演算子を含むオブジェクト）場合は 400 を返し、DB を検索しない", async () => {

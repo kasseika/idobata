@@ -27,6 +27,10 @@ import ChatThread from "../models/ChatThread.js";
 import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Theme from "../models/Theme.js";
+import {
+  AI_CREDIT_LIMIT_EXCEEDED_CODE,
+  LlmCreditLimitExceededError,
+} from "../services/llmErrors.js";
 import { callLLM } from "../services/llmService.js";
 import { selectVisibleQuestions } from "../services/minContributorsService.js";
 import {
@@ -682,6 +686,13 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     res.status(200).json(responsePayload);
   } catch (error) {
     console.error("Error handling new message for theme %s:", themeId, error);
+    // LLM の利用上限に到達した場合は、画面側が案内を出せるようエラーコードを付けて返す
+    if (error instanceof LlmCreditLimitExceededError) {
+      return res.status(503).json({
+        error: "AI機能は現在利用できません。",
+        code: AI_CREDIT_LIMIT_EXCEEDED_CODE,
+      });
+    }
     res
       .status(500)
       .json({ error: "Internal server error while processing message." });

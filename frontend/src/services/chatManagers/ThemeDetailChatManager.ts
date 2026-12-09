@@ -14,6 +14,7 @@ import {
   SystemNotification,
   UserMessage,
 } from "../../types";
+import { getChatSendErrorMessage } from "./chatSendErrorMessage";
 import { formatExtractionNotification } from "./formatExtractionNotification";
 
 export interface ThemeDetailChatManagerOptions {
@@ -188,7 +189,7 @@ export class ThemeDetailChatManager {
         }
       } else {
         const errorMessage = new SystemMessage(
-          "メッセージの送信中にエラーが発生しました。"
+          getChatSendErrorMessage(result.error)
         );
         this.messages.push(errorMessage);
         this.onNewMessage?.(errorMessage);
