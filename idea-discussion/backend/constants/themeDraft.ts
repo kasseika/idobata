@@ -30,7 +30,7 @@ export const MAX_THEME_TAG_CHARS = 50;
  * 注意: 下書きは公開前のテーマの設定を作る管理者の道具であり、テーマごとのパイプライン設定には含めない。
  *       参考資料を読むソースガイド生成（source_guide ステージ）の既定のモデルと同じにする。
  */
-export const THEME_DRAFT_MODEL = "google/gemini-3.1-flash-lite-preview";
+export const THEME_DRAFT_MODEL = "google/gemini-3.1-flash-lite";
 
 /**
  * 下書きを作るときに AI へ渡す指示

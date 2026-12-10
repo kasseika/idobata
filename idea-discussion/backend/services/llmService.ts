@@ -84,7 +84,7 @@ const outputFormatParams = (
  * OpenRouter API 経由で LLM を呼び出す
  * @param messages - メッセージオブジェクトの配列（role と content を持つ）
  * @param jsonOutput - JSON 出力を要求するかどうか
- * @param model - 使用するモデル ID（デフォルト: google/gemini-3.1-flash-lite-preview）
+ * @param model - 使用するモデル ID（デフォルト: google/gemini-3.1-flash-lite）
  * @param options - jsonSchema を渡すと、そのスキーマに従う出力（structured output）を要求する
  * @returns jsonOutput=true の場合はパース済みオブジェクト、それ以外は文字列
  * @throws jsonSchema を渡したのに jsonOutput が false の場合（LLM は呼ばない）
@@ -96,7 +96,7 @@ const outputFormatParams = (
 async function callLLM(
   messages: LLMMessage[],
   jsonOutput = false,
-  model = "google/gemini-3.1-flash-lite-preview",
+  model = "google/gemini-3.1-flash-lite",
   options: LLMCallOptions = {}
 ): Promise<string | object> {
   const useJsonOutput = jsonOutput;

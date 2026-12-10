@@ -48,6 +48,12 @@ export const changelogEntries: readonly ChangelogEntry[] = [
     date: "2026-12-10",
     category: "improvement",
     description:
+      "AIパイプラインの既定のモデルを見直し、AIの利用費用を抑えました。レポート例・論点分析・ビジュアルレポート・重要論点の生成・ダイジェスト・政策ドラフト・その他の意見は Gemini 3.8 Flash、意見の抽出と論点への結び付けは GPT-6 Luna、チャット対話と参考資料の要約は Gemini 3.1 Flash Lite（正式版）を使います。ステージごとにモデルを設定していないテーマでは、これから生成する内容の書きぶりが変わることがあります。これまでのモデルを使い続けたい場合は、テーマのステージ別設定でモデルを選び直してください。",
+  },
+  {
+    date: "2026-12-10",
+    category: "improvement",
+    description:
       "AIパイプラインのステージ別設定で選べるモデルに、新しく安価なモデル（Claude Sonnet 5.5・Claude Haiku 5.5・Gemini 4 Hydrogen・Gemini 3.8 Flash・GPT-6.1 Terra など）を加え、表示している価格を最新にしました。後継のモデルが出た Gemini 3 Flash・Claude Opus 4.6・GPT-5.4・GPT-5.4 Mini は一覧から外しました。これらを設定済みのテーマは、設定がそのまま残り「(カスタム)」として表示されます。",
   },
   {

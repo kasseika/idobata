@@ -271,6 +271,19 @@ describe("generateOtherOpinions の材料", () => {
   });
 });
 
+describe("generateOtherOpinions のモデル", () => {
+  test("レポート生成ステージと同じ既定モデル（Gemini 3.8 Flash）で LLM を呼ぶこと", async () => {
+    // 前提: issue #268 の検証で、重い生成処理の既定モデルを Gemini 3.8 Flash に見直した
+    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
+    vi.mocked(callLLM).mockResolvedValue({ groups: [fivePersonGroup] });
+
+    await generateOtherOpinions(ids.trainingThemeId);
+
+    const [, , model] = vi.mocked(callLLM).mock.calls[0];
+    expect(model).toBe("google/gemini-3.8-flash");
+  });
+});
+
 describe("generateOtherOpinions の保存（k が有効なテーマ）", () => {
   test("書き手が k 人以上のグループだけを保存すること", async () => {
     setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });

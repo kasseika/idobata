@@ -32,7 +32,7 @@ import { generateWithoutVerbatimQuotes } from "../services/verbatimQuoteCheck.js
 import type { IOtherOpinions } from "../types/index.js";
 
 /** 「その他の意見」の生成に使うモデル（政策ドラフト・レポート例と同じ） */
-const OTHER_OPINIONS_MODEL = "google/gemini-3.1-pro-preview";
+const OTHER_OPINIONS_MODEL = "google/gemini-3.8-flash";
 
 /** LLM に渡す1件の意見 */
 interface OpinionInput {

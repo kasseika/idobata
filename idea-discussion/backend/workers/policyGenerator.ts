@@ -152,7 +152,7 @@ Please provide the output as a JSON object with "title" and "content" keys. When
         const response = (await callLLM(
           attemptMessages,
           true,
-          "google/gemini-3.1-pro-preview"
+          "google/gemini-3.8-flash"
         )) as PolicyLLMResponse;
         if (
           !response ||
