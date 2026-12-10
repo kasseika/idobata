@@ -25,8 +25,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { format, parseArgs } from "node:util";
 import mongoose from "mongoose";
+import { Server } from "socket.io";
 import SystemConfig from "../../models/SystemConfig.js";
 import { encrypt } from "../../services/encryptionService.js";
+import { initSocketService } from "../../services/socketService.js";
 import { transitDataset } from "./dataset/transitDataset.js";
 import { validateDataset } from "./dataset/validateDataset.js";
 import {
@@ -154,6 +156,9 @@ async function main(): Promise<void> {
   const logPath = path.join(RESULTS_DIR, `${runId}.log`);
 
   await prepareDatabase(mongoUri, apiKey);
+  // 抽出ワーカーは保存のたびに画面へ通知する。ポートにつながない Socket.IO サーバーを渡し、
+  // 通知は宛先なしで終わらせる（初期化しないと、最初の1件を保存した直後に例外で止まる）
+  initSocketService(new Server());
   redirectConsoleToFile(logPath);
   progress(
     `ステージ: ${stageId} / 候補: ${models.join(", ")} / 繰り返し: ${repeat}`

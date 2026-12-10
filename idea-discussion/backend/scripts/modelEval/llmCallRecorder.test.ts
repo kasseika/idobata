@@ -166,7 +166,10 @@ describe("createLlmCallRecorder", () => {
     const sentHeaders: Headers[] = [];
     const fakeFetch: typeof fetch = async (_input, init) => {
       sentHeaders.push(new Headers(init?.headers));
-      return buildCompletionResponse({ prompt_tokens: 1, completion_tokens: 1 });
+      return buildCompletionResponse({
+        prompt_tokens: 1,
+        completion_tokens: 1,
+      });
     };
     const recorder = createLlmCallRecorder(fakeFetch);
     const init = buildRequestInit("google/gemini-3.1-flash-lite");

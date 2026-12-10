@@ -171,7 +171,13 @@ function summarizeExtraction(
   };
 }
 
-/** チャットの抽出（extraction_chat） */
+/**
+ * チャットの抽出（extraction_chat）
+ *
+ * 本番では、参加者の発言に AI が応答するたびに、スレッド全体を入力として抽出を実行する
+ * （抽出プロンプトは最新の参加者の発言に注目し、既に抽出した課題・解決策を更新する）。
+ * 同じ流れを再現するため、参加者の発言ごとに「その発言への AI の応答まで」をスレッドに入れて抽出する。
+ */
 async function runExtractionChat(
   dataset: EvalDataset,
   themeId: Types.ObjectId
@@ -181,15 +187,26 @@ async function runExtractionChat(
     const saved = await ChatThread.create({
       userId: `model-eval-${thread.id}`,
       themeId,
-      messages: thread.messages,
+      messages: [],
     });
-    await processExtraction({
-      data: {
-        sourceType: "chat",
-        sourceOriginId: String(saved._id),
-        themeId: String(themeId),
-      },
-    });
+    for (const [index, message] of thread.messages.entries()) {
+      if (message.role !== "user") {
+        continue;
+      }
+      // 本番では AI の応答を保存したあとに抽出するため、直後の AI の応答までを入れる
+      const turnEnd = Math.min(index + 2, thread.messages.length);
+      await ChatThread.updateOne(
+        { _id: saved._id },
+        { $set: { messages: thread.messages.slice(0, turnEnd) } }
+      );
+      await processExtraction({
+        data: {
+          sourceType: "chat",
+          sourceOriginId: String(saved._id),
+          themeId: String(themeId),
+        },
+      });
+    }
     outputs.push({
       sourceId: thread.id,
       expectedPoints: thread.expectedPoints,
