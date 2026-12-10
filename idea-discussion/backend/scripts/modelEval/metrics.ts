@@ -184,8 +184,10 @@ export function checkGeneratedQuestions(questions: GeneratedQuestion[]): {
  * 句点・感嘆符・疑問符（全角・半角）で区切る。最後の文が句点で終わらなくても1文と数える。
  */
 export function countSentences(text: string): number {
-  return text.split(/(?<=[。！？!?])/).filter((part) => part.trim() !== "")
-    .length;
+  // 「？！」のように続いた記号は1つの区切りにするため、記号の並びの直後でだけ区切る
+  return text
+    .split(/(?<=[。！？!?])(?![。！？!?])/)
+    .filter((part) => part.trim() !== "").length;
 }
 
 /**

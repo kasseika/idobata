@@ -153,6 +153,14 @@ describe("checkGeneratedQuestions", () => {
 });
 
 describe("countSentences", () => {
+  it("「？！」のように続いた記号は、1つの文の終わりとして数える", () => {
+    expect(
+      countSentences(
+        "本当ですか？！そうですね。確認します。ありがとうございます。"
+      )
+    ).toBe(4);
+  });
+
   it("句点・感嘆符・疑問符で終わる文を数える", () => {
     expect(
       countSentences(

@@ -92,6 +92,12 @@ function parseCliArgs(): {
   const models = values.models
     ? values.models.split(",").map((model) => model.trim())
     : getCandidateModels(values.stage);
+  // 記録はラベル（ステージ/モデル/回数）で分けるため、同じモデルを2回指定すると記録が混ざる
+  if (new Set(models).size !== models.length) {
+    throw new Error(
+      `--models に同じモデルが重複しています（指定値: ${models.join(", ")}）。同じモデルを複数回試すには --repeat を使ってください`
+    );
+  }
   return { stageId: values.stage, models, repeat };
 }
 
@@ -117,14 +123,16 @@ async function prepareDatabase(
   mongoUri: string,
   apiKey: string
 ): Promise<void> {
-  // DB 名を接続前に確かめる（開発用の DB を空にしないため）
-  const dbName = new URL(mongoUri).pathname.replace(/^\//, "");
+  // 接続した DB の名前を、DB を空にする前に確かめる（開発用の DB を空にしないため）。
+  // 名前は MongoDB のドライバーが接続文字列から解釈したものを使う（複数ホストの形式にも対応するため）
+  await mongoose.connect(mongoUri);
+  const dbName = mongoose.connection.name;
   if (!dbName.includes(EVAL_DB_NAME_MARKER)) {
+    await mongoose.disconnect();
     throw new Error(
-      `MODEL_EVAL_MONGODB_URI の DB 名に "${EVAL_DB_NAME_MARKER}" を含めてください（指定値: ${dbName || "なし"}）`
+      `MODEL_EVAL_MONGODB_URI の DB 名に "${EVAL_DB_NAME_MARKER}" を含めてください（接続先: ${dbName || "なし"}）`
     );
   }
-  await mongoose.connect(mongoUri);
   await mongoose.connection.dropDatabase();
 
   // 実行のたびに作る暗号化キーで、検証用のキーを暗号化して入れる

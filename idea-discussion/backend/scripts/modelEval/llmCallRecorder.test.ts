@@ -204,6 +204,92 @@ describe("createLlmCallRecorder", () => {
     ]);
   });
 
+  it("HTTP 200 でも本文に error がある応答は、error として記録する", async () => {
+    const { fakeFetch } = createFakeFetch(
+      () =>
+        new Response(
+          JSON.stringify({ error: { code: 502, message: "provider error" } }),
+          { status: 200 }
+        )
+    );
+    const recorder = createLlmCallRecorder(fakeFetch);
+
+    await recorder.fetch(
+      CHAT_COMPLETIONS_URL,
+      buildRequestInit("google/gemini-3.8-flash")
+    );
+
+    expect(recorder.records).toEqual([
+      expect.objectContaining({ status: "error", httpStatus: 200 }),
+    ]);
+  });
+
+  it("応答本文を読む途中で失敗した場合は error として記録し、例外をそのまま投げる", async () => {
+    // 前提: ヘッダー（HTTP 200）は届いたが、本文が JSON として読めない
+    const { fakeFetch } = createFakeFetch(
+      () => new Response("途中で切れた本文", { status: 200 })
+    );
+    const recorder = createLlmCallRecorder(fakeFetch);
+
+    await expect(
+      recorder.fetch(
+        CHAT_COMPLETIONS_URL,
+        buildRequestInit("google/gemini-3.8-flash")
+      )
+    ).rejects.toThrow();
+    expect(recorder.records).toEqual([
+      expect.objectContaining({ status: "error", httpStatus: 200 }),
+    ]);
+  });
+
+  it("Request オブジェクトで渡された呼び出しも、送信を止める判定と記録の対象にする", async () => {
+    const { fakeFetch, sentBodies } = createFakeFetch(() =>
+      buildCompletionResponse({ prompt_tokens: 1, completion_tokens: 1 })
+    );
+    const recorder = createLlmCallRecorder(fakeFetch);
+
+    await recorder.fetch(
+      new Request(CHAT_COMPLETIONS_URL, buildRequestInit(BLOCKED_MODEL))
+    );
+
+    expect(sentBodies).toHaveLength(0);
+    expect(recorder.records).toEqual([
+      expect.objectContaining({ model: BLOCKED_MODEL, status: "blocked" }),
+    ]);
+  });
+
+  it("所要時間には、応答本文を受け取り終えるまでの時間を含める", async () => {
+    // 前提: ヘッダーはすぐ届き、本文（生成結果）は 50 ミリ秒後に届く
+    const bodyDelayMs = 50;
+    const fakeFetch: typeof fetch = async () => {
+      const body = new ReadableStream({
+        async start(controller) {
+          await new Promise((resolve) => setTimeout(resolve, bodyDelayMs));
+          controller.enqueue(
+            new TextEncoder().encode(
+              JSON.stringify({
+                usage: { prompt_tokens: 1, completion_tokens: 1 },
+              })
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200 });
+    };
+    const recorder = createLlmCallRecorder(fakeFetch);
+
+    await recorder.fetch(
+      CHAT_COMPLETIONS_URL,
+      buildRequestInit("google/gemini-3.8-flash")
+    );
+
+    // タイマーの誤差を見込んで、少し短い値と比べる
+    expect(recorder.records[0].durationMs).toBeGreaterThanOrEqual(
+      bodyDelayMs - 10
+    );
+  });
+
   it("chat completions 以外への通信は記録せずにそのまま通す", async () => {
     const { fakeFetch, sentBodies } = createFakeFetch(
       () => new Response("{}", { status: 200 })

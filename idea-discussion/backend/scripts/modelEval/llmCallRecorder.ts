@@ -25,7 +25,7 @@ export interface LlmCallRecord {
   label: string;
   model: string;
   status: "ok" | "error" | "blocked";
-  /** エラー応答の HTTP ステータス（ok / blocked では null） */
+  /** 失敗した応答の HTTP ステータス（ok / blocked と、通信そのものの失敗では null） */
   httpStatus: number | null;
   promptTokens: number | null;
   completionTokens: number | null;
@@ -34,11 +34,15 @@ export interface LlmCallRecord {
   durationMs: number;
 }
 
-/** OpenRouter の応答の usage のうち、記録に使う部分 */
-interface OpenRouterUsage {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  cost?: number;
+/** OpenRouter の chat completions の応答のうち、記録に使う部分 */
+interface OpenRouterCompletionPayload {
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    cost?: number;
+  };
+  error?: unknown;
+  choices?: { error?: unknown }[];
 }
 
 /**
@@ -52,16 +56,19 @@ export function createLlmCallRecorder(baseFetch: typeof fetch) {
   let label = "";
 
   const recordingFetch: typeof fetch = async (input, init) => {
+    // 記録の対象（chat completions への POST）かを先に確かめ、対象外はそのまま通す
     const url = input instanceof Request ? input.url : String(input);
-    if (
-      !url.endsWith(CHAT_COMPLETIONS_PATH) ||
-      typeof init?.body !== "string"
-    ) {
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+    if (!url.endsWith(CHAT_COMPLETIONS_PATH) || method !== "POST") {
       return baseFetch(input, init);
     }
+    // URL 文字列と init で呼ばれても、Request オブジェクトで呼ばれても、同じ形で扱う
+    const request = new Request(input, init);
 
     const body: { model: string } & Record<string, unknown> = JSON.parse(
-      init.body
+      await request.clone().text()
     );
     const startedAt = Date.now();
     const baseRecord = {
@@ -70,6 +77,15 @@ export function createLlmCallRecorder(baseFetch: typeof fetch) {
       promptTokens: null,
       completionTokens: null,
       costUsd: null,
+    };
+    /** 失敗を記録する（所要時間は記録した時点までを測る） */
+    const recordError = (httpStatus: number | null) => {
+      records.push({
+        ...baseRecord,
+        status: "error",
+        httpStatus,
+        durationMs: Date.now() - startedAt,
+      });
     };
 
     if (body.model === BLOCKED_MODEL) {
@@ -88,39 +104,45 @@ export function createLlmCallRecorder(baseFetch: typeof fetch) {
     }
 
     // 本文を書き換えると長さが変わるため、元の content-length は外して fetch に計算させる
-    const headers = new Headers(init.headers);
+    const headers = new Headers(request.headers);
     headers.delete("content-length");
     let response: Response;
     try {
-      response = await baseFetch(input, {
-        ...init,
+      response = await baseFetch(request.url, {
+        method: request.method,
         headers,
+        signal: request.signal,
         body: JSON.stringify({ ...body, usage: { include: true } }),
       });
     } catch (error) {
       // 通信そのものの失敗も記録に残し、呼び出し元（openai パッケージ）には同じ例外を返す
-      records.push({
-        ...baseRecord,
-        status: "error",
-        httpStatus: null,
-        durationMs: Date.now() - startedAt,
-      });
+      recordError(null);
       throw error;
     }
-    const durationMs = Date.now() - startedAt;
 
     if (!response.ok) {
-      records.push({
-        ...baseRecord,
-        status: "error",
-        httpStatus: response.status,
-        durationMs,
-      });
+      recordError(response.status);
       return response;
     }
 
-    // 応答本文は openai パッケージも読むため、複製を読む
-    const payload: { usage?: OpenRouterUsage } = await response.clone().json();
+    // 応答本文は openai パッケージも読むため、複製を読む。
+    // 本文は生成が終わってから届くため、所要時間は読み終えた時点で測る
+    let payload: OpenRouterCompletionPayload;
+    try {
+      payload = await response.clone().json();
+    } catch (error) {
+      recordError(response.status);
+      throw error;
+    }
+    // OpenRouter は HTTP 200 のまま、本文や選択肢に error を入れて失敗を返すことがある
+    if (
+      payload.error !== undefined ||
+      payload.choices?.some((choice) => choice.error !== undefined)
+    ) {
+      recordError(response.status);
+      return response;
+    }
+
     records.push({
       ...baseRecord,
       status: "ok",
@@ -128,7 +150,7 @@ export function createLlmCallRecorder(baseFetch: typeof fetch) {
       promptTokens: payload.usage?.prompt_tokens ?? null,
       completionTokens: payload.usage?.completion_tokens ?? null,
       costUsd: payload.usage?.cost ?? null,
-      durationMs,
+      durationMs: Date.now() - startedAt,
     });
     return response;
   };
