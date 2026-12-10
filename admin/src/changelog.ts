@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-10",
+    category: "improvement",
+    description:
+      "AIパイプラインのステージ別設定で選べるモデルに、新しく安価なモデル（Claude Sonnet 5.5・Claude Haiku 5.5・Gemini 4 Hydrogen・Gemini 3.8 Flash・GPT-6.1 Terra など）を加え、表示している価格を最新にしました。後継のモデルが出た Gemini 3 Flash・Claude Opus 4.6・GPT-5.4・GPT-5.4 Mini は一覧から外しました。これらを設定済みのテーマは、設定がそのまま残り「(カスタム)」として表示されます。",
+  },
+  {
     date: "2026-12-09",
     category: "fix",
     description:
