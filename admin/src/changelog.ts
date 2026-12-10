@@ -46,6 +46,12 @@ export interface ChangelogDateGroup {
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
     date: "2026-12-10",
+    category: "fix",
+    description:
+      "テーマのステージ別設定で、意見と重要論点の結び付けに Claude のモデルを選ぶと、結び付けが1件もできない不具合を修正しました。",
+  },
+  {
+    date: "2026-12-10",
     category: "improvement",
     description:
       "AIパイプラインの既定のモデルを見直し、AIの利用費用を抑えました。レポート例・論点分析・ビジュアルレポート・重要論点の生成・ダイジェスト・政策ドラフト・その他の意見は Gemini 3.8 Flash、意見の抽出と論点への結び付けは GPT-6 Luna、チャット対話と参考資料の要約は Gemini 3.1 Flash Lite（正式版）を使います。ステージごとにモデルを設定していないテーマでは、これから生成する内容の書きぶりが変わることがあります。これまでのモデルを使い続けたい場合は、テーマのステージ別設定でモデルを選び直してください。",
