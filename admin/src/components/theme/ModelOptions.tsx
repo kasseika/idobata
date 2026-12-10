@@ -13,6 +13,9 @@ import type { FC } from "react";
 /**
  * OpenRouter 経由で利用可能なモデル一覧
  * 価格表記: $入力/$出力 per million tokens / ctx: コンテキストウィンドウサイズ
+ * 価格は OpenRouter のモデル一覧（2026-12-10 時点）による。
+ * 注意: パイプラインの既定モデル（idea-discussion/backend/constants/pipelineStages.ts の
+ *       defaultModel）は、既定値が「(カスタム)」と表示されないよう、プレビュー版でも一覧に残す。
  */
 const AVAILABLE_MODELS: {
   group: string;
@@ -22,16 +25,24 @@ const AVAILABLE_MODELS: {
     group: "Google Gemini",
     models: [
       {
-        value: "google/gemini-3.1-flash-lite-preview",
+        value: "google/gemini-3.1-flash-lite",
         label: "Gemini 3.1 Flash Lite ($0.25/$1.50/M, 1Mctx)",
       },
       {
-        value: "google/gemini-3-flash-preview",
-        label: "Gemini 3 Flash ($0.50/$3/M, 1Mctx)",
+        value: "google/gemini-3.1-flash-lite-preview",
+        label: "Gemini 3.1 Flash Lite プレビュー版 ($0.25/$1.50/M, 1Mctx)",
+      },
+      {
+        value: "google/gemini-3.8-flash",
+        label: "Gemini 3.8 Flash ($0.825/$4.125/M, 1Mctx)",
+      },
+      {
+        value: "google/gemini-4-hydrogen",
+        label: "Gemini 4 Hydrogen ($1.50/$7.50/M, 1Mctx)",
       },
       {
         value: "google/gemini-3.1-pro-preview",
-        label: "Gemini 3.1 Pro ($2/$12/M, 1Mctx)",
+        label: "Gemini 3.1 Pro プレビュー版 ($2/$12/M, 1Mctx)",
       },
     ],
   },
@@ -39,12 +50,20 @@ const AVAILABLE_MODELS: {
     group: "Anthropic Claude",
     models: [
       {
+        value: "anthropic/claude-haiku-5.5",
+        label: "Claude Haiku 5.5 ($0.10/$0.50/M, 1Mctx)",
+      },
+      {
+        value: "anthropic/claude-sonnet-5.5",
+        label: "Claude Sonnet 5.5 ($2/$10/M, 1Mctx)",
+      },
+      {
         value: "anthropic/claude-sonnet-4.6",
         label: "Claude Sonnet 4.6 ($3/$15/M, 1Mctx)",
       },
       {
-        value: "anthropic/claude-opus-4.6",
-        label: "Claude Opus 4.6 ($5/$25/M, 1Mctx)",
+        value: "anthropic/claude-opus-5.5",
+        label: "Claude Opus 5.5 ($4/$20/M, 1Mctx)",
       },
     ],
   },
@@ -52,10 +71,17 @@ const AVAILABLE_MODELS: {
     group: "OpenAI",
     models: [
       {
-        value: "openai/gpt-5.4-mini",
-        label: "GPT-5.4 Mini ($0.75/$4.50/M, 400Kctx)",
+        value: "openai/gpt-6-luna",
+        label: "GPT-6 Luna ($0.10/$0.50/M, 1Mctx)",
       },
-      { value: "openai/gpt-5.4", label: "GPT-5.4 ($2.50/$15/M, 1Mctx)" },
+      {
+        value: "openai/gpt-6.1-terra",
+        label: "GPT-6.1 Terra ($1/$5/M, 1Mctx)",
+      },
+      {
+        value: "openai/gpt-6.2-sol",
+        label: "GPT-6.2 Sol ($2/$10/M, 1Mctx)",
+      },
     ],
   },
 ];
