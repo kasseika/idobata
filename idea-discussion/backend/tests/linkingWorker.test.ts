@@ -408,7 +408,7 @@ describe("linkItemToQuestions の紐付けの保存（issue #263）", () => {
     }
   );
 
-  test("判定の形（真偽値・関係の種類・0〜1 の関連度）を JSON Schema で LLM に指定すること", async () => {
+  test("判定の形（真偽値・関係の種類・関連度）を JSON Schema で LLM に指定すること", async () => {
     (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
       is_relevant: false,
       link_type: null,
@@ -422,14 +422,36 @@ describe("linkItemToQuestions の紐付けの保存（issue #263）", () => {
     const [, , , options] = (callLLM as ReturnType<typeof vi.fn>).mock.calls[0];
     const { properties, required } = options.jsonSchema.schema;
     expect(properties.is_relevant).toEqual({ type: "boolean" });
-    expect(properties.relevanceScore).toMatchObject({
-      type: "number",
-      minimum: 0,
-      maximum: 1,
-    });
+    expect(properties.relevanceScore).toMatchObject({ type: "number" });
     expect(required).toEqual(
       expect.arrayContaining(["is_relevant", "link_type", "relevanceScore"])
     );
+  });
+
+  test("判定の形を、Anthropic（Claude）のプロバイダーも受け付ける JSON Schema で指定すること", async () => {
+    // 前提: Anthropic の structured outputs は、type に null を含む配列と enum の組み合わせ、
+    //       数値の制約（minimum / maximum）を受け付けず、400 エラーを返す（issue #269）
+    (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+      is_relevant: false,
+      link_type: null,
+      relevanceScore: 0.1,
+      rationale: "別の問題を述べている",
+    });
+
+    await linkItemToQuestions("課題ID001", "problem");
+
+    const [, , , options] = (callLLM as ReturnType<typeof vi.fn>).mock.calls[0];
+    const { properties } = options.jsonSchema.schema;
+    // 検証: 関係の種類は「2種類の文字列のどれか」または null を、anyOf で表している
+    expect(properties.link_type).toEqual({
+      anyOf: [
+        { type: "string", enum: ["prompts_question", "answers_question"] },
+        { type: "null" },
+      ],
+    });
+    // 検証: 関連度の範囲（0〜1）は、スキーマではなく応答の検証で確かめる
+    expect(properties.relevanceScore).not.toHaveProperty("minimum");
+    expect(properties.relevanceScore).not.toHaveProperty("maximum");
   });
 
   test("LLM が関連なしとした紐付けは、保存しないこと", async () => {

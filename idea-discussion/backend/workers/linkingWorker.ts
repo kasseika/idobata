@@ -4,7 +4,7 @@
  * 目的: 課題・解決策と重要論点（SharpQuestion）の関連性を LLM で判定し、QuestionLink を生成する。
  * 仕様: LLM が関連あり（is_relevant: true）とした紐付けは、関連度（relevanceScore）に関係なく保存する。
  *       「関連あり」として使う関連度の基準は、読む側が constants/questionLinkRelevance.ts の基準でかける（issue #263）。
- *       判定の形（真偽値・関係の種類・0〜1 の関連度）は JSON Schema で LLM に指定し、受け取った応答も検証する。
+ *       判定の形（真偽値・関係の種類・関連度）は JSON Schema で LLM に指定し、受け取った応答も検証する（関連度が 0〜1 かは応答の検証で確かめる）。
  *       形が不正な応答は保存せず、理由をログに残す（スキーマの守られ方がプロバイダーによって異なるため）。
  * 注意: linkQuestionToAllItems は DB アクセスをループ外に集約し、N+1 問題を回避している。
  *       linkSpecificQuestionToItem は外部から呼び出されるため既存シグネチャを維持し、
@@ -38,16 +38,26 @@ const LINK_TYPE_BY_ITEM_TYPE = {
   solution: "answers_question",
 } as const satisfies Record<"problem" | "solution", LinkType>;
 
-/** LLM に指定する、リンキング判定の出力の形 */
+/**
+ * LLM に指定する、リンキング判定の出力の形
+ *
+ * 注意: Gemini・OpenAI・Anthropic のどのプロバイダーでも受け付けられる書き方に限る（issue #269）。
+ *       - null を許す enum は、type の配列（["string", "null"]）ではなく anyOf で書く。
+ *         Anthropic は type の配列と enum の組み合わせを 400 エラーで拒否する。
+ *       - 関連度の範囲（0〜1）は minimum / maximum で書かない。Anthropic は数値の制約を受け付けないため、
+ *         範囲はプロンプトで指示し、parseLinkingJudgement で検証する。
+ */
 const LINKING_JUDGEMENT_SCHEMA: LLMJsonSchema = {
   name: "linking_judgement",
   schema: {
     type: "object",
     properties: {
       is_relevant: { type: "boolean" },
-      link_type: { type: ["string", "null"], enum: [...LINK_TYPES, null] },
+      link_type: {
+        anyOf: [{ type: "string", enum: [...LINK_TYPES] }, { type: "null" }],
+      },
       rationale: { type: "string" },
-      relevanceScore: { type: "number", minimum: 0, maximum: 1 },
+      relevanceScore: { type: "number" },
     },
     required: ["is_relevant", "link_type", "rationale", "relevanceScore"],
     additionalProperties: false,
