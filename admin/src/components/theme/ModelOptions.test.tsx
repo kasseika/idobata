@@ -50,9 +50,9 @@ describe("ModelOptions", () => {
   test("パイプラインの既定モデルは、カスタム扱いにならず一覧に含まれる", () => {
     // pipelineStages.ts の defaultModel で使われているモデル
     const defaultModels = [
-      "google/gemini-3.1-flash-lite-preview",
-      "google/gemini-3.1-pro-preview",
-      "anthropic/claude-sonnet-4.6",
+      "google/gemini-3.1-flash-lite",
+      "google/gemini-3.8-flash",
+      "openai/gpt-6-luna",
     ];
 
     for (const model of defaultModels) {

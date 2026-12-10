@@ -1,18 +1,17 @@
 /**
  * 政策ドラフト・ダイジェスト生成ワーカーの使用モデルのテスト
  *
- * 目的: generatePolicyDraft / generateDigestDraft が OpenRouter で提供中の
- *       Pro モデル（google/gemini-3.1-pro-preview）を指定して LLM を呼ぶことを検証する。
- *       提供終了した google/gemini-2.5-pro-preview-03-25 を指定すると OpenRouter が
- *       エラーを返し、ドラフトが生成されなくなるため。
+ * 目的: generatePolicyDraft / generateDigestDraft が、レポート生成ステージと同じ既定モデル
+ *       （google/gemini-3.8-flash）を指定して LLM を呼ぶことを検証する。
+ *       既定モデルは issue #268 の検証で、Gemini 3.1 Pro プレビュー版から見直した。
  * 注意: DB モデルと llmService をモックして外部依存を排除している。
  *       LLM に渡すモデル ID は外部サービスが観測する値なので、振る舞いとして検証する。
  */
 
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-/** 提供中の Pro モデル ID（constants/pipelineStages.ts の重い処理と同じモデル） */
-const EXPECTED_PRO_MODEL = "google/gemini-3.1-pro-preview";
+/** ドラフトを生成するモデル（constants/pipelineStages.ts のレポート生成の既定モデルと同じ） */
+const EXPECTED_DRAFT_MODEL = "google/gemini-3.8-flash";
 
 // DB モデルのモック
 vi.mock("../models/SharpQuestion.js", () => ({
@@ -103,7 +102,7 @@ describe("ドラフト生成ワーカーの使用モデル", () => {
     });
   });
 
-  test("政策ドラフト生成は提供中の Pro モデルで LLM を呼ぶ", async () => {
+  test("政策ドラフト生成は、レポート生成と同じ既定モデルで LLM を呼ぶ", async () => {
     await generatePolicyDraft(questionId);
 
     // 検証: LLM の第3引数（モデル ID）が提供中の Pro モデルである
@@ -111,11 +110,11 @@ describe("ドラフト生成ワーカーの使用モデル", () => {
     expect(callLLM).toHaveBeenCalledWith(
       expect.any(Array),
       true,
-      EXPECTED_PRO_MODEL
+      EXPECTED_DRAFT_MODEL
     );
   });
 
-  test("ダイジェスト生成は提供中の Pro モデルで LLM を呼ぶ", async () => {
+  test("ダイジェスト生成は、レポート生成と同じ既定モデルで LLM を呼ぶ", async () => {
     // 前提: 元になる最新の政策ドラフトが存在する（findOne().sort().limit() で取得される）
     const latestPolicyDraft = {
       _id: "政策ドラフトID001",
@@ -133,7 +132,7 @@ describe("ドラフト生成ワーカーの使用モデル", () => {
     expect(callLLM).toHaveBeenCalledWith(
       expect.any(Array),
       true,
-      EXPECTED_PRO_MODEL
+      EXPECTED_DRAFT_MODEL
     );
   });
 });

@@ -34,7 +34,7 @@ const _STAGES = [
     name: "チャット対話",
     description:
       "ユーザーとAIが対話し、課題や解決策を深掘りする。テーマごとにカスタムプロンプトを設定可能。",
-    defaultModel: "google/gemini-3.1-flash-lite-preview",
+    defaultModel: "google/gemini-3.1-flash-lite",
     defaultPrompt: `あなたは、ユーザーが抱える課題やその解決策についての考えを深めるための、対話型アシスタントです。以下の点を意識して応答してください。
 
 1.  **思考の深掘り:** ユーザーの発言から、具体的な課題や解決策のアイデアを引き出すことを目指します。曖昧な点や背景が不明な場合は、「いつ」「どこで」「誰が」「何を」「なぜ」「どのように」といった質問（5W1H）を自然な会話の中で投げかけ、具体的な情報を引き出してください。
@@ -54,7 +54,7 @@ const _STAGES = [
     name: "課題/解決策抽出（チャット）",
     description:
       "チャット会話から課題（Problem）と解決策（Solution）を自動抽出し、データベースに保存する。",
-    defaultModel: "google/gemini-3.1-flash-lite-preview",
+    defaultModel: "openai/gpt-6-luna",
     defaultPrompt: `Guidelines for Effective Problem Statements:
 - 二文構成で、全体を120字以内に収める：
   * 一文目：主語を明確にし、「誰が」「何に」「なぜ」困っているかを定義する
@@ -82,7 +82,7 @@ Guidelines for Effective Solution Statements:
     name: "課題/解決策抽出（インポート）",
     description:
       "インポートされたテキスト（SNS投稿・記事等）から課題と解決策を自動抽出する。",
-    defaultModel: "google/gemini-3.1-flash-lite-preview",
+    defaultModel: "openai/gpt-6-luna",
     defaultPrompt: `Guidelines for Effective Problem Statements:
 - 二文構成で記述する（二文目に書ける内容が入力テキストになければ、一文でよい）：
   * 一文目：主語を明確にし、「何を」「なぜ」という構造で課題を定義する
@@ -120,7 +120,7 @@ Guidelines for Effective Solution Statements:
     name: "重要論点生成",
     description:
       "収集された課題から「How Might We...」形式の重要論点（シャープクエスチョン）を6個生成する。",
-    defaultModel: "google/gemini-3.1-pro-preview",
+    defaultModel: "google/gemini-3.8-flash",
     defaultPrompt: `あなたは「How Might We...」（HMW）形式の質問を生成するAIアシスタントです。Design Thinking の原則に基づき、問題ステートメントを洞察深い質問に変換してください。
 
 質問1〜3: 現状（「現状はこう」）と理想像（「それをこうしたい」）の両方を、参加者がひと目で読める平易な言葉で簡潔に記述してください。具体的な手段・方法・解決策は示さず、問題空間をオープンに保つこと。
@@ -145,7 +145,7 @@ Guidelines for Effective Solution Statements:
     name: "リンキング判定",
     description:
       "課題・解決策と重要論点の関連性をAIが判定し、リンク（QuestionLink）を作成する。",
-    defaultModel: "google/gemini-3.1-flash-lite-preview",
+    defaultModel: "openai/gpt-6-luna",
     defaultPrompt: `あなたは「シャープクエスチョン」（HMW形式の質問）と「ステートメント」（課題または解決策）の関係を判定するAIアシスタントです。
 
 以下の2種類の関係を判定してください:
@@ -190,7 +190,7 @@ relevanceScore が ${MIN_QUESTION_LINK_RELEVANCE_SCORE} 未満の場合は、is_
     name: "レポート生成",
     description:
       "重要論点に関連する課題と解決策をまとめ、市民向けの構造化レポートを生成する。",
-    defaultModel: "google/gemini-3.1-pro-preview",
+    defaultModel: "google/gemini-3.8-flash",
     defaultPrompt: `重要論点について、市民からの意見を通じて特定された問題点とその潜在的な解決策を含むレポートを作成してください。
 
 以下のJSON形式で出力してください：
@@ -212,7 +212,7 @@ JSON構造外に他のテキストや説明を含めないでください。`,
     name: "論点分析",
     description:
       "重要論点に関連する課題と解決策から、主要な対立軸・合意点・対立点を分析する。",
-    defaultModel: "google/gemini-3.1-pro-preview",
+    defaultModel: "google/gemini-3.8-flash",
     defaultPrompt: `以下の課題点と解決策を分析し、主要な論点と対立軸、および合意形成の状況を抽出してください。
 
 分析内容:
@@ -245,7 +245,7 @@ JSON形式で返してください:
     name: "ビジュアルレポート",
     description:
       "重要論点の内容をグラフィックレコーディング風のHTMLインフォグラフィックに変換する。",
-    defaultModel: "anthropic/claude-sonnet-4.6",
+    defaultModel: "google/gemini-3.8-flash",
     defaultPrompt: `以下の内容を、超一流デザイナーが作成したような、日本語で完璧なグラフィックレコーディング風のHTMLインフォグラフィックに変換してください。
 
 デザイン仕様:
@@ -264,7 +264,7 @@ JSON形式で返してください:
     name: "参考資料のソースガイド生成",
     description:
       "テーマの参考資料ごとに、参加者向けの要約と主なトピック（ソースガイド）を生成する。",
-    defaultModel: "google/gemini-3.1-flash-lite-preview",
+    defaultModel: "google/gemini-3.1-flash-lite",
     defaultPrompt: `あなたは、意見募集のテーマの参考資料を、参加者に向けて紹介する役割です。
 資料を読み、参加者が資料の全体像をつかめるように、要約と主なトピックを書いてください。
 - 要約は、資料が何について書かれているか、主な内容は何かを、専門用語を避けた分かりやすい言葉で書く

@@ -169,7 +169,7 @@ GET /api/themes/:themeId/chat/thread-by-question?userId=xxx&questionId=xxx
 ```text
 1. リクエスト受信
 2. 参考情報の収集（過去の課題・解決策・重要論点等をコンテキストとして構築）
-3. OpenRouter API 経由で LLM を呼び出しAI応答を生成（使用モデルは `resolveStageConfig(themeId, "chat")` でテーマのパイプライン設定から解決。未設定時はデフォルト `google/gemini-3.1-flash-lite-preview`）
+3. OpenRouter API 経由で LLM を呼び出しAI応答を生成（使用モデルは `resolveStageConfig(themeId, "chat")` でテーマのパイプライン設定から解決。未設定時はデフォルト `google/gemini-3.1-flash-lite`）
 4. ユーザーメッセージとAI応答をスレッドに保存
 5. フロントエンドにAI応答を返す
 ```

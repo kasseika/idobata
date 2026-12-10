@@ -10,7 +10,7 @@
       "project": "**/*.{js,ts,jsx,tsx}"
     },
     "idea-discussion/backend": {
-      "entry": ["server.js"],
+      "entry": ["server.js", "scripts/modelEval/run.ts"],
       "project": "**/*.{js,ts,jsx,tsx}"
     }
   },

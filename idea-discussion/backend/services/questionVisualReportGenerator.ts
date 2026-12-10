@@ -180,7 +180,7 @@ ${markdownContent}
     const themeId = question.themeId?.toString();
     const visualReportDefault =
       getPipelineStageById("visual_report")?.defaultModel ??
-      "anthropic/claude-sonnet-4.6";
+      "google/gemini-3.8-flash";
     const { model: visualModel = visualReportDefault } = themeId
       ? await resolveStageConfig(themeId, "visual_report")
       : {};
