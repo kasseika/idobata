@@ -767,3 +767,61 @@ describe("importThemeData: テーマの参考資料（issue #200）", () => {
     expect(ThemeDocument.insertMany).not.toHaveBeenCalled();
   });
 });
+
+describe("importThemeData: 重要論点の公開状態（issue #272）", () => {
+  /** 公開状態だけが違う重要論点を1件ずつ持つエクスポートデータ */
+  const exportDataWithQuestions = (): ThemeExportData => ({
+    ...createMinimalExportData(),
+    sharpQuestions: [
+      {
+        _exportId: "q_1",
+        _originalId: "650000000000000000000301",
+        questionText: "通院のための移動手段をどう確保するか？",
+        tags: [],
+        sourceProblemIds: [],
+        status: "draft",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        _exportId: "q_2",
+        _originalId: "650000000000000000000302",
+        questionText: "バスの本数を増やすべきだろうか？",
+        tags: [],
+        sourceProblemIds: [],
+        status: "published",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        // 公開状態を持たない古いファイルの論点
+        _exportId: "q_3",
+        _originalId: "650000000000000000000303",
+        questionText: "乗り合いタクシーを導入するべきだろうか？",
+        tags: [],
+        sourceProblemIds: [],
+        createdAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+  });
+
+  test("下書き・公開中の状態を引き継ぎ、状態のない古い論点は公開中として作成する", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+
+    const result = await importThemeData(exportDataWithQuestions());
+
+    expect(result.isOk()).toBe(true);
+    const inserted = (SharpQuestion.insertMany as ReturnType<typeof vi.fn>).mock
+      .calls[0][0] as { questionText: string; status: string }[];
+    expect(inserted.map((q) => [q.questionText, q.status])).toEqual([
+      ["通院のための移動手段をどう確保するか？", "draft"],
+      ["バスの本数を増やすべきだろうか？", "published"],
+      ["乗り合いタクシーを導入するべきだろうか？", "published"],
+    ]);
+  });
+});

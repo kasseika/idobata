@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-11",
+    category: "feature",
+    description:
+      "生成した重要論点は「下書き」として追加され、公開するまで参加者には表示されなくなりました。テーマ編集の「重要論点」タブで、下書きの論点を確認して「公開する」か「削除」を選べます。公開した論点は削除できません。論点まとめ・イラストまとめ・市民意見レポートは、論点を公開してから生成できます。これまでに生成した論点は公開中として扱われます。",
+  },
+  {
     date: "2026-12-10",
     category: "fix",
     description:

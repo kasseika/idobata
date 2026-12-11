@@ -94,11 +94,15 @@ const createApp = () => {
 const basePath = `/api/themes/${fixtures.themeId}/chat`;
 
 /** findById(...).lean() / await のどちらでも値が得られる論点クエリ */
-const questionQuery = (themeId: string) => {
+const questionQuery = (
+  themeId: string,
+  status: "draft" | "published" = "published"
+) => {
   const doc = {
     _id: fixtures.questionId,
     themeId,
     questionText: "評価面談をどう改善するか",
+    status,
   };
   const query = {
     lean: () => Promise.resolve(doc),
@@ -308,5 +312,37 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
 
     expect(res.status).toBe(400);
     expect(vi.mocked(ChatThread.findOne)).not.toHaveBeenCalled();
+  });
+});
+
+describe("下書きの重要論点（issue #272）", () => {
+  test("下書きの論点のスレッドの取得は、存在しない論点と同じく 404 を返す", async () => {
+    vi.mocked(SharpQuestion.findById).mockReturnValue(
+      questionQuery(fixtures.themeId, "draft") as never
+    );
+    vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
+
+    const res = await request(createApp())
+      .get(`${basePath}/thread-by-question`)
+      .query({ userId: fixtures.userId, questionId: fixtures.questionId });
+
+    expect(res.status).toBe(404);
+  });
+
+  test("下書きの論点を指定した送信では、questionId を入れずテーマ全体のスレッドとして作る", async () => {
+    vi.mocked(SharpQuestion.findById).mockReturnValue(
+      questionQuery(fixtures.themeId, "draft") as never
+    );
+    vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
+
+    const res = await request(createApp()).post(`${basePath}/messages`).send({
+      userId: fixtures.userId,
+      message: "面談の時間が短いです",
+      context: "question",
+      questionId: fixtures.questionId,
+    });
+
+    expect(res.status).toBe(200);
+    expect(chatThreadMock.constructed[0].questionId).toBeUndefined();
   });
 });

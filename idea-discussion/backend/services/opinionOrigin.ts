@@ -17,6 +17,7 @@
 
 import mongoose from "mongoose";
 import { OPINION_ORIGIN_INSTRUCTIONS } from "../constants/defaultPrompts.js";
+import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import OtherOpinions from "../models/OtherOpinions.js";
 import Problem from "../models/Problem.js";
@@ -128,7 +129,12 @@ export const findOriginStatement = async (
     }
     case "question": {
       const question = await SharpQuestion.findById(origin.id).lean();
-      if (!question || String(question.themeId) !== themeId) {
+      // 下書きの論点（issue #272）は参加者に見せていないため、存在しない論点と同じく扱う
+      if (
+        !question ||
+        String(question.themeId) !== themeId ||
+        !isParticipantVisibleQuestion(question)
+      ) {
         return null;
       }
       if (

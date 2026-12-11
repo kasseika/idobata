@@ -13,6 +13,7 @@
 
 import { Types } from "mongoose";
 import { type Result, err, ok } from "neverthrow";
+import { resolveQuestionStatus } from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import DebateAnalysis from "../models/DebateAnalysis.js";
 import DigestDraft from "../models/DigestDraft.js";
@@ -375,6 +376,7 @@ export async function buildExportData(
           tagLine: q.tagLine ?? null,
           tags: q.tags,
           sourceProblemIds: toExportIdArray(q.sourceProblemIds),
+          status: resolveQuestionStatus(q.status),
           createdAt: q.createdAt.toISOString(),
           updatedAt: q.updatedAt.toISOString(),
           // clusteringResults は除外（再生成可能なため）
