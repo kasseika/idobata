@@ -24,6 +24,7 @@ interface FakeThemeDocument {
   sourceGuide?: { summary: string; topics: string[] } | null;
   sourceGuideStatus?: string;
   sourceGuideRevision?: number;
+  textRevision?: number;
   createdBy?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -468,6 +469,38 @@ describe("PUT 参考資料のテキスト編集", () => {
     expect(fakeDb.changeLogs).toHaveLength(0);
   });
 
+  test("テキストを編集すると、本文の版（textRevision）を1つ進める（引用した箇所が古い本文のものかを見分けるため。issue #273）", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({
+      text: "在宅勤務は週2日まで",
+      textRevision: 3,
+    });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週3日まで" });
+
+    expect(res.status).toBe(200);
+    expect(fakeDb.documents[0].textRevision).toBe(4);
+  });
+
+  test("内容の変わらない編集では、本文の版を進めない", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({
+      text: "在宅勤務は週2日まで",
+      textRevision: 3,
+    });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週2日まで" });
+
+    expect(res.status).toBe(200);
+    expect(fakeDb.documents[0].textRevision).toBe(3);
+  });
+
   test("空のテキストには編集できず 400 を返す", async () => {
     givenTheme("draft");
     const doc = givenDocument({ text: "在宅勤務は週2日まで" });
@@ -623,6 +656,8 @@ describe("active のテーマで変更履歴の保存に失敗したとき", () 
 
     expect(res.status).toBe(500);
     expect(fakeDb.documents[0].text).toBe("在宅勤務は週2日まで");
+    // 本文を戻すことも本文の変更として版を進める（編集後の版を指す引用を、戻した本文に当てはめないため）
+    expect(fakeDb.documents[0].textRevision).toBe(2);
   });
 
   test("削除は 500 を返し、資料を元どおりに戻す", async () => {
