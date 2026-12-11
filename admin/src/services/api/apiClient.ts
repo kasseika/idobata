@@ -351,6 +351,23 @@ export class ApiClient {
   }
 
   /**
+   * 公開中の重要論点を、理由を書いて取り下げる（issue #272）
+   *
+   * 注意: 論点と、ひもづくデータ・取り下げの記録は残る。理由は参加者にも表示される。
+   *       下書き・取り下げ済みの論点を指定すると 409 になる。
+   */
+  async withdrawQuestion(
+    themeId: string,
+    questionId: string,
+    reason: string
+  ): Promise<ApiResult<{ message: string }>> {
+    return this.request<{ message: string }>(
+      `/themes/${themeId}/questions/${questionId}/withdraw`,
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  }
+
+  /**
    * 下書きの重要論点を削除する（issue #272）
    *
    * 注意: 論点にひもづくレポート類・「気になる」も削除され、元に戻せない。

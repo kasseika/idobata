@@ -134,7 +134,7 @@ export interface Question {
 }
 
 /** 重要論点の取り下げの記録のうち、参加者に見せる部分（issue #272） */
-export interface QuestionWithdrawal {
+interface QuestionWithdrawal {
   /** 管理者が書いた取り下げの理由 */
   reason: string;
   /** 取り下げた日時（ISO 8601 形式） */

@@ -165,7 +165,7 @@ export interface ExportSharpQuestion {
 }
 
 /** エクスポートされた取り下げの記録（withdrawnBy は、インポート先で再現できないため null に変換） */
-export interface ExportQuestionWithdrawal {
+interface ExportQuestionWithdrawal {
   reason: string;
   withdrawnAt: string;
   withdrawnBy: null;

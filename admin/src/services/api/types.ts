@@ -46,6 +46,11 @@ export interface Theme {
   pipelineConfig?: Record<string, PipelineStageConfig>;
   /** 最小寄与人数 k。null は無効。k 人以上が寄与した重要論点だけを表示する（draft のときだけ変更可） */
   minContributors?: number | null;
+  /**
+   * 管理者が取り下げた重要論点を、理由とともに参加者に見せるか（issue #272）。
+   * 未設定の以前のテーマは見せる（true）として扱う。取り下げの記録は設定によらず残る
+   */
+  showWithdrawnQuestions?: boolean;
   /** 埋め込みベクトル生成に使用するモデル。未設定時はデフォルトモデルを使用 */
   embeddingModel?: string;
   /** 生成済みEmbeddingコレクション一覧（モデル別） */
@@ -88,6 +93,8 @@ export interface UpdateThemePayload {
   pipelineConfig?: Record<string, PipelineStageConfig>;
   /** 最小寄与人数 k。null は無効。draft 以外のテーマでは送っても無視される */
   minContributors?: number | null;
+  /** 取り下げた重要論点を参加者に見せるか（issue #272）。どのステータスでも変更できる */
+  showWithdrawnQuestions?: boolean;
   /** 埋め込みベクトル生成に使用するモデル。省略時はデフォルトモデル（openai/text-embedding-3-small）を使用 */
   embeddingModel?: string;
 }
@@ -275,12 +282,24 @@ export interface Question {
   tagLine?: string;
   tags?: string[];
   /**
-   * 公開状態（issue #272）。下書きは参加者に表示されない。
+   * 公開状態（issue #272）。下書きは参加者に表示されない。取り下げた論点は、参加者に読むだけの形で表示される。
    * 注意: 下書きの仕組みより前に生成した論点は持たず、公開中として扱う
    */
-  status?: "draft" | "published";
+  status?: "draft" | "published" | "withdrawn";
+  /** 取り下げの記録（issue #272）。取り下げた論点だけが持つ */
+  withdrawal?: QuestionWithdrawal;
   createdAt: string;
   updatedAt: string;
+}
+
+/** 重要論点の取り下げの記録（issue #272） */
+interface QuestionWithdrawal {
+  /** 管理者が書いた取り下げの理由（参加者にも表示される） */
+  reason: string;
+  /** 取り下げた日時（ISO 8601 形式） */
+  withdrawnAt: string;
+  /** 取り下げた管理者の ID。テーマのインポートで取り込んだ論点では持たない */
+  withdrawnBy?: string;
 }
 
 export interface Problem {

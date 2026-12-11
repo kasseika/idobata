@@ -19,7 +19,7 @@ import SharpQuestion from "../models/SharpQuestion.js";
  * - draft: 下書きのため取り下げられない（下書きは削除で整理する）
  * - alreadyWithdrawn: すでに取り下げられている
  */
-export type QuestionWithdrawalResult =
+type QuestionWithdrawalResult =
   | "done"
   | "notFound"
   | "draft"
