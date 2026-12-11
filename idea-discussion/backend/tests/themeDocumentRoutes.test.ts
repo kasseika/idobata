@@ -6,7 +6,9 @@
  *       - draft: 理由なしで変更できる。変更履歴は残さない
  *       - active: 変更理由（reason）が必須。変更すると変更履歴を残す
  *       - closed / archived: 変更できない（409）
- *       - 1ファイル5MB、テーマ合計10万字を超える資料は登録できない
+ *       - 1ファイル5MB、テーマ合計100万字を超える資料は登録できない
+ *       - ソースガイドは、準備中のテーマでは自動で作らず、管理者の操作（一括作成・再生成）で作る。
+ *         意見募集中のテーマでは、添付・編集の保存時に作り直す（issue #273）
  * 前提: 実際のルーター・multer・コントローラーを使い、Mongoose のモデルだけを
  *       メモリ上の偽物（fakeDb）に置き換える。JWT の検証と管理者ユーザーの取得もモックする。
  */
@@ -163,9 +165,19 @@ vi.mock("../models/ThemeDocumentChangeLog.js", () => ({
   },
 }));
 
-// ソースガイドの生成（LLM）は起動されたことだけを観測する
-vi.mock("../services/themeDocumentSourceGuide.js", () => ({
+// ソースガイドの生成（LLM）は起動されたことだけを観測する。費用の見積もりは実物を使う
+vi.mock("../services/themeDocumentSourceGuide.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../services/themeDocumentSourceGuide.js")
+  >()),
   scheduleSourceGuideGeneration: vi.fn(),
+}));
+// ソースガイドの生成に使うモデルは、テーマのパイプライン設定から決まる
+vi.mock("../services/pipelineConfigService.js", () => ({
+  resolveStageConfig: vi.fn().mockResolvedValue({
+    model: "google/gemini-3.1-flash-lite",
+    prompt: "参加者に分かりやすい言葉で要約してください。",
+  }),
 }));
 
 vi.mock("../services/auth/authService.js", () => ({
@@ -191,7 +203,10 @@ vi.mock("../models/AdminUser.js", () => ({
   },
 }));
 
-import { MAX_THEME_DOCUMENT_TOTAL_CHARS } from "../constants/themeDocuments.js";
+import {
+  MAX_THEME_DOCUMENT_TOTAL_CHARS,
+  SOURCE_GUIDE_ESTIMATED_OUTPUT_TOKENS,
+} from "../constants/themeDocuments.js";
 import ThemeDocument from "../models/ThemeDocument.js";
 import ThemeDocumentChangeLog from "../models/ThemeDocumentChangeLog.js";
 import themeDocumentRoutes from "../routes/themeDocumentRoutes.js";
@@ -378,7 +393,7 @@ describe("POST 参考資料の添付", () => {
     expect(fakeDb.documents).toHaveLength(0);
   });
 
-  test("登録するとテーマの合計が10万字を超える場合は 400 を返し、登録しない", async () => {
+  test("登録するとテーマの合計が上限（100万字）を超える場合は 400 を返し、登録しない", async () => {
     givenTheme("draft");
     givenDocument({ text: "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS - 5) });
 
@@ -388,7 +403,7 @@ describe("POST 参考資料の添付", () => {
     expect(fakeDb.documents).toHaveLength(1);
   });
 
-  test("合計がちょうど10万字になる資料は登録できる", async () => {
+  test("合計がちょうど上限（100万字）になる資料は登録できる", async () => {
     givenTheme("draft");
     givenDocument({ text: "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS - 5) });
 
@@ -501,6 +516,20 @@ describe("PUT 参考資料のテキスト編集", () => {
     expect(fakeDb.documents[0].textRevision).toBe(3);
   });
 
+  test("上限（100万字）ちょうどの長い資料でも、全文を送って編集できる（UTF-8 で約3MB の本文を受け取れる）", async () => {
+    givenTheme("draft");
+    const doc = givenDocument({ text: "在宅勤務は週2日まで" });
+    const longText = "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS);
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: longText });
+
+    expect(res.status).toBe(200);
+    expect(fakeDb.documents[0].text).toBe(longText);
+  });
+
   test("空のテキストには編集できず 400 を返す", async () => {
     givenTheme("draft");
     const doc = givenDocument({ text: "在宅勤務は週2日まで" });
@@ -514,7 +543,7 @@ describe("PUT 参考資料のテキスト編集", () => {
     expect(fakeDb.documents[0].text).toBe("在宅勤務は週2日まで");
   });
 
-  test("編集後にテーマの合計が10万字を超える場合は 400 を返し、編集しない", async () => {
+  test("編集後にテーマの合計が上限（100万字）を超える場合は 400 を返し、編集しない", async () => {
     givenTheme("draft");
     givenDocument({ text: "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS - 10) });
     const doc = givenDocument({ text: "十文字の短い資料です" });
@@ -750,7 +779,7 @@ describe("ソースガイド（issue #200）", () => {
     topics: ["在宅勤務の日数", "申請の方法"],
   };
 
-  test("資料を添付すると、生成中の状態で登録し、添付したテキストでソースガイドの生成を起動する", async () => {
+  test("準備中のテーマで資料を添付しても、ソースガイドは作らず未作成（none）で登録する（API の費用を抑えるため）", async () => {
     givenTheme("draft");
 
     const res = await uploadMarkdown("就業規則.md", "在宅勤務は週2日まで");
@@ -758,8 +787,25 @@ describe("ソースガイド（issue #200）", () => {
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
       sourceGuide: null,
-      sourceGuideStatus: "generating",
+      sourceGuideStatus: "none",
     });
+    expect(fakeDb.documents[0]).toMatchObject({
+      sourceGuide: null,
+      sourceGuideStatus: "none",
+    });
+    expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+  });
+
+  test("意見募集中のテーマで資料を添付すると、生成中の状態で登録し、添付したテキストでソースガイドの生成を起動する", async () => {
+    givenTheme("active");
+
+    const res = await uploadMarkdown(
+      "就業規則.md",
+      "在宅勤務は週2日まで",
+      "最新の就業規則を参照させるため"
+    );
+
+    expect(res.status).toBe(201);
     expect(fakeDb.documents[0]).toMatchObject({
       sourceGuide: null,
       sourceGuideStatus: "generating",
@@ -774,7 +820,7 @@ describe("ソースガイド（issue #200）", () => {
     });
   });
 
-  test("テキストを編集すると、古いソースガイドを外して生成中にし、新しいテキストで生成を起動する", async () => {
+  test("準備中のテーマでテキストを編集すると、ソースガイドは作り直さず、古い（stale）にして管理者の確認用に残す", async () => {
     givenTheme("draft");
     const doc = givenDocument({
       text: "在宅勤務は週2日まで",
@@ -787,6 +833,54 @@ describe("ソースガイド（issue #200）", () => {
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週3日まで" });
+
+    expect(res.status).toBe(200);
+    expect(fakeDb.documents[0]).toMatchObject({
+      text: "在宅勤務は週3日まで",
+      sourceGuide: readyGuide,
+      sourceGuideStatus: "stale",
+      // 版を進め、編集前の本文で生成中だった結果を保存させない
+      sourceGuideRevision: 4,
+    });
+    expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+  });
+
+  test.each(["none", "failed"])(
+    "準備中のテーマで、ソースガイドのない資料（%s）のテキストを編集すると、未作成（none）にする",
+    async (sourceGuideStatus) => {
+      givenTheme("draft");
+      const doc = givenDocument({
+        text: "在宅勤務は週2日まで",
+        sourceGuide: null,
+        sourceGuideStatus,
+      });
+
+      await request(createApp())
+        .put(`${documentsPath()}/${doc._id}`)
+        .set("Authorization", adminAuth)
+        .send({ text: "在宅勤務は週3日まで" });
+
+      expect(fakeDb.documents[0]).toMatchObject({
+        sourceGuide: null,
+        sourceGuideStatus: "none",
+      });
+      expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+    }
+  );
+
+  test("意見募集中のテーマでテキストを編集すると、古いソースガイドを外して生成中にし、新しいテキストで生成を起動する", async () => {
+    givenTheme("active");
+    const doc = givenDocument({
+      text: "在宅勤務は週2日まで",
+      sourceGuide: readyGuide,
+      sourceGuideStatus: "ready",
+      sourceGuideRevision: 3,
+    });
+
+    const res = await request(createApp())
+      .put(`${documentsPath()}/${doc._id}`)
+      .set("Authorization", adminAuth)
+      .send({ text: "在宅勤務は週3日まで", reason: "規程の改定を反映" });
 
     expect(res.status).toBe(200);
     expect(fakeDb.documents[0]).toMatchObject({
@@ -825,6 +919,127 @@ describe("ソースガイド（issue #200）", () => {
     expect(res.body.documents[0]).toMatchObject({
       sourceGuide: readyGuide,
       sourceGuideStatus: "ready",
+    });
+  });
+
+  test("一覧に、ソースガイドの作成に使うモデルと、資料ごとの作成の見積もり（呼び出し回数・トークン数）を含める", async () => {
+    givenTheme("draft");
+    // 3万字の資料は、全文を1回で読ませる
+    givenDocument({ text: "あ".repeat(30_000), sourceGuideStatus: "none" });
+
+    const res = await request(createApp())
+      .get(documentsPath())
+      .set("Authorization", adminAuth);
+
+    expect(res.body.sourceGuideModel).toBe("google/gemini-3.1-flash-lite");
+    expect(res.body.documents[0].sourceGuideEstimate).toEqual({
+      llmCalls: 1,
+      inputTokens: 30_000,
+      outputTokens: SOURCE_GUIDE_ESTIMATED_OUTPUT_TOKENS,
+    });
+  });
+
+  describe("POST ソースガイドの一括作成", () => {
+    const generatePath = () => `${documentsPath()}/source-guides/generate`;
+
+    test("ソースガイドが未作成・古い・失敗の資料だけを生成中にして生成を起動し、202 を返す", async () => {
+      givenTheme("draft");
+      const missing = givenDocument({
+        fileName: "制度要領.md",
+        text: "支給の対象は市内在住の方です",
+        sourceGuideStatus: "none",
+      });
+      const stale = givenDocument({
+        fileName: "就業規則.md",
+        text: "在宅勤務は週3日まで",
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "stale",
+        sourceGuideRevision: 2,
+      });
+      const failed = givenDocument({
+        fileName: "議事録.md",
+        sourceGuideStatus: "failed",
+      });
+      givenDocument({
+        fileName: "作成済みの資料.md",
+        sourceGuide: readyGuide,
+        sourceGuideStatus: "ready",
+      });
+      givenDocument({
+        fileName: "作成中の資料.md",
+        sourceGuideStatus: "generating",
+      });
+
+      const res = await request(createApp())
+        .post(generatePath())
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(202);
+      const startedIds = vi
+        .mocked(scheduleSourceGuideGeneration)
+        .mock.calls.map(([target]) => target.documentId);
+      // 登録順に起動する
+      expect(startedIds).toEqual([missing._id, stale._id, failed._id]);
+      expect(scheduleSourceGuideGeneration).toHaveBeenCalledWith({
+        themeId: fixtures.themeId,
+        documentId: stale._id,
+        fileName: "就業規則.md",
+        text: "在宅勤務は週3日まで",
+        sourceGuideRevision: 3,
+      });
+      expect(
+        fakeDb.documents.map((doc) => [doc.fileName, doc.sourceGuideStatus])
+      ).toEqual([
+        ["制度要領.md", "generating"],
+        ["就業規則.md", "generating"],
+        ["議事録.md", "generating"],
+        ["作成済みの資料.md", "ready"],
+        ["作成中の資料.md", "generating"],
+      ]);
+      expect(res.body.documents).toHaveLength(5);
+    });
+
+    test("作成が必要な資料がなければ 400 を返し、何も起動しない", async () => {
+      givenTheme("draft");
+      givenDocument({ sourceGuide: readyGuide, sourceGuideStatus: "ready" });
+
+      const res = await request(createApp())
+        .post(generatePath())
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(400);
+      expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+    });
+
+    test("closed のテーマでは作成できず 409 を返す", async () => {
+      givenTheme("closed");
+      givenDocument({ sourceGuideStatus: "none" });
+
+      const res = await request(createApp())
+        .post(generatePath())
+        .set("Authorization", adminAuth);
+
+      expect(res.status).toBe(409);
+      expect(scheduleSourceGuideGeneration).not.toHaveBeenCalled();
+    });
+
+    test("別のテーマの資料は作成の対象にしない", async () => {
+      givenTheme("draft");
+      givenDocument({ sourceGuideStatus: "none" });
+      givenDocument({
+        themeId: fixtures.otherThemeId,
+        sourceGuideStatus: "none",
+      });
+
+      await request(createApp())
+        .post(generatePath())
+        .set("Authorization", adminAuth);
+
+      expect(scheduleSourceGuideGeneration).toHaveBeenCalledTimes(1);
+      expect(
+        fakeDb.documents.find((doc) => doc.themeId === fixtures.otherThemeId)
+          ?.sourceGuideStatus
+      ).toBe("none");
     });
   });
 

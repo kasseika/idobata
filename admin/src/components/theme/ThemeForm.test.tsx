@@ -335,3 +335,30 @@ describe("ThemeForm の取り下げた論点の表示設定（issue #272）", ()
     ).toBeChecked();
   });
 });
+
+describe("ThemeForm の公開時の確認（issue #273）", () => {
+  test("ソースガイドが無い資料があり公開を断られたときは、理由をフォームの上に表示し、画面を移らない", async () => {
+    // 前提: 準備中のテーマを公開しようとしたが、参考資料のソースガイドが作成されていない
+    const user = userEvent.setup();
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(apiClient.updateTheme).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "参考資料のソースガイドが作成されていないため、公開できません。参考資料の欄でソースガイドを作成してから公開してください: 制度要領.pdf（未作成）",
+          409
+        )
+      )
+    );
+    renderForm({ theme: draftTheme });
+
+    await user.click(await screen.findByRole("button", { name: "更新" }));
+
+    // 検証: ブラウザのダイアログではなく、フォームの中に理由を出す（どの資料かを読みながら直せるように）
+    expect(
+      await screen.findByText(/制度要領\.pdf（未作成）/)
+    ).toBeInTheDocument();
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+});

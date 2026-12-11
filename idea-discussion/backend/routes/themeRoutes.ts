@@ -23,8 +23,10 @@ import { rejectWhenThemeHidesOpinions } from "../middleware/minContributorsGuard
 
 // デフォルトのJSONボディパーサー（100KB制限）
 const jsonParser = express.json();
-// テーマインポート用の大容量JSONボディパーサー（10MB制限）
-const largeJsonParser = express.json({ limit: "10mb" });
+// テーマインポート用の大容量JSONボディパーサー（16MB制限）。
+// 参考資料の合計の上限（100万字、UTF-8 で約3MB）を引き上げたため、資料以外のデータに使える量が
+// 引き上げ前（10MB）より減らないよう広げた（issue #273）
+const largeJsonParser = express.json({ limit: "16mb" });
 
 const router = express.Router();
 

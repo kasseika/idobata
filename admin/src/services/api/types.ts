@@ -347,16 +347,28 @@ export interface ThemeDocumentSourceGuide {
 
 /**
  * ソースガイドの生成の状態
- * - none: まだ生成していない（ソースガイドの導入前に登録した資料・インポートした資料）
+ * - none: まだ生成していない（準備中のテーマで登録した資料・インポートした資料など）
  * - generating: 生成中
  * - ready: 生成済み（参加者に公開している）
  * - failed: 生成に失敗した
+ * - stale: 準備中のテーマで本文を編集したため、ソースガイドが本文と食い違っている（参加者には公開しない。issue #273）
  */
 export type ThemeDocumentSourceGuideStatus =
   | "none"
   | "generating"
   | "ready"
-  | "failed";
+  | "failed"
+  | "stale";
+
+/** ソースガイドを作るときの LLM の呼び出しの見積もり（日本語の1文字を1トークンと置いた目安。issue #273） */
+export interface SourceGuideGenerationEstimate {
+  /** LLM の呼び出し回数 */
+  llmCalls: number;
+  /** 入力のトークン数の目安 */
+  inputTokens: number;
+  /** 出力のトークン数の目安 */
+  outputTokens: number;
+}
 
 /** テーマの参考資料（抽出したテキスト、または管理者が編集したテキストを持つ） */
 export interface ThemeDocument {
@@ -368,6 +380,8 @@ export interface ThemeDocument {
   charCount: number;
   sourceGuide: ThemeDocumentSourceGuide | null;
   sourceGuideStatus: ThemeDocumentSourceGuideStatus;
+  /** ソースガイドを作るときの LLM の呼び出しの見積もり */
+  sourceGuideEstimate: SourceGuideGenerationEstimate;
   createdAt: string;
   updatedAt: string;
 }
@@ -385,6 +399,13 @@ export interface ThemeDocumentList {
   totalChars: number;
   /** テーマに登録できる合計文字数の上限 */
   maxTotalChars: number;
+  /** ソースガイドの作成に使うモデル（テーマのパイプライン設定の source_guide ステージ） */
+  sourceGuideModel: string;
+}
+
+/** ソースガイドの一括作成を受け付けた後の、テーマの参考資料 */
+export interface ThemeDocumentSourceGuideGeneration {
+  documents: ThemeDocument[];
 }
 
 /** 参考資料のテキスト編集の内容（意見募集中のテーマでは reason が必須） */

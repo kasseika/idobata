@@ -247,3 +247,29 @@ describe("apiClient.regenerateThemeDocumentSourceGuide", () => {
     expect(init.method).toBe("POST");
   });
 });
+
+describe("apiClient.generateThemeDocumentSourceGuides", () => {
+  test("ソースガイドの一括作成を POST し、受け付け（202）を成功として、今の資料の一覧を返すこと", async () => {
+    const fetchMock = mockFetch(
+      new Response(
+        JSON.stringify({
+          documents: [
+            { ...workRulesDocument, sourceGuideStatus: "generating" },
+          ],
+        }),
+        { status: 202 }
+      )
+    );
+
+    const result = await apiClient.generateThemeDocumentSourceGuides(THEME_ID);
+
+    expect(result._unsafeUnwrap().documents[0].sourceGuideStatus).toBe(
+      "generating"
+    );
+    const { url, init } = lastFetchCall(fetchMock);
+    expect(url).toMatch(
+      new RegExp(`/api/themes/${THEME_ID}/documents/source-guides/generate$`)
+    );
+    expect(init.method).toBe("POST");
+  });
+});

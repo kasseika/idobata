@@ -33,6 +33,8 @@ const fakeDb = vi.hoisted(() => ({
     themeId: string;
     fileName: string;
     text: string;
+    sourceGuide?: { summary: string; topics: string[] } | null;
+    sourceGuideStatus?: string;
     createdAt: Date;
   }[],
   nextId: 100,
@@ -86,6 +88,7 @@ vi.mock("../models/AdminUser.js", () => ({
   },
 }));
 
+import { FULL_TEXT_MAX_TOTAL_CHARS } from "../constants/themeDocuments.js";
 import {
   MAX_THEME_DRAFT_PURPOSE_CHARS,
   THEME_DRAFT_INSTRUCTION,
@@ -114,11 +117,20 @@ const givenTheme = (
 };
 
 /** テーマに参考資料を登録する */
-const givenDocument = (fileName: string, text: string, minute: number) => {
+const givenDocument = (
+  fileName: string,
+  text: string,
+  minute: number,
+  sourceGuide: {
+    sourceGuide?: { summary: string; topics: string[] } | null;
+    sourceGuideStatus?: string;
+  } = {}
+) => {
   fakeDb.documents.push({
     themeId: fixtures.themeId,
     fileName,
     text,
+    ...sourceGuide,
     createdAt: new Date(`2026-12-01T09:${String(minute).padStart(2, "0")}:00Z`),
   });
 };
@@ -190,6 +202,53 @@ describe("POST /api/themes/:themeId/draft（テーマの情報から下書きを
     );
     expect(allContent).toContain(
       "在宅勤務の日数の上限を変えるべきか、社員の意見を聞きたい"
+    );
+  });
+
+  describe("資料の合計が全文方式の上限（10万字）を超えるテーマ（issue #273）", () => {
+    /** 制度要領の本文（全文方式の上限をちょうど超える長さ） */
+    const longText = "支給の対象は市内在住の方です。".repeat(
+      Math.ceil((FULL_TEXT_MAX_TOTAL_CHARS + 1) / 15)
+    );
+    const guide = {
+      summary: "子育て支援金の対象・申請・支給の流れを定めた要領です。",
+      topics: ["支給の対象", "申請の方法"],
+    };
+
+    test("資料の全文ではなく、ソースガイド（要約と主なトピック）を AI に渡す", async () => {
+      givenDocument("制度要領.pdf", longText, 0, {
+        sourceGuide: guide,
+        sourceGuideStatus: "ready",
+      });
+      vi.mocked(callLLM).mockResolvedValue(validDraftOutput);
+
+      const res = await postDraft({ purpose: "支援金の使いやすさを聞きたい" });
+
+      expect(res.status).toBe(200);
+      const [messages] = vi.mocked(callLLM).mock.calls[0];
+      const allContent = messages.map((m) => m.content).join("\n");
+      expect(allContent).toContain("制度要領.pdf");
+      expect(allContent).toContain(guide.summary);
+      expect(allContent).toContain("支給の対象");
+      expect(allContent).not.toContain(longText);
+    });
+
+    test.each(["none", "stale", "generating", "failed"])(
+      "ソースガイドが生成済みでない資料（%s）があれば 409 を返し、AI を呼ばない",
+      async (sourceGuideStatus) => {
+        givenDocument("制度要領.pdf", longText, 0, {
+          sourceGuide: sourceGuideStatus === "stale" ? guide : null,
+          sourceGuideStatus,
+        });
+
+        const res = await postDraft({
+          purpose: "支援金の使いやすさを聞きたい",
+        });
+
+        expect(res.status).toBe(409);
+        expect(res.body.message).toContain("ソースガイド");
+        expect(callLLM).not.toHaveBeenCalled();
+      }
     );
   });
 

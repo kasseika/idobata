@@ -7,8 +7,11 @@
  *       - draft: 理由なしで添付・テキストの編集・削除ができる
  *       - active: すべての変更に変更理由が必要。理由は変更履歴に残る
  *       - closed / archived: テキストとソースガイドの閲覧だけができる
- *       ソースガイド（LLM が生成する要約と主なトピック）は、資料の添付・テキストの編集の後に自動で生成される。
- *       生成には数秒かかるため、管理者は「再読み込み」で結果を確かめる。
+ *       ソースガイド（LLM が生成する要約と主なトピック）は、準備中のテーマでは自動で作らない。
+ *       管理者が資料をそろえてから「ソースガイドを作成」でまとめて作る（API の費用を抑えるため。issue #273）。
+ *       ボタンには、作成に使うモデルの単価で計算した費用の目安を添える。
+ *       意見募集中のテーマでは、資料の添付・テキストの編集の保存時にバックエンドが作り直す。
+ *       生成には数秒〜数分かかるため、管理者は「再読み込み」で結果を確かめる。
  *       意見募集中のテーマでは、公開中のソースガイドは再生成できない（直すときは編集する）。
  * 注意: 抽出したテキストと生成済みのソースガイドは、参加者にも公開される。
  *       公開前に個人名などを取り除けるよう、テキストとソースガイドの編集を用意している。
@@ -22,6 +25,7 @@ import { apiClient } from "../../services/api/apiClient";
 import type {
   ThemeDocument,
   ThemeDocumentList,
+  ThemeDocumentSourceGuideStatus,
   ThemeStatus,
 } from "../../services/api/types";
 import { Button } from "../ui/button";
@@ -33,6 +37,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import { findModelPricing } from "./ModelOptions";
 import ThemeDocumentSourceGuideDialog from "./ThemeDocumentSourceGuideDialog";
 
 interface ThemeDocumentsPanelProps {
@@ -73,8 +78,60 @@ interface DeleteState {
 const SOURCE_GUIDE_STATUS_MESSAGES = {
   generating: "ソースガイドを生成しています。",
   failed: "ソースガイドの生成に失敗しました。",
-  none: "ソースガイドはまだありません。",
+  none: "ソースガイドはまだ作成していません。",
+  stale:
+    "本文を編集したため、ソースガイドが古くなっています（参加者には表示されません）。",
 } as const;
+
+/** 一括作成の対象にする、ソースガイドの状態（バックエンドの一括作成の対象と同じ） */
+const STATUSES_TO_GENERATE: readonly ThemeDocumentSourceGuideStatus[] = [
+  "none",
+  "stale",
+  "failed",
+];
+
+/** 100万トークン（単価の単位） */
+const TOKENS_PER_MILLION = 1_000_000;
+
+/** 費用の目安を「$0.01 未満」と表す境目（米ドル） */
+const MIN_DISPLAYED_COST_USD = 0.01;
+
+/**
+ * ソースガイドの一括作成の費用の目安を、管理者に示す文にする
+ *
+ * 仕様: 資料ごとの見積もり（呼び出し回数・トークン数）を合計し、作成に使うモデルの単価を掛ける。
+ *       単価が分からないモデル（一覧にないモデル）は、金額ではなくトークン数を示す。
+ *
+ * @param documents - 作成の対象にする資料
+ * @param modelId - 作成に使うモデル
+ */
+const describeGenerationCost = (
+  documents: ThemeDocument[],
+  modelId: string
+): string => {
+  const total = documents.reduce(
+    (sum, doc) => ({
+      llmCalls: sum.llmCalls + doc.sourceGuideEstimate.llmCalls,
+      inputTokens: sum.inputTokens + doc.sourceGuideEstimate.inputTokens,
+      outputTokens: sum.outputTokens + doc.sourceGuideEstimate.outputTokens,
+    }),
+    { llmCalls: 0, inputTokens: 0, outputTokens: 0 }
+  );
+  const pricing = findModelPricing(modelId);
+  if (pricing === null) {
+    return `費用の目安: 入力 約${formatNumber(total.inputTokens)} トークン・出力 約${formatNumber(total.outputTokens)} トークン（${modelId} の単価が分からないため、金額は計算できません。AI の呼び出し ${total.llmCalls} 回）`;
+  }
+  const costUsd =
+    (total.inputTokens / TOKENS_PER_MILLION) *
+      pricing.inputUsdPerMillionTokens +
+    (total.outputTokens / TOKENS_PER_MILLION) *
+      pricing.outputUsdPerMillionTokens;
+  const cost =
+    costUsd < MIN_DISPLAYED_COST_USD
+      ? `$${MIN_DISPLAYED_COST_USD} 未満`
+      : `約 $${costUsd.toFixed(2)}`;
+  return `費用の目安: ${cost}（${pricing.name} の単価で計算。AI の呼び出し ${total.llmCalls} 回。日本語の1文字を1トークンとした概算です）`;
+};
 
 /** 添付できる形式（バックエンドは拡張子で判定する） */
 const ACCEPTED_FILE_EXTENSIONS = ".pdf,.docx,.txt,.md";
@@ -111,16 +168,20 @@ const ThemeDocumentsPanel = ({
   const [regeneratingIds, setRegeneratingIds] = useState<ReadonlySet<string>>(
     new Set()
   );
+  // ソースガイドの一括作成を起動している最中か（二重に送らないため）
+  const [isGeneratingAll, setIsGeneratingAll] = useState(false);
+  // 一括作成の起動に失敗したときの理由
+  const [generateAllError, setGenerateAllError] = useState<string | null>(null);
 
   /**
    * ソースガイドを再生成できるか
    *
-   * 生成中は不可。意見募集中のテーマでは、公開中のソースガイドがない場合だけ可（バックエンドの制限と同じ）
+   * 生成中は不可。意見募集中のテーマでは、公開中（生成済み）のソースガイドがない場合だけ可（バックエンドの制限と同じ）
    */
   const canRegenerate = (document: ThemeDocument) =>
     !isReadOnly &&
     document.sourceGuideStatus !== "generating" &&
-    (!requiresReason || document.sourceGuide === null);
+    (!requiresReason || document.sourceGuideStatus !== "ready");
 
   /** 意見募集中のテーマでは理由を送り、下書きのテーマでは送らない */
   const reasonToSend = (reason: string) =>
@@ -262,6 +323,53 @@ const ThemeDocumentsPanel = ({
     await load();
   };
 
+  /** ソースガイドが未作成・古い・失敗の資料について、まとめて作成を始め、一覧を読み直す */
+  const handleGenerateAll = async () => {
+    setGenerateAllError(null);
+    setIsGeneratingAll(true);
+    const result = await apiClient.generateThemeDocumentSourceGuides(themeId);
+    setIsGeneratingAll(false);
+    if (result.isErr()) {
+      console.error(
+        "Failed to generate source guides for theme %s:",
+        themeId,
+        result.error
+      );
+      setGenerateAllError(result.error.message);
+      return;
+    }
+    await load();
+  };
+
+  /** ソースガイドの一括作成のボタンと費用の目安を描画する（作成が必要な資料がなければ描画しない） */
+  const renderGenerateAll = (list: ThemeDocumentList) => {
+    const targets = list.documents.filter((document) =>
+      STATUSES_TO_GENERATE.includes(document.sourceGuideStatus)
+    );
+    if (isReadOnly || targets.length === 0) {
+      return null;
+    }
+    return (
+      <div className="mb-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm">
+        <p>
+          ソースガイドが未作成・古い・作成に失敗した資料が {targets.length}{" "}
+          件あります。
+        </p>
+        <p className="mt-1 text-muted-foreground">
+          {describeGenerationCost(targets, list.sourceGuideModel)}
+        </p>
+        <Button
+          type="button"
+          className="mt-2"
+          onClick={handleGenerateAll}
+          disabled={isGeneratingAll}
+        >
+          {`ソースガイドを作成（${targets.length}件）`}
+        </Button>
+      </div>
+    );
+  };
+
   /** 資料のソースガイド（生成済みなら要約とトピック、それ以外は状態）を描画する */
   const renderSourceGuide = (document: ThemeDocument) => {
     if (document.sourceGuideStatus === "ready" && document.sourceGuide) {
@@ -311,6 +419,7 @@ const ThemeDocumentsPanel = ({
             <p className="text-sm text-muted-foreground mb-2">
               合計 {formatNumber(totalChars)} / {formatNumber(maxTotalChars)} 字
             </p>
+            {renderGenerateAll(loadState.list)}
             {documents.length === 0 ? (
               <p className="text-muted-foreground">
                 参考資料はまだ登録されていません。
@@ -427,7 +536,10 @@ const ThemeDocumentsPanel = ({
       </div>
       <p className="text-sm text-muted-foreground mb-2">
         登録した資料のテキストは、チャットAIが対話の前提として参照します。PDF・Word（docx）・テキスト・Markdown
-        に対応し、1ファイル5MBまで、テーマ全体で10万字まで登録できます。
+        に対応し、1ファイル5MBまで、テーマ全体で100万字まで登録できます。合計が10万字を超えると、チャットAIは全文ではなく、ソースガイドと目次を手がかりに資料を検索して読みます。
+      </p>
+      <p className="text-sm text-muted-foreground mb-2">
+        ソースガイド（資料の要約と主なトピック）は、準備中のテーマでは自動で作りません。資料をそろえてから「ソースガイドを作成」を押してください。公開するには、すべての資料のソースガイドが必要です。意見募集中のテーマでは、資料の追加・編集を保存したときに作り直します。
       </p>
       <p className="text-sm text-amber-700 mb-4">
         資料のテキストとソースガイドは、参加者にも公開されます（下書きのテーマは参加者に見えません）。個人名など公開できない内容は「テキストを編集」「ソースガイドを編集」で取り除いてください。
@@ -502,6 +614,11 @@ const ThemeDocumentsPanel = ({
       {regenerateError && (
         <p className="text-destructive text-sm mb-2" role="alert">
           {regenerateError}
+        </p>
+      )}
+      {generateAllError && (
+        <p className="text-destructive text-sm mb-2" role="alert">
+          {generateAllError}
         </p>
       )}
 

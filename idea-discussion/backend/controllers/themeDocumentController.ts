@@ -30,7 +30,12 @@ import {
 import Theme from "../models/Theme.js";
 import ThemeDocument from "../models/ThemeDocument.js";
 import ThemeDocumentChangeLog from "../models/ThemeDocumentChangeLog.js";
-import { scheduleSourceGuideGeneration } from "../services/themeDocumentSourceGuide.js";
+import { resolveStageConfig } from "../services/pipelineConfigService.js";
+import {
+  type SourceGuideGenerationEstimate,
+  estimateSourceGuideGeneration,
+  scheduleSourceGuideGeneration,
+} from "../services/themeDocumentSourceGuide.js";
 import {
   extractThemeDocumentText,
   normalizeThemeDocumentText,
@@ -51,6 +56,8 @@ interface ThemeDocumentResponse {
   charCount: number;
   sourceGuide: ThemeDocumentSourceGuide | null;
   sourceGuideStatus: ThemeDocumentSourceGuideStatus;
+  /** ソースガイドを作るときの LLM の呼び出しの見積もり（管理画面で費用の目安を示すため） */
+  sourceGuideEstimate: SourceGuideGenerationEstimate;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -86,6 +93,7 @@ const toResponse = (
   charCount: countThemeDocumentChars(doc.text),
   sourceGuide: doc.sourceGuide ?? null,
   sourceGuideStatus: doc.sourceGuideStatus ?? "none",
+  sourceGuideEstimate: estimateSourceGuideGeneration(doc.text),
   createdAt: doc.createdAt,
   updatedAt: doc.updatedAt,
 });
@@ -201,6 +209,26 @@ const normalizeDocumentId = (documentId: string): string | null =>
     ? new mongoose.Types.ObjectId(documentId).toHexString()
     : null;
 
+/** 資料のソースガイドの版（項目のない古い資料は 0） */
+const revisionOf = (doc: Pick<IThemeDocument, "sourceGuideRevision">) =>
+  doc.sourceGuideRevision ?? 0;
+
+/**
+ * 生成中にした資料から、ソースガイドの生成の対象を作る
+ *
+ * 注意: 版は生成中にした後の版を渡す。生成の結果は、この版のままの資料にだけ保存される
+ */
+const toGenerationTarget = (
+  themeId: string,
+  doc: Pick<IThemeDocument, "_id" | "fileName" | "text" | "sourceGuideRevision">
+) => ({
+  themeId,
+  documentId: String(doc._id),
+  fileName: doc.fileName,
+  text: doc.text,
+  sourceGuideRevision: revisionOf(doc),
+});
+
 /**
  * 変更履歴を残す。保存に失敗したら、行った変更を元に戻してから例外を送出する
  *
@@ -252,10 +280,15 @@ export const listThemeDocuments = async (req: Request, res: Response) => {
     if (status === null) return;
 
     const docs = await findDocumentsByTheme(themeId);
+    const { model: sourceGuideModel } = await resolveStageConfig(
+      themeId,
+      "source_guide"
+    );
     return res.status(200).json({
       documents: docs.map(toResponse),
       totalChars: sumChars(docs),
       maxTotalChars: MAX_THEME_DOCUMENT_TOTAL_CHARS,
+      sourceGuideModel,
     });
   } catch (error) {
     console.error(
@@ -312,13 +345,16 @@ export const addThemeDocument = async (req: Request, res: Response) => {
       return res.status(400).json({ message: exceededMessage });
     }
 
+    // ソースガイドは、意見募集中のテーマでだけ添付と同時に作る。準備中のテーマでは、
+    // 管理者が資料をそろえてから一括作成で作る（添付のたびに API の費用をかけないため。issue #273）
+    const generatesNow = status === "active";
     const created = await ThemeDocument.create({
       themeId,
       fileName: file.originalname,
       fileType,
       text,
       sourceGuide: null,
-      sourceGuideStatus: "generating",
+      sourceGuideStatus: generatesNow ? "generating" : "none",
       sourceGuideRevision: 1,
       createdBy: req.user?.id,
     });
@@ -340,13 +376,9 @@ export const addThemeDocument = async (req: Request, res: Response) => {
     }
 
     // 登録（と変更履歴）が確定してから、ソースガイドの生成を起動する
-    scheduleSourceGuideGeneration({
-      themeId,
-      documentId: String(createdDoc._id),
-      fileName: createdDoc.fileName,
-      text: createdDoc.text,
-      sourceGuideRevision: revisionOf(createdDoc),
-    });
+    if (generatesNow) {
+      scheduleSourceGuideGeneration(toGenerationTarget(themeId, createdDoc));
+    }
 
     return res.status(201).json(toResponse(createdDoc));
   } catch (error) {
@@ -420,12 +452,20 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
     }
 
     // 読み込んだときのテキストのままの場合だけ更新する（他の操作の変更を黙って上書きしないため）
-    // テキストが変わると古いソースガイドは本文と食い違うため外し、新しいテキストで生成し直す。
+    // テキストが変わると古いソースガイドは本文と食い違う。意見募集中のテーマでは外して新しいテキストで
+    // 生成し直す。準備中のテーマでは作り直さず、古い（stale）として管理者の確認用に残す（issue #273）。
+    // どちらでもソースガイドの版を進め、編集前の本文で生成中だった結果を保存させない。
     // 本文の版（textRevision）も進め、古い本文の段落番号を指す引用と区別できるようにする（issue #273）
+    const generatesNow = status === "active";
+    const sourceGuideUpdate = generatesNow
+      ? { sourceGuide: null, sourceGuideStatus: "generating" }
+      : target.sourceGuide
+        ? { sourceGuideStatus: "stale" }
+        : { sourceGuide: null, sourceGuideStatus: "none" };
     const updated = await ThemeDocument.findOneAndUpdate(
       { _id: normalizedDocumentId, themeId, text: target.text },
       {
-        $set: { text, sourceGuide: null, sourceGuideStatus: "generating" },
+        $set: { text, ...sourceGuideUpdate },
         $inc: { sourceGuideRevision: 1, textRevision: 1 },
       },
       { new: true }
@@ -469,13 +509,9 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
       );
     }
 
-    scheduleSourceGuideGeneration({
-      themeId,
-      documentId: normalizedDocumentId,
-      fileName: updated.fileName,
-      text: updated.text,
-      sourceGuideRevision: revisionOf(updated),
-    });
+    if (generatesNow) {
+      scheduleSourceGuideGeneration(toGenerationTarget(themeId, updated));
+    }
 
     return res.status(200).json(toResponse(updated));
   } catch (error) {
@@ -578,10 +614,6 @@ const findDocumentInTheme = async (
   }
   return { normalizedDocumentId, target };
 };
-
-/** 資料のソースガイドの版（項目のない古い資料は 0） */
-const revisionOf = (doc: Pick<IThemeDocument, "sourceGuideRevision">) =>
-  doc.sourceGuideRevision ?? 0;
 
 /**
  * ソースガイドの版で資料を絞り込む検索条件を作る
@@ -724,7 +756,7 @@ export const regenerateThemeDocumentSourceGuide = async (
     if (target.sourceGuideStatus === "generating") {
       return res.status(409).json({ message: GENERATING_CONFLICT_MESSAGE });
     }
-    if (status === "active" && target.sourceGuide) {
+    if (status === "active" && target.sourceGuideStatus === "ready") {
       return res.status(409).json({
         message:
           "意見募集中のテーマでは、公開中のソースガイドを再生成できません。内容を直すときは編集してください。",
@@ -750,13 +782,7 @@ export const regenerateThemeDocumentSourceGuide = async (
       });
     }
 
-    scheduleSourceGuideGeneration({
-      themeId,
-      documentId: normalizedDocumentId,
-      fileName: updated.fileName,
-      text: updated.text,
-      sourceGuideRevision: revisionOf(updated),
-    });
+    scheduleSourceGuideGeneration(toGenerationTarget(themeId, updated));
 
     return res.status(202).json(toResponse(updated));
   } catch (error) {
@@ -769,5 +795,77 @@ export const regenerateThemeDocumentSourceGuide = async (
     return res
       .status(500)
       .json({ message: "ソースガイドの再生成を始められませんでした。" });
+  }
+};
+
+/** 一括作成の対象にする、ソースガイドの状態（未作成・古い・失敗） */
+const STATUSES_TO_GENERATE: readonly ThemeDocumentSourceGuideStatus[] = [
+  "none",
+  "stale",
+  "failed",
+];
+
+/**
+ * POST /api/themes/:themeId/documents/source-guides/generate
+ * ソースガイドが未作成・古い・失敗の資料について、まとめて生成を起動する（完了を待たずに 202 を返す）
+ *
+ * 目的: 準備中のテーマでは資料の添付・編集でソースガイドを作らないため、管理者が資料をそろえた時点で
+ *       作る操作を用意する（issue #273）。生成済み・生成中の資料は対象にしない。
+ * 注意: 資料ごとに、読み込んだときの版と状態のままの場合だけ生成中にする。他の操作と競合した資料は
+ *       対象から外し、応答の一覧で今の状態を返す。
+ */
+export const generateThemeDocumentSourceGuides = async (
+  req: Request,
+  res: Response
+) => {
+  const { themeId } = req.params;
+  try {
+    const status = await findThemeStatus(themeId, res);
+    if (status === null) return;
+    if (status !== "draft" && status !== "active") {
+      return res.status(409).json({
+        message: "意見募集を終えたテーマの参考資料は変更できません。",
+      });
+    }
+
+    const docs = await findDocumentsByTheme(themeId);
+    const targets = docs.filter((doc) =>
+      STATUSES_TO_GENERATE.includes(doc.sourceGuideStatus ?? "none")
+    );
+    if (targets.length === 0) {
+      return res.status(400).json({
+        message: "ソースガイドを作成する必要がある資料はありません。",
+      });
+    }
+
+    for (const target of targets) {
+      const updated = await ThemeDocument.findOneAndUpdate(
+        {
+          _id: target._id,
+          themeId,
+          sourceGuideRevision: revisionFilter(revisionOf(target)),
+        },
+        {
+          $set: { sourceGuideStatus: "generating" },
+          $inc: { sourceGuideRevision: 1 },
+        },
+        { new: true }
+      ).lean();
+      if (updated) {
+        scheduleSourceGuideGeneration(toGenerationTarget(themeId, updated));
+      }
+    }
+
+    const current = await findDocumentsByTheme(themeId);
+    return res.status(202).json({ documents: current.map(toResponse) });
+  } catch (error) {
+    console.error(
+      "[ThemeDocument] ソースガイドの一括作成の起動に失敗: themeId=%s",
+      themeId,
+      error
+    );
+    return res
+      .status(500)
+      .json({ message: "ソースガイドの作成を始められませんでした。" });
   }
 };

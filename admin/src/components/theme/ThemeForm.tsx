@@ -30,6 +30,9 @@ import { Input } from "../ui/input";
 import MinContributorsField from "./MinContributorsField";
 import ThemeDraftDialog from "./ThemeDraftDialog";
 
+/** 今の状態では受け付けられない変更を表す HTTP ステータス */
+const HTTP_CONFLICT = 409;
+
 /** 保存済みのステータスから遷移できる次のステータス */
 const ALLOWED_NEXT_STATUSES: Record<ThemeStatus, ThemeStatus[]> = {
   draft: ["active"],
@@ -225,7 +228,12 @@ const ThemeForm: FC<ThemeFormProps> = ({ theme, afterSections }) => {
       (error) => {
         console.error("Form submission error:", error);
 
-        if (error.type === ApiErrorType.VALIDATION_ERROR) {
+        // 入力の誤りと、今の状態では受け付けられない変更（409。例: ソースガイドが無い資料が残る
+        // テーマの公開。issue #273）は、管理者が読みながら直せるようフォームの上に理由を出す
+        if (
+          error.type === ApiErrorType.VALIDATION_ERROR ||
+          error.status === HTTP_CONFLICT
+        ) {
           setErrors({ form: error.message });
         } else {
           alert(`エラーが発生しました: ${error.message}`);
