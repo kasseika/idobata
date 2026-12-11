@@ -12,7 +12,11 @@
  *   - 状態を持たない既存の論点（この仕組みより前に生成したもの）は、公開中として扱う
  * 注意: DB に依存しない判定だけを置く（ルーター・ミドルウェアから、モデルを読み込まずに使えるようにする）。
  */
-import type { ISharpQuestion } from "../types/index.js";
+import type {
+  IQuestionWithdrawal,
+  ISharpQuestion,
+  ITheme,
+} from "../types/index.js";
 
 /** 重要論点の状態の一覧 */
 export const QUESTION_STATUSES = ["draft", "published", "withdrawn"] as const;
@@ -50,6 +54,44 @@ export const isActiveQuestion = (
 ): boolean =>
   question.status === undefined ||
   !INACTIVE_QUESTION_STATUSES.includes(question.status);
+
+/**
+ * 取り下げた論点を、テーマの設定に従って参加者に（読むだけの形で）見せるかを判定する
+ *
+ * @param question - 判定する論点（状態だけを持てばよい）
+ * @param theme - 論点が属するテーマ（設定だけを持てばよい）。設定を持たない既存のテーマは見せる
+ * @returns 取り下げた論点で、テーマが見せる設定なら true
+ */
+export const isShownWithdrawnQuestion = (
+  question: Pick<ISharpQuestion, "status">,
+  theme: Partial<Pick<ITheme, "showWithdrawnQuestions">>
+): boolean =>
+  question.status === "withdrawn" && theme.showWithdrawnQuestions !== false;
+
+/**
+ * 論点を、参加者向けの個別の API（論点の詳細・イラストまとめ）で返してよいかを判定する
+ *
+ * @param question - 判定する論点（状態だけを持てばよい）
+ * @param theme - 論点が属するテーマ（設定だけを持てばよい）
+ * @returns 受け付け中の論点か、テーマが見せる設定の取り下げた論点なら true（下書きは false）
+ */
+export const isQuestionShownToParticipants = (
+  question: Pick<ISharpQuestion, "status">,
+  theme: Partial<Pick<ITheme, "showWithdrawnQuestions">>
+): boolean =>
+  isActiveQuestion(question) || isShownWithdrawnQuestion(question, theme);
+
+/**
+ * 取り下げの記録のうち、参加者に見せてよい部分（理由・日時）だけを取り出す
+ *
+ * 注意: 取り下げた管理者（withdrawnBy）は参加者に見せない。
+ */
+export const toParticipantWithdrawal = (
+  withdrawal: IQuestionWithdrawal
+): Pick<IQuestionWithdrawal, "reason" | "withdrawnAt"> => ({
+  reason: withdrawal.reason,
+  withdrawnAt: withdrawal.withdrawnAt,
+});
 
 /**
  * 論点の状態を、状態を持たない既存の論点も含めて確定する

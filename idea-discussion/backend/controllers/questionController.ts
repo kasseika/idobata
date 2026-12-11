@@ -14,6 +14,8 @@ import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevanc
 import {
   MAX_WITHDRAWAL_REASON_LENGTH,
   isActiveQuestion,
+  isQuestionShownToParticipants,
+  toParticipantWithdrawal,
 } from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
@@ -52,15 +54,20 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
 
   try {
     const question = await SharpQuestion.findById(questionId);
-    // 下書きの論点（issue #272）は参加者に見せていないため、存在しない論点と同じく扱う
-    if (!question || !isActiveQuestion(question)) {
+    if (!question) {
+      return res.status(404).json({ message: "Question not found" });
+    }
+
+    const theme = await Theme.findById(question.themeId)
+      .select("minContributors showWithdrawnQuestions")
+      .lean();
+    // 下書きの論点と、テーマが見せない設定の取り下げた論点（issue #272）は、存在しない論点と同じく扱う。
+    // テーマが見せる設定の取り下げた論点は、読むだけのページのために返す
+    if (theme === null || !isQuestionShownToParticipants(question, theme)) {
       return res.status(404).json({ message: "Question not found" });
     }
 
     // k が有効なテーマでは、k 人未満しか寄与していない論点を存在しないものとして扱う
-    const theme = await Theme.findById(question.themeId)
-      .select("minContributors")
-      .lean();
     const hidesOpinions = theme !== null && hidesIndividualOpinions(theme);
     if (hidesOpinions) {
       const { visibleQuestions } = await selectVisibleQuestions([question]);
@@ -185,11 +192,16 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
     // 5. 対話数（オピニオンの数）= 関連するProblemとSolutionの総数
     const dialogueCount = relatedProblems.length + relatedSolutions.length;
 
+    const questionObject = question.toObject();
     res.status(200).json({
       question: {
         ...(hidesOpinions
-          ? omitProblemReferences(question.toObject())
-          : question.toObject()),
+          ? omitProblemReferences(questionObject)
+          : questionObject),
+        // 取り下げの記録は、参加者に見せてよい部分（理由・日時）だけを返す
+        ...(questionObject.withdrawal
+          ? { withdrawal: toParticipantWithdrawal(questionObject.withdrawal) }
+          : {}),
         voteCount,
       },
       // k が有効なテーマでは、個々の課題文・解決策文を返さない（件数は dialogueCount で返す）

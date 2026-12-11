@@ -6,6 +6,7 @@
  *         引用された原文から、書き手を推定されるのを防ぐため
  *       - k が有効なテーマでは、政策ドラフト・ダイジェストの一覧（公開 API）に、k 未満の論点の分を含めない
  *       - k が無効なテーマでは、従来どおりとする
+ *       - 取り下げた論点（issue #272）の分は、一覧に含めない（取り下げた論点はレポート類の対象から外す）
  * 前提: Mongoose モデルと LLM 呼び出しはモックする。
  *       寄与人数の判定（selectVisibleQuestions）は「研修テーマの hiddenQuestionId だけが k を満たさない」としてモックする。
  */
@@ -206,4 +207,29 @@ describe("ダイジェストの一覧（GET /themes/:themeId/digest-drafts）", 
 
     expect(titles).toHaveLength(2);
   });
+});
+
+describe("取り下げた論点の生成物（issue #272）", () => {
+  test.each([
+    ["政策ドラフト", PolicyDraft, getPolicyDraftsByTheme],
+    ["ダイジェスト", DigestDraft, getDigestDraftsByTheme],
+  ] as const)(
+    "%sの一覧に、取り下げた論点の分を含めないこと",
+    async (_label, model, handler) => {
+      // 前提: k が無効なテーマで、2つ目の論点を管理者が取り下げた
+      setUpDrafts(model, ids.openThemeId);
+      (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+        { _id: ids.visibleQuestionId, themeId: ids.openThemeId },
+        {
+          _id: ids.hiddenQuestionId,
+          themeId: ids.openThemeId,
+          status: "withdrawn",
+        },
+      ]);
+
+      const titles = await listDraftTitles(handler, ids.openThemeId);
+
+      expect(titles).toEqual(["評価制度の改善に向けて"]);
+    }
+  );
 });

@@ -5,6 +5,7 @@
  *       resolveStageConfig と SharpQuestion.findById がそれぞれ1回のみ呼ばれることを確認する。
  *       linkItemToQuestions がリンク付けの後に、抽出元のスレッドへ更新を通知することも確認する。
  *       判定の LLM を待つ間に論点が削除された場合は、保存したリンクを消すことも確認する（issue #276）。
+ *       新しい意見を、取り下げた論点に結び付けないことも確認する（issue #272）。
  * 注意: DB・LLM・pipelineConfigService をモックして外部依存を排除している。
  */
 
@@ -524,5 +525,90 @@ describe("判定の途中で論点が削除された場合（issue #276）", () 
 
     expect(QuestionLink.findOneAndUpdate).toHaveBeenCalledTimes(1);
     expect(QuestionLink.deleteOne).not.toHaveBeenCalled();
+  });
+});
+
+describe("取り下げた論点への結び付け（issue #272）", () => {
+  const themeId = "650000000000000000000001";
+
+  test("新しい意見は、取り下げた論点には結び付けず、公開中・下書きの論点にだけ結び付ける", async () => {
+    // 前提: テーマに、公開中・下書き・取り下げた論点が1件ずつある。LLM はどれにも関連ありと判定する
+    vi.clearAllMocks();
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: "650000000000000000000011",
+        questionText:
+          "在宅勤務の日でも、上司に気軽に相談できるようにするには？",
+        themeId,
+        status: "published",
+      },
+      {
+        _id: "650000000000000000000012",
+        questionText: "在宅勤務の手当をどう決めればよいだろうか？",
+        themeId,
+        status: "draft",
+      },
+      {
+        _id: "650000000000000000000013",
+        questionText: "在宅勤務を廃止するべきだろうか？",
+        themeId,
+        status: "withdrawn",
+      },
+    ]);
+    (resolveStageConfig as ReturnType<typeof vi.fn>).mockResolvedValue({
+      model: "テスト用モデル",
+      prompt: "テスト用プロンプト",
+    });
+    (Problem.findById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      _id: "650000000000000000000021",
+      statement: "在宅勤務の日に、上司へ相談しづらい。",
+      themeId,
+      sourceType: "import",
+    });
+    (callLLM as ReturnType<typeof vi.fn>).mockResolvedValue({
+      is_relevant: true,
+      relevanceScore: 0.9,
+      rationale: "在宅勤務の日の相談しづらさを述べている",
+    });
+    (
+      QuestionLink.findOneAndUpdate as ReturnType<typeof vi.fn>
+    ).mockResolvedValue({});
+
+    await linkItemToQuestions("650000000000000000000021", "problem");
+
+    const linkedQuestionIds = (
+      QuestionLink.findOneAndUpdate as ReturnType<typeof vi.fn>
+    ).mock.calls.map(([filter]) => String(filter.questionId));
+    expect(linkedQuestionIds.sort()).toEqual([
+      "650000000000000000000011",
+      "650000000000000000000012",
+    ]);
+  });
+
+  test("取り下げた論点を指定して全意見と結び付けようとしても、結び付けない", async () => {
+    vi.clearAllMocks();
+    (SharpQuestion.findById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      _id: "650000000000000000000013",
+      questionText: "在宅勤務を廃止するべきだろうか？",
+      themeId,
+      status: "withdrawn",
+    });
+    (Problem.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: "650000000000000000000021",
+        statement: "在宅勤務の日に、上司へ相談しづらい。",
+        themeId,
+      },
+    ]);
+    (Solution.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (resolveStageConfig as ReturnType<typeof vi.fn>).mockResolvedValue({
+      model: "テスト用モデル",
+      prompt: "テスト用プロンプト",
+    });
+
+    await linkQuestionToAllItems("650000000000000000000013");
+
+    expect(callLLM).not.toHaveBeenCalled();
+    expect(QuestionLink.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });

@@ -234,7 +234,10 @@ async function linkItemToQuestions(
       return;
     }
 
-    const questions = await SharpQuestion.find({ themeId: itemThemeId });
+    // 取り下げた論点（issue #272）には、新しい意見を結び付けない（取り下げ時点の記録を変えないため）
+    const questions = (
+      await SharpQuestion.find({ themeId: itemThemeId })
+    ).filter((question) => question.status !== "withdrawn");
     if (questions.length === 0) {
       console.log(
         `[LinkingWorker] No sharp questions found in theme ${itemThemeId} to link against.`
@@ -376,6 +379,14 @@ async function linkQuestionToAllItems(questionId: string): Promise<void> {
     if (!question) {
       console.error(
         `[LinkingWorker] SharpQuestion not found with ID: ${questionId}`
+      );
+      return;
+    }
+
+    // 取り下げた論点（issue #272）には、意見を結び付けない（取り下げ時点の記録を変えないため）
+    if (question.status === "withdrawn") {
+      console.log(
+        `[LinkingWorker] Question ${questionId} has been withdrawn. Skipping linking.`
       );
       return;
     }

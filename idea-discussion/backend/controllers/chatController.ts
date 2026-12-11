@@ -82,6 +82,27 @@ const resolveThreadQuestionId = async (
   return questionId;
 };
 
+/** 取り下げた論点への送信を断るときの応答（issue #272） */
+const WITHDRAWN_QUESTION_CHAT_ERROR =
+  "This question has been withdrawn and no longer accepts new messages.";
+
+/**
+ * 指定した ID の論点が、取り下げた論点かを確かめる（issue #272）
+ *
+ * 目的: 取り下げた論点のページは読むだけにするため、その論点での新しい会話を断る。
+ * @returns 取り下げた論点なら true。ID の形式が不正・論点が無い場合は false（後続の処理に任せる）
+ */
+const isWithdrawnQuestionId = async (questionId: unknown): Promise<boolean> => {
+  if (
+    typeof questionId !== "string" ||
+    !mongoose.Types.ObjectId.isValid(questionId)
+  ) {
+    return false;
+  }
+  const question = await SharpQuestion.findById(questionId).lean();
+  return question?.status === "withdrawn";
+};
+
 /**
  * スレッドを保存する。新規スレッドが二重作成で一意インデックスに違反した場合は、
  * 先に作られていたスレッドを取り直し、今回のメッセージをそこへ追記して保存する。
@@ -240,7 +261,18 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
           .json({ error: "You are not allowed to access this thread." });
       }
       console.log(`Found existing chat thread with ID: ${threadId}`);
+      // 取り下げた論点のスレッドには、取り下げる前の会話があっても追記させない（issue #272）
+      if (
+        chatThread.questionId &&
+        (await isWithdrawnQuestionId(String(chatThread.questionId)))
+      ) {
+        return res.status(409).json({ error: WITHDRAWN_QUESTION_CHAT_ERROR });
+      }
     } else {
+      // 取り下げた論点での新しい会話は、テーマ全体のスレッドにも回さずに断る（issue #272）
+      if (context === "question" && (await isWithdrawnQuestionId(questionId))) {
+        return res.status(409).json({ error: WITHDRAWN_QUESTION_CHAT_ERROR });
+      }
       // threadId がない場合は、同じユーザー・同じ論点（またはテーマ）の既存スレッドを探し、
       // 無ければ新規作成する。論点チャットで、論点が同じテーマのものであれば questionId を入れる
       const threadQuestionId = await resolveThreadQuestionId(

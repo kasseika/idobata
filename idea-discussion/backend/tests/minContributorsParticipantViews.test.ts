@@ -8,7 +8,8 @@
  *       - k が無効なテーマでは、従来どおりの応答を返す
  *       あわせて、issue #147 の PR 2 のうち、テーマ詳細が最新の「その他の意見」の要約を返し、
  *       材料にした課題の ID（problemIds）を返さないことを検証する（k の有無を問わない）
- *       あわせて、下書きの重要論点（issue #272）を参加者向けの API が返さないことを検証する。
+ *       あわせて、下書きの重要論点（issue #272）を参加者向けの API が返さないことと、
+ *       取り下げた論点（issue #272）を、テーマの設定に従って読むだけの形で返すことを検証する。
  * 前提: Mongoose モデルはモックする。寄与人数の判定（selectVisibleQuestions）は
  *       minContributorsService.test.ts で検証済みのため、ここでは判定結果をモックで与える。
  */
@@ -802,5 +803,142 @@ describe("下書きの重要論点（issue #272）", () => {
     expect(
       json.mock.calls[0][0].keyQuestions.map((q: { _id: string }) => q._id)
     ).toEqual([ids.visibleQuestionId]);
+  });
+});
+
+describe("取り下げた重要論点（issue #272）", () => {
+  /** 管理者が取り下げた論点の ID */
+  const withdrawnQuestionId = "650000000000000000000104";
+  /** 取り下げた管理者の ID。参加者には返さない */
+  const withdrawingAdminId = "650000000000000000000900";
+
+  /** 取り下げた論点のモック（取り下げの記録を持つ） */
+  const createWithdrawnQuestionDoc = (questionId: string, themeId: string) => {
+    const data = {
+      _id: questionId,
+      themeId,
+      createdAt: new Date("2026-11-03T10:00:00+09:00"),
+      status: "withdrawn",
+      sourceProblemIds: ["課題ID-1"],
+      tagLine: "避難所の住民運営",
+      questionText: "避難所の運営を住民だけに任せるべきだろうか？",
+      withdrawal: {
+        reason: "ほかの論点と内容が重なっているため",
+        withdrawnAt: new Date("2026-12-01T10:00:00+09:00"),
+        withdrawnBy: withdrawingAdminId,
+      },
+    };
+    return { ...data, toObject: () => data };
+  };
+
+  /** テーマ詳細を、取り下げた論点の表示の設定を指定して取得する */
+  const fetchThemeDetail = async (theme: object, themeId: string) => {
+    mockThemeFindById(theme);
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      createQuestionDoc(ids.visibleQuestionId, themeId),
+      createWithdrawnQuestionDoc(withdrawnQuestionId, themeId),
+    ]);
+    mockFindSorted(Problem, [problemDoc]);
+    mockFindSorted(Solution, [solutionDoc]);
+    mockLatestOtherOpinions(null);
+    const { req, res, json } = createReqRes({ themeId });
+    await getThemeDetail(req as unknown as Request, res as unknown as Response);
+    return json.mock.calls[0][0];
+  };
+
+  test("テーマ詳細では、取り下げた論点を重要論点に含めず、論点の文・理由・日付を別に返すこと", async () => {
+    const body = await fetchThemeDetail(themes.open, ids.openThemeId);
+
+    expect(body.keyQuestions.map((q: { _id: string }) => q._id)).toEqual([
+      ids.visibleQuestionId,
+    ]);
+    expect(body.withdrawnQuestions).toEqual([
+      {
+        _id: withdrawnQuestionId,
+        tagLine: "避難所の住民運営",
+        questionText: "避難所の運営を住民だけに任せるべきだろうか？",
+        withdrawal: {
+          reason: "ほかの論点と内容が重なっているため",
+          withdrawnAt: new Date("2026-12-01T10:00:00+09:00"),
+        },
+      },
+    ]);
+    // 取り下げた管理者は参加者に返さない
+    expect(JSON.stringify(body)).not.toContain(withdrawingAdminId);
+  });
+
+  test("取り下げた論点を見せない設定のテーマでは、取り下げた論点を返さないこと", async () => {
+    const body = await fetchThemeDetail(
+      { ...themes.open, showWithdrawnQuestions: false },
+      ids.openThemeId
+    );
+
+    expect(body.withdrawnQuestions).toEqual([]);
+    expect(JSON.stringify(body)).not.toContain(
+      "避難所の運営を住民だけに任せるべきだろうか？"
+    );
+  });
+
+  test("k が有効なテーマでは、k 未満の取り下げた論点を返さないこと", async () => {
+    // 前提: 取り下げた論点は、寄与人数が k 未満（非表示の論点と同じ ID）
+    mockThemeFindById(themes.training);
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      createQuestionDoc(ids.visibleQuestionId, ids.trainingThemeId),
+      createWithdrawnQuestionDoc(ids.hiddenQuestionId, ids.trainingThemeId),
+    ]);
+    mockLatestOtherOpinions(null);
+    const { req, res, json } = createReqRes({ themeId: ids.trainingThemeId });
+
+    await getThemeDetail(req as unknown as Request, res as unknown as Response);
+
+    expect(json.mock.calls[0][0].withdrawnQuestions).toEqual([]);
+  });
+
+  /** 取り下げた論点の詳細を、取り下げた論点の表示の設定を指定して取得する */
+  const fetchWithdrawnDetails = async (theme: object) => {
+    (SharpQuestion.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createWithdrawnQuestionDoc(withdrawnQuestionId, ids.openThemeId)
+    );
+    mockThemeFindById(theme);
+    const leanQuery = (docs: unknown[]) => ({
+      lean: vi.fn().mockResolvedValue(docs),
+      select: () => ({ lean: vi.fn().mockResolvedValue([]) }),
+    });
+    (Problem.find as ReturnType<typeof vi.fn>).mockReturnValue(
+      leanQuery([problemDoc])
+    );
+    (Solution.find as ReturnType<typeof vi.fn>).mockReturnValue(
+      leanQuery([solutionDoc])
+    );
+    const { req, res, json } = createReqRes({
+      themeId: ids.openThemeId,
+      questionId: withdrawnQuestionId,
+    });
+    await getQuestionDetails(
+      req as unknown as Request,
+      res as unknown as Response
+    );
+    return { res, body: json.mock.calls[0][0] };
+  };
+
+  test("論点の詳細では、取り下げた論点を、取り下げの理由と日付を付けて返すこと（読むだけのページのため）", async () => {
+    const { res, body } = await fetchWithdrawnDetails(themes.open);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(body.question.status).toBe("withdrawn");
+    expect(body.question.withdrawal).toEqual({
+      reason: "ほかの論点と内容が重なっているため",
+      withdrawnAt: new Date("2026-12-01T10:00:00+09:00"),
+    });
+    expect(JSON.stringify(body)).not.toContain(withdrawingAdminId);
+  });
+
+  test("取り下げた論点を見せない設定のテーマでは、論点の詳細は 404 を返すこと", async () => {
+    const { res } = await fetchWithdrawnDetails({
+      ...themes.open,
+      showWithdrawnQuestions: false,
+    });
+
+    expect(res.status).toHaveBeenCalledWith(404);
   });
 });

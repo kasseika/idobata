@@ -20,7 +20,14 @@ const fixtures = vi.hoisted(() => {
   const draftThemeId = "650000000000000000000002";
   const archivedThemeId = "650000000000000000000003";
   const closedThemeId = "650000000000000000000004";
+  // 取り下げた論点を参加者に見せない設定の、公開中のテーマ（issue #272）
+  const hidesWithdrawnThemeId = "650000000000000000000005";
   return {
+    hidesWithdrawnThemeId,
+    // 公開中のテーマの、下書き・取り下げた論点（issue #272）
+    draftQuestionId: "650000000000000000000015",
+    withdrawnQuestionId: "650000000000000000000016",
+    hiddenWithdrawnQuestionId: "650000000000000000000017",
     activeThemeId,
     draftThemeId,
     archivedThemeId,
@@ -33,7 +40,15 @@ const fixtures = vi.hoisted(() => {
       [draftThemeId]: { title: "来期の賞与制度（準備中）", status: "draft" },
       [archivedThemeId]: { title: "旧オフィスの移転", status: "archived" },
       [closedThemeId]: { title: "社員食堂のメニュー", status: "closed" },
-    } as Record<string, { title: string; status: string }>,
+      [hidesWithdrawnThemeId]: {
+        title: "在宅勤務の手当",
+        status: "active",
+        showWithdrawnQuestions: false,
+      },
+    } as Record<
+      string,
+      { title: string; status: string; showWithdrawnQuestions?: boolean }
+    >,
     // 論点 ID ごとの、属するテーマ ID と論点の文
     questions: {
       "650000000000000000000011": {
@@ -52,7 +67,25 @@ const fixtures = vi.hoisted(() => {
         themeId: closedThemeId,
         questionText: "食堂のメニューをどう増やせばよいだろうか？",
       },
-    } as Record<string, { themeId: string; questionText: string }>,
+      "650000000000000000000015": {
+        themeId: activeThemeId,
+        questionText: "評価面談の回数を増やすべきだろうか？",
+        status: "draft",
+      },
+      "650000000000000000000016": {
+        themeId: activeThemeId,
+        questionText: "評価面談を廃止するべきだろうか？",
+        status: "withdrawn",
+      },
+      "650000000000000000000017": {
+        themeId: hidesWithdrawnThemeId,
+        questionText: "在宅勤務の手当を廃止するべきだろうか？",
+        status: "withdrawn",
+      },
+    } as Record<
+      string,
+      { themeId: string; questionText: string; status?: string }
+    >,
   };
 });
 
@@ -246,6 +279,30 @@ describe.each(singleQuestionEndpoints)(
         .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
       expect(res.status).toBe(200);
+    });
+
+    test("下書きの論点（issue #272）は 404 を返す", async () => {
+      const res = await request(app).get(
+        path(fixtures.activeThemeId, fixtures.draftQuestionId)
+      );
+
+      expect(res.status).toBe(404);
+    });
+
+    test("取り下げた論点（issue #272）は、読むだけのページのために取得できる", async () => {
+      const res = await request(app).get(
+        path(fixtures.activeThemeId, fixtures.withdrawnQuestionId)
+      );
+
+      expect(res.status).toBe(200);
+    });
+
+    test("取り下げた論点を見せない設定のテーマでは、取り下げた論点に 404 を返す", async () => {
+      const res = await request(app).get(
+        path(fixtures.hidesWithdrawnThemeId, fixtures.hiddenWithdrawnQuestionId)
+      );
+
+      expect(res.status).toBe(404);
     });
 
     test("無効なトークンを付けた場合は参加者として扱い、準備中のテーマの論点には 404 を返す", async () => {

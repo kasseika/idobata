@@ -22,7 +22,10 @@ import {
   hideOutputsOfHiddenQuestion,
   rejectGenerationForHiddenQuestion,
 } from "../middleware/minContributorsGuard.js";
-import { rejectGenerationForInactiveQuestion } from "../middleware/questionStatusGuard.js";
+import {
+  hideOutputsOfQuestionNotShownToParticipants,
+  rejectGenerationForInactiveQuestion,
+} from "../middleware/questionStatusGuard.js";
 import { rateLimiters } from "../middleware/rateLimiters.js";
 import {
   hideUnpublishedTheme,
@@ -117,12 +120,14 @@ router.post(
   triggerDebateAnalysisGeneration
 );
 
-// 最小寄与人数 k が有効なテーマで k 未満の論点の生成物は、公開の取得 API でも返さない（issue #146）
+// 最小寄与人数 k が有効なテーマで k 未満の論点の生成物は、公開の取得 API でも返さない（issue #146）。
+// 下書きの論点と、テーマが見せない設定の取り下げた論点の生成物も返さない（issue #272）
 router.get(
   "/:questionId/visual-report",
   optionalProtect,
   hideUnpublishedTheme,
   requireQuestionInTheme,
+  hideOutputsOfQuestionNotShownToParticipants,
   hideOutputsOfHiddenQuestion,
   getVisualReport
 );
