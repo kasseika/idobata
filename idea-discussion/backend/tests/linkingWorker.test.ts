@@ -520,6 +520,24 @@ describe("判定の途中で論点が削除された場合（issue #276）", () 
     });
   });
 
+  test("リンクを保存した時点で論点の削除が始まっていたら、論点がまだ残っていても保存したリンクを消す", async () => {
+    // 前提: 削除の処理がリンクを消し終えた後、論点を消す前に、このリンクが保存された。
+    //       削除が始まった論点には印（deletionStartedAt）が付いている
+    vi.mocked(SharpQuestion.exists).mockImplementationOnce(((
+      filter: Record<string, unknown>
+    ) =>
+      Promise.resolve(
+        "deletionStartedAt" in filter ? null : { _id: questionId }
+      )) as never);
+
+    await linkQuestionToAllItems(questionId);
+
+    expect(QuestionLink.deleteOne).toHaveBeenCalledWith({
+      questionId,
+      linkedItemId: problemId,
+    });
+  });
+
   test("論点が残っていれば、保存したリンクを消さない", async () => {
     await linkQuestionToAllItems(questionId);
 

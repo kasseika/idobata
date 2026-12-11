@@ -227,13 +227,17 @@ describe("getAllThemes コントローラー", () => {
       );
     });
 
-    test("管理者向けには、下書きの論点も数えること", async () => {
+    test("管理者が参加者の画面を開いても、テーマのページと同じく下書き・取り下げた論点を数えないこと", async () => {
+      // 前提: 論点の数は参加者の画面だけが表示する。管理者がログインしたまま参加者の画面を開くと、
+      //       管理者として呼ばれる。テーマのページは下書き・取り下げた論点を出さないため、数もそろえる
       mockThemeFindSorted([]);
 
       const { req, res } = createMockReqRes({}, { role: "admin" });
       await getAllThemes(req as unknown as Request, res as unknown as Response);
 
-      expect(questionCountMatch()).not.toHaveProperty("status");
+      expect(questionCountMatch().status.$nin).toEqual(
+        expect.arrayContaining(["draft", "withdrawn"])
+      );
     });
   });
 

@@ -15,7 +15,10 @@
  */
 
 import { type Result, err, ok } from "neverthrow";
-import type { QuestionStatus } from "../constants/questionStatuses.js";
+import {
+  QUESTION_STATUSES,
+  type QuestionStatus,
+} from "../constants/questionStatuses.js";
 import {
   MAX_THEME_DOCUMENT_TOTAL_CHARS,
   type ThemeDocumentFileType,
@@ -495,7 +498,8 @@ const parseExportThemeDocuments = (
  * 検証内容:
  *   1. version フィールドの存在とサポート対象バージョンチェック
  *   2. theme フィールドと必須フィールドの存在チェック
- *   3. 全コレクションの _exportId 参照整合性チェック
+ *   3. 重要論点の状態と取り下げの記録の形のチェック（issue #272）
+ *   4. 全コレクションの _exportId 参照整合性チェック
  */
 export function validateExportData(
   data: unknown
@@ -600,6 +604,12 @@ export function validateExportData(
     return err(themeDocumentsResult.error);
   }
 
+  // 重要論点の状態は DB の enum に入るため、取り込みで書き込みを始める前にここで検証する
+  const questionStatusError = findInvalidQuestionStatus(obj.sharpQuestions);
+  if (questionStatusError !== null) {
+    return err(questionStatusError);
+  }
+
   // likes・otherOpinions が省略されている場合は空配列に正規化する（元オブジェクトを変更しないようコピーする）
   const raw = data as ThemeExportData;
   const exportData: ThemeExportData = {
@@ -624,6 +634,48 @@ export function validateExportData(
   }
 
   return ok(exportData);
+}
+
+/**
+ * 重要論点の状態と取り下げの記録の形を検証する（issue #272）
+ *
+ * @param sharpQuestions - エクスポートデータの sharpQuestions（配列であることは確認済み）
+ * @returns 不正な論点があればその内容を示すエラー、無ければ null
+ *
+ * 注意: 状態の無い論点は、状態を加える前に書き出した以前の論点として受け付ける（公開中として取り込む）。
+ *       取り下げた論点は、理由と取り下げた日時の記録を必ず持つ（取り込み先で参加者に表示するため）。
+ */
+function findInvalidQuestionStatus(
+  sharpQuestions: unknown
+): ExportValidationError | null {
+  if (!Array.isArray(sharpQuestions)) return null;
+  for (const question of sharpQuestions) {
+    const { _exportId, status, withdrawal } = question as Record<
+      string,
+      unknown
+    >;
+    if (status === undefined) continue;
+    if (!QUESTION_STATUSES.includes(status as QuestionStatus)) {
+      return new ExportValidationError(
+        `重要論点 ${String(_exportId)} の状態が不正です: ${String(status)}`
+      );
+    }
+    if (status !== "withdrawn") continue;
+    const record = withdrawal as Record<string, unknown> | null | undefined;
+    const hasValidRecord =
+      typeof record === "object" &&
+      record !== null &&
+      typeof record.reason === "string" &&
+      record.reason.length > 0 &&
+      typeof record.withdrawnAt === "string" &&
+      !Number.isNaN(Date.parse(record.withdrawnAt));
+    if (!hasValidRecord) {
+      return new ExportValidationError(
+        `取り下げた重要論点 ${String(_exportId)} に、取り下げの理由と日時の記録がありません`
+      );
+    }
+  }
+  return null;
 }
 
 /**

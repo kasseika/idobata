@@ -131,16 +131,18 @@ export const getTopPageData = async (req: Request, res: Response) => {
     const opinionsWithQuestions = await Promise.all(
       allOpinions.map(async (opinion) => {
         // Find which sharp question this opinion is linked to
-        const questionLink = await QuestionLink.findOne({
+        // 下書き・取り下げた論点（issue #272）への紐付けは使わない。
+        // 1件だけ取ると、その論点が下書き・取り下げのときに、公開中の論点への紐付けを見落とすため、
+        // 関連する紐付けをすべて取り、受け付け中の論点の最初の1件を選ぶ
+        const questionLinks = await QuestionLink.find({
           linkedItemId: opinion._id,
           linkedItemType: opinion.type,
           ...relevantQuestionLinkCondition,
         }).populate<{ questionId: ISharpQuestion }>("questionId");
-        // 下書きの論点（issue #272）は参加者に見せないため、結び付いていないものとして扱う
         const linkedQuestion =
-          questionLink?.questionId && isActiveQuestion(questionLink.questionId)
-            ? questionLink.questionId
-            : null;
+          questionLinks
+            .map((link) => link.questionId)
+            .find((question) => question && isActiveQuestion(question)) ?? null;
 
         // Get author info from chat thread
         const chatThread = await ChatThread.findOne({

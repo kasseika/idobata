@@ -97,10 +97,11 @@ export const getAllThemes = async (req: Request, res: Response) => {
     const [questionAgg, threadAgg] = await Promise.all([
       SharpQuestion.aggregate([
         {
-          // 下書きの論点（issue #272）は、管理者にだけ数える
+          // 論点の数は参加者の画面だけが表示するため、テーマのページと同じく
+          // 下書き・取り下げた論点（issue #272）を数えない（管理者が参加者の画面を開いた場合も同じ）
           $match: {
             themeId: { $in: themeIds },
-            ...(isAdmin ? {} : activeQuestionCondition),
+            ...activeQuestionCondition,
           },
         },
         { $group: { _id: "$themeId", count: { $sum: 1 } } },

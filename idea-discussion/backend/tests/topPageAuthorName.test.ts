@@ -60,7 +60,8 @@ vi.mock("../models/Solution.js", () => ({
 }));
 vi.mock("../models/QuestionLink.js", () => ({
   default: {
-    findOne: vi.fn(() => ({ populate: vi.fn().mockResolvedValue(null) })),
+    // 意見はどの重要論点にも紐付いていない
+    find: vi.fn(() => ({ populate: vi.fn().mockResolvedValue([]) })),
   },
 }));
 vi.mock("../models/ChatThread.js", () => ({

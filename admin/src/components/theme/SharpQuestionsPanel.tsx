@@ -57,7 +57,7 @@ const DRAFT_QUESTION_ACTIONS: Record<
   publish: {
     title: "重要論点を公開",
     consequence:
-      "を公開します。公開すると参加者に表示され、削除できなくなります。",
+      "を公開します。公開すると参加者に表示され、削除できなくなります。「その他の意見」を生成済みの場合、この論点で扱われる意見が残って見えることがあるため、公開した後に「その他の意見」を作り直すと反映されます。",
     confirmLabel: "公開する",
     runningLabel: "公開しています...",
     errorMessage: "重要論点の公開に失敗しました。",
@@ -106,6 +106,21 @@ const isWithdrawnQuestion = (question: Question): boolean =>
  */
 const isGenerationBlocked = (question: Question): boolean =>
   isDraftQuestion(question) || isWithdrawnQuestion(question);
+
+/** サーバーが業務上の決まりで操作を断ったときの HTTP ステータス */
+const HTTP_STATUS_CONFLICT = 409;
+
+/**
+ * 公開・削除・取り下げの失敗を、ダイアログに出す文にする
+ *
+ * サーバーが決まりで断った場合（409。削除の途中・公開済み・取り下げ済みなど）は、
+ * 管理者向けに書かれた理由をそのまま出す。それ以外（通信の失敗・サーバーの不具合）は、操作ごとの決まった文を出す。
+ */
+const describeActionError = (
+  error: { status?: number; message: string },
+  fallbackMessage: string
+): string =>
+  error.status === HTTP_STATUS_CONFLICT ? error.message : fallbackMessage;
 
 /** 取り下げの理由の上限の文字数。バックエンドの上限（MAX_WITHDRAWAL_REASON_LENGTH）と同じ値にする */
 const MAX_WITHDRAWAL_REASON_LENGTH = 500;
@@ -380,7 +395,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       setPendingAction({
         ...pendingAction,
         running: false,
-        error: DRAFT_QUESTION_ACTIONS[action].errorMessage,
+        error: describeActionError(
+          result.error,
+          DRAFT_QUESTION_ACTIONS[action].errorMessage
+        ),
       });
       return;
     }
@@ -422,7 +440,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       setPendingWithdrawal({
         ...pendingWithdrawal,
         running: false,
-        error: "重要論点の取り下げに失敗しました。",
+        error: describeActionError(
+          result.error,
+          "重要論点の取り下げに失敗しました。"
+        ),
       });
       return;
     }
@@ -980,6 +1001,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                 「{pendingWithdrawal.question.questionText}
                 」を取り下げます。新しい会話やレポートの対象から外れますが、論点とこれまでの意見は残ります。
                 取り下げの理由と日付は、テーマの設定に従って参加者に表示されます。元に戻せません。
+                「その他の意見」を生成済みの場合、取り下げた後に「その他の意見」を作り直すと、この論点で扱っていた意見が加わります。
               </DialogDescription>
             </DialogHeader>
             <div>

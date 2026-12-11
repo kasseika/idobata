@@ -174,8 +174,13 @@ Analyze the relationship and provide the JSON output.`,
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
       // LLM の判定を待つ間に論点が削除されていたら（issue #276）、保存したリンクが孤立するため消す。
-      // 削除処理は先にリンクを消してから論点を消すため、保存の後に論点の有無を確かめれば取りこぼさない
-      if (!(await SharpQuestion.exists({ _id: question._id }))) {
+      // 削除処理は、論点に削除の印（deletionStartedAt）を付けてからリンクを消し、最後に論点を消す。
+      // 印の付いた論点も削除済みとみなすことで、リンクを消し終えた後・論点を消す前に保存したリンクも取りこぼさない
+      const questionRemains = await SharpQuestion.exists({
+        _id: question._id,
+        deletionStartedAt: { $exists: false },
+      });
+      if (!questionRemains) {
         await QuestionLink.deleteOne({
           questionId: question._id,
           linkedItemId: item._id,

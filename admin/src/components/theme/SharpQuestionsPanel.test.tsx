@@ -612,6 +612,10 @@ describe("SharpQuestionsPanel の論点の状態と公開（issue #272）", () =
     expect(
       within(dialog).getByText(/削除できなくなります/)
     ).toBeInTheDocument();
+    // 検証: 生成済みの「その他の意見」は自動では作り直されないことを伝える
+    expect(
+      within(dialog).getByText(/「その他の意見」を作り直す/)
+    ).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "公開する" }));
 
@@ -653,6 +657,30 @@ describe("SharpQuestionsPanel の論点の状態と公開（issue #272）", () =
     ).toBeInTheDocument();
     expect(
       within(await findQuestionRow("在宅と出社の両立")).getByText("下書き")
+    ).toBeInTheDocument();
+  });
+
+  test("公開がサーバーの決まりで断られたとき（409）は、サーバーが返した理由を表示する", async () => {
+    // 前提: 以前の削除が途中で止まった論点を、公開しようとした
+    vi.mocked(apiClient.publishQuestion).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "この重要論点は削除の途中です。削除をやり直してください。",
+          409
+        )
+      )
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openPublishDialog(user, "在宅と出社の両立");
+
+    await user.click(within(dialog).getByRole("button", { name: "公開する" }));
+
+    expect(
+      await within(dialog).findByText(
+        "この重要論点は削除の途中です。削除をやり直してください。"
+      )
     ).toBeInTheDocument();
   });
 });
@@ -797,6 +825,10 @@ describe("SharpQuestionsPanel の論点の取り下げ（issue #272）", () => {
     expect(
       within(dialog).getByText(/参加者に表示されます/)
     ).toBeInTheDocument();
+    // 検証: 生成済みの「その他の意見」は自動では作り直されないことを伝える
+    expect(
+      within(dialog).getByText(/「その他の意見」を作り直す/)
+    ).toBeInTheDocument();
 
     await user.type(
       within(dialog).getByLabelText("取り下げの理由"),
@@ -850,6 +882,36 @@ describe("SharpQuestionsPanel の論点の取り下げ（issue #272）", () => {
     expect(within(dialog).getByLabelText("取り下げの理由")).toHaveValue(
       "ほかの論点と内容が重なっているため"
     );
+  });
+
+  test("取り下げがサーバーの決まりで断られたとき（409）は、サーバーが返した理由を表示する", async () => {
+    // 前提: 別の管理者が、同じ論点を先に取り下げていた
+    vi.mocked(apiClient.withdrawQuestion).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "この重要論点はすでに取り下げられています。",
+          409
+        )
+      )
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openWithdrawDialog(user, "評価への納得感");
+    await user.type(
+      within(dialog).getByLabelText("取り下げの理由"),
+      "ほかの論点と内容が重なっているため"
+    );
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "取り下げる" })
+    );
+
+    expect(
+      await within(dialog).findByText(
+        "この重要論点はすでに取り下げられています。"
+      )
+    ).toBeInTheDocument();
   });
 
   test("取り下げた論点は「取り下げ済み」と、取り下げの理由・日付を表示し、生成ボタンを押せない", async () => {

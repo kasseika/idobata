@@ -1,4 +1,3 @@
-import { isRelevantQuestionLink } from "../constants/questionLinkRelevance.js";
 /**
  * 「その他の意見」の生成
  *
@@ -18,6 +17,7 @@ import { isRelevantQuestionLink } from "../constants/questionLinkRelevance.js";
  * 注意: プロンプトはパイプライン設定（Theme.pipelineConfig）で上書きできない。
  *       脅威モデルに管理者を含むため（#146）、k が有効なテーマで管理者が条件を外せないようにする。
  */
+import { isRelevantQuestionLink } from "../constants/questionLinkRelevance.js";
 import { isActiveQuestion } from "../constants/questionStatuses.js";
 import OtherOpinions from "../models/OtherOpinions.js";
 import Problem from "../models/Problem.js";

@@ -37,7 +37,12 @@ vi.mock("../models/Problem.js", () => ({ default: { find: vi.fn() } }));
 vi.mock("../models/Solution.js", () => ({ default: { find: vi.fn() } }));
 vi.mock("../models/QuestionLink.js", () => ({
   default: {
-    find: vi.fn().mockResolvedValue([]),
+    // そのまま await しても、populate を付けても、紐付けが無い（空配列）として返す
+    find: vi.fn(() =>
+      Object.assign(Promise.resolve([]), {
+        populate: vi.fn().mockResolvedValue([]),
+      })
+    ),
     findOne: vi.fn(() => ({ populate: vi.fn().mockResolvedValue(null) })),
     countDocuments: vi.fn().mockResolvedValue(0),
   },
@@ -670,16 +675,21 @@ describe("トップページ（GET /top-page-data）", () => {
 
   test("最新の意見が下書きの論点（issue #272）に結び付いていても、その論点の文を出さないこと", async () => {
     // 前提: 一般テーマの課題が、まだ公開していない下書きの論点に強く結び付いている
-    (QuestionLink.findOne as ReturnType<typeof vi.fn>).mockReturnValue({
-      populate: vi.fn().mockResolvedValue({
+    const draftLinks = [
+      {
         questionId: {
           _id: "650000000000000000000103",
           questionText: "避難所の運営を住民だけに任せるべきだろうか？",
           tagLine: "住民主体の避難所運営",
           status: "draft",
         },
-      }),
-    });
+      },
+    ];
+    (QuestionLink.find as ReturnType<typeof vi.fn>).mockReturnValue(
+      Object.assign(Promise.resolve(draftLinks), {
+        populate: vi.fn().mockResolvedValue(draftLinks),
+      })
+    );
     const { res, json } = createReqRes({});
 
     await getTopPageData({} as Request, res as unknown as Response);
