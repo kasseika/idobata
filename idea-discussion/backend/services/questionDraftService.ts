@@ -19,7 +19,6 @@
  *       （テーマ削除 themeDeletionService.ts と同じ方針）。
  */
 
-import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
 import DebateAnalysis from "../models/DebateAnalysis.js";
 import DigestDraft from "../models/DigestDraft.js";
 import Like from "../models/Like.js";
@@ -45,7 +44,7 @@ export type DraftQuestionOperationResult =
 /**
  * 条件付きの更新が論点に当たらなかった理由を調べる
  *
- * @returns 論点が無ければ notFound、公開済みなら notDraft、それ以外（下書きで削除の途中）は beingDeleted
+ * @returns 論点が無ければ notFound、下書き（削除の途中）なら beingDeleted、それ以外（公開中・取り下げ）は notDraft
  */
 const explainUnmatchedDraft = async (
   themeId: string,
@@ -58,7 +57,8 @@ const explainUnmatchedDraft = async (
   if (!question) {
     return "notFound";
   }
-  return isParticipantVisibleQuestion(question) ? "notDraft" : "beingDeleted";
+  // 下書きのまま当たらなかったのは、削除の途中の印があるため。それ以外（公開中・取り下げ）は下書きではない
+  return question.status === "draft" ? "beingDeleted" : "notDraft";
 };
 
 /**

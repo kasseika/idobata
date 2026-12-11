@@ -68,15 +68,27 @@ export interface ITheme extends BaseDocument {
 // =====================
 
 /** 重要論点モデル */
+/** 重要論点の取り下げの記録（issue #272） */
+export interface IQuestionWithdrawal {
+  /** 管理者が書いた取り下げの理由（参加者にも表示する） */
+  reason: string;
+  /** 取り下げた日時 */
+  withdrawnAt: Date;
+  /** 取り下げた管理者（AdminUser の ID）。参加者には表示しない */
+  withdrawnBy: Types.ObjectId;
+}
+
 export interface ISharpQuestion extends BaseDocument {
   questionText: string;
   /**
    * 公開の状態（issue #272）。draft は参加者に見せない。
    * 状態を持たない既存の論点は公開中として扱う（constants/questionStatuses.ts）
    */
-  status?: "draft" | "published";
+  status?: "draft" | "published" | "withdrawn";
   /** 下書きの削除を始めた日時（issue #272）。この印がある論点は公開できない */
   deletionStartedAt?: Date;
+  /** 取り下げの記録（issue #272）。status が withdrawn の論点だけが持つ */
+  withdrawal?: IQuestionWithdrawal;
   tagLine?: string;
   tags: string[];
   sourceProblemIds: Types.ObjectId[];

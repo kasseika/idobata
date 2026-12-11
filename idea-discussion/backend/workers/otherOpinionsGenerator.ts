@@ -18,7 +18,7 @@ import { isRelevantQuestionLink } from "../constants/questionLinkRelevance.js";
  * 注意: プロンプトはパイプライン設定（Theme.pipelineConfig）で上書きできない。
  *       脅威モデルに管理者を含むため（#146）、k が有効なテーマで管理者が条件を外せないようにする。
  */
-import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
+import { isActiveQuestion } from "../constants/questionStatuses.js";
 import OtherOpinions from "../models/OtherOpinions.js";
 import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
@@ -121,7 +121,7 @@ const findUncoveredProblems = async (themeId: string) => {
   // 下書きの論点（issue #272）は参加者に見せていないため、その論点で扱われた課題も「拾われなかった意見」とする
   const questions = (
     await SharpQuestion.find({ themeId }).select("_id themeId status").lean()
-  ).filter(isParticipantVisibleQuestion);
+  ).filter(isActiveQuestion);
   const { visibleQuestions } = await selectVisibleQuestions(questions);
 
   const links = await QuestionLink.find({

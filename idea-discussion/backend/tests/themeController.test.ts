@@ -216,13 +216,15 @@ describe("getAllThemes コントローラー", () => {
       (SharpQuestion.aggregate as ReturnType<typeof vi.fn>).mock.calls[0][0][0]
         .$match;
 
-    test("参加者向けには、下書きの論点を数えない条件で集計すること", async () => {
+    test("参加者向けには、下書き・取り下げた論点を数えない条件で集計すること", async () => {
       mockThemeFindSorted([]);
 
       const { req, res } = createMockReqRes();
       await getAllThemes(req as unknown as Request, res as unknown as Response);
 
-      expect(questionCountMatch()).toMatchObject({ status: { $ne: "draft" } });
+      expect(questionCountMatch().status.$nin).toEqual(
+        expect.arrayContaining(["draft", "withdrawn"])
+      );
     });
 
     test("管理者向けには、下書きの論点も数えること", async () => {

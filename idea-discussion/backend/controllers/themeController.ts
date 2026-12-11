@@ -14,8 +14,8 @@ import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { PIPELINE_STAGES } from "../constants/pipelineStages.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import {
-  isParticipantVisibleQuestion,
-  participantVisibleQuestionCondition,
+  activeQuestionCondition,
+  isActiveQuestion,
 } from "../constants/questionStatuses.js";
 import { isHiddenFromParticipants } from "../constants/themeStatuses.js";
 import ChatThread from "../models/ChatThread.js";
@@ -98,7 +98,7 @@ export const getAllThemes = async (req: Request, res: Response) => {
           // 下書きの論点（issue #272）は、管理者にだけ数える
           $match: {
             themeId: { $in: themeIds },
-            ...(isAdmin ? {} : participantVisibleQuestionCondition),
+            ...(isAdmin ? {} : activeQuestionCondition),
           },
         },
         { $group: { _id: "$themeId", count: { $sum: 1 } } },
@@ -365,7 +365,7 @@ export const getThemeDetail = async (req: Request, res: Response) => {
     // キークエスチョンを取得（関連数でJSソートするためDBソートは行わない）
     // 下書きの論点（issue #272）は参加者に見せない（管理者が参加者の画面を見る場合も同じ）
     const allKeyQuestions = (await SharpQuestion.find({ themeId })).filter(
-      isParticipantVisibleQuestion
+      isActiveQuestion
     );
     const { visibleQuestions: keyQuestions, hiddenCount } = hidesOpinions
       ? await selectVisibleQuestions(allKeyQuestions)

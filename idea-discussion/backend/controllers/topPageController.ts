@@ -10,8 +10,8 @@ import type { Request, Response } from "express";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import {
-  isParticipantVisibleQuestion,
-  participantVisibleQuestionCondition,
+  activeQuestionCondition,
+  isActiveQuestion,
 } from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
@@ -69,13 +69,13 @@ export const getTopPageData = async (req: Request, res: Response) => {
       // 下書きの論点（issue #272）は参加者に見せない
       SharpQuestion.find({
         themeId: { $in: opinionThemeIds },
-        ...participantVisibleQuestionCondition,
+        ...activeQuestionCondition,
       })
         .sort({ createdAt: -1 })
         .limit(LATEST_QUESTIONS_LIMIT),
       SharpQuestion.find({
         themeId: { $in: protectedThemeIds },
-        ...participantVisibleQuestionCondition,
+        ...activeQuestionCondition,
       }).sort({
         createdAt: -1,
       }),
@@ -138,8 +138,7 @@ export const getTopPageData = async (req: Request, res: Response) => {
         }).populate<{ questionId: ISharpQuestion }>("questionId");
         // 下書きの論点（issue #272）は参加者に見せないため、結び付いていないものとして扱う
         const linkedQuestion =
-          questionLink?.questionId &&
-          isParticipantVisibleQuestion(questionLink.questionId)
+          questionLink?.questionId && isActiveQuestion(questionLink.questionId)
             ? questionLink.questionId
             : null;
 
@@ -188,7 +187,7 @@ export const getTopPageData = async (req: Request, res: Response) => {
       themes.map(async (theme) => {
         const keyQuestionCount = await SharpQuestion.countDocuments({
           themeId: theme._id,
-          ...participantVisibleQuestionCondition,
+          ...activeQuestionCondition,
         });
 
         const commentCount = await ChatThread.countDocuments({

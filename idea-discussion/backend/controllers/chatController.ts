@@ -24,7 +24,7 @@ import {
 } from "../constants/defaultPrompts.js";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
-import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
+import { isActiveQuestion } from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
@@ -75,7 +75,7 @@ const resolveThreadQuestionId = async (
   if (
     !question ||
     String(question.themeId) !== themeId ||
-    !isParticipantVisibleQuestion(question)
+    !isActiveQuestion(question)
   ) {
     return undefined;
   }
@@ -312,7 +312,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
         const isQuestionVisible =
           question !== null &&
           String(question.themeId) === themeId &&
-          isParticipantVisibleQuestion(question) &&
+          isActiveQuestion(question) &&
           (!hidesOpinions ||
             (await selectVisibleQuestions([question])).visibleQuestions.length >
               0);
@@ -456,7 +456,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
         // 下書きの論点（issue #272）は参加者に見せていないため、AI にも渡さない
         const allThemeQuestions = (
           await SharpQuestion.find({ themeId }).lean()
-        ).filter(isParticipantVisibleQuestion);
+        ).filter(isActiveQuestion);
         // k が有効なテーマでは、k を満たす論点だけを渡す
         const themeQuestions = hidesOpinions
           ? (await selectVisibleQuestions(allThemeQuestions)).visibleQuestions
@@ -855,7 +855,7 @@ const getThreadByUserAndQuestion = async (req: Request, res: Response) => {
     // First, get the question to find the themeId
     const question = await SharpQuestion.findById(questionId);
     // 下書きの論点（issue #272）は参加者に見せていないため、存在しない論点と同じく扱う
-    if (!question || !isParticipantVisibleQuestion(question)) {
+    if (!question || !isActiveQuestion(question)) {
       return res.status(404).json({ error: "Question not found" });
     }
 

@@ -552,10 +552,18 @@ describe("トップページ（GET /top-page-data）", () => {
     questions: ReturnType<typeof createQuestionDoc>[]
   ) => {
     (SharpQuestion.find as ReturnType<typeof vi.fn>).mockImplementation(
-      (filter: { themeId: { $in: unknown[] }; status?: { $ne: string } }) => {
+      (filter: {
+        themeId: { $in: unknown[] };
+        status?: { $nin: readonly string[] };
+      }) => {
         const matched = questions
           .filter((q) => filter.themeId.$in.map(String).includes(q.themeId))
-          .filter((q) => !filter.status || q.status !== filter.status.$ne)
+          .filter(
+            (q) =>
+              !filter.status ||
+              q.status === undefined ||
+              !filter.status.$nin.includes(q.status)
+          )
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
         return {
           sort: () =>
@@ -652,7 +660,9 @@ describe("トップページ（GET /top-page-data）", () => {
     for (const [condition] of (
       SharpQuestion.countDocuments as ReturnType<typeof vi.fn>
     ).mock.calls) {
-      expect(condition).toMatchObject({ status: { $ne: "draft" } });
+      expect(condition.status.$nin).toEqual(
+        expect.arrayContaining(["draft", "withdrawn"])
+      );
     }
     expect(SharpQuestion.countDocuments).toHaveBeenCalled();
   });
