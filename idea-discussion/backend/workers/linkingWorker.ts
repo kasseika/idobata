@@ -243,34 +243,34 @@ async function linkItemToQuestions(
     const questions = (
       await SharpQuestion.find({ themeId: itemThemeId })
     ).filter((question) => question.status !== "withdrawn");
+    // 結び付ける論点が無くても（論点が未作成・すべて取り下げ済み）、更新した項目の通知は送る（issue #284）
     if (questions.length === 0) {
       console.log(
         `[LinkingWorker] No sharp questions found in theme ${itemThemeId} to link against.`
       );
-      return;
-    }
+    } else {
+      console.log(
+        `[LinkingWorker] Found ${questions.length} questions in theme ${itemThemeId}. Checking links for ${itemType} ID: ${itemId}`
+      );
 
-    console.log(
-      `[LinkingWorker] Found ${questions.length} questions in theme ${itemThemeId}. Checking links for ${itemType} ID: ${itemId}`
-    );
+      // テーマのパイプライン設定からリンキングステージのモデルとプロンプトを解決
+      const { model: linkingModel, prompt: linkingPrompt } =
+        await resolveStageConfig(itemThemeId.toString(), "linking");
 
-    // テーマのパイプライン設定からリンキングステージのモデルとプロンプトを解決
-    const { model: linkingModel, prompt: linkingPrompt } =
-      await resolveStageConfig(itemThemeId.toString(), "linking");
+      for (const question of questions) {
+        await _executeLinking(
+          question,
+          item,
+          itemType,
+          linkingModel,
+          linkingPrompt
+        );
+      }
 
-    for (const question of questions) {
-      await _executeLinking(
-        question,
-        item,
-        itemType,
-        linkingModel,
-        linkingPrompt
+      console.log(
+        `[LinkingWorker] Finished linking for ${itemType} ID: ${itemId}`
       );
     }
-
-    console.log(
-      `[LinkingWorker] Finished linking for ${itemType} ID: ${itemId}`
-    );
 
     // チャットから抽出した項目は、抽出元のスレッドにも更新を通知する。
     // k が有効なテーマではテーマのルームに送らないため、本人の画面にはスレッドのルームで届ける
