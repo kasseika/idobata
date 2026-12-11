@@ -8,3 +8,4 @@ uploads/profile-images/
 __pycache__/
 *.py[cod]
 idea-discussion/backend/scripts/modelEval/results/
+.claude/worktrees/
