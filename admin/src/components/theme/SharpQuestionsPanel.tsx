@@ -4,13 +4,25 @@
  * テーマ編集ページの「重要論点」タブに表示する。重要論点の生成と一覧表示、
  * 論点ごとのイラストまとめ・論点まとめ・市民意見レポートの生成を行う。
  * 一覧には論点ごとの「気になる」の数（issue #178）も表示する。
+ * 生成した論点は下書きになり、参加者には表示されない（issue #272）。管理者は下書きの論点を、
+ * 確認ダイアログを経て公開・削除できる。公開した論点は参加者が見ているため削除できない。
+ * 下書きの論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できない（公開してから生成する）。
  *
  * 注意: ここでの操作は API をすぐに呼び出す。テーマ設定のフォームの保存とは関係しない。
  */
 import React, { useEffect, useRef, useState } from "react";
 import type { FC } from "react";
-import { apiClient } from "../../services/api/apiClient";
+import { type ApiResult, apiClient } from "../../services/api/apiClient";
 import type { Question } from "../../services/api/types";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 
 /** 重要論点の生成を始めてから、一覧を読み直すまでの待ち時間（ミリ秒） */
 const QUESTIONS_REFRESH_DELAY_MS = 5000;
@@ -19,6 +31,65 @@ interface SharpQuestionsPanelProps {
   /** 重要論点を扱うテーマの ID */
   themeId: string;
 }
+
+/** 下書きの論点に対する、確認が必要な操作の種類 */
+type DraftQuestionAction = "publish" | "delete";
+
+/** 下書きの論点の操作ごとの、確認ダイアログの文言と呼び出す API */
+const DRAFT_QUESTION_ACTIONS: Record<
+  DraftQuestionAction,
+  {
+    title: string;
+    /** 確認ダイアログで、論点の文に続けて伝える内容 */
+    consequence: string;
+    confirmLabel: string;
+    runningLabel: string;
+    errorMessage: string;
+    variant: "default" | "destructive";
+    run: (
+      themeId: string,
+      questionId: string
+    ) => Promise<ApiResult<{ message: string }>>;
+  }
+> = {
+  publish: {
+    title: "重要論点を公開",
+    consequence:
+      "を公開します。公開すると参加者に表示され、削除できなくなります。",
+    confirmLabel: "公開する",
+    runningLabel: "公開しています...",
+    errorMessage: "重要論点の公開に失敗しました。",
+    variant: "default",
+    run: (themeId, questionId) =>
+      apiClient.publishQuestion(themeId, questionId),
+  },
+  delete: {
+    title: "重要論点を削除",
+    consequence:
+      "を削除します。この論点の論点まとめ・イラストまとめ・市民意見レポートなどと「気になる」も削除され、元に戻せません。",
+    confirmLabel: "削除する",
+    runningLabel: "削除中...",
+    errorMessage: "重要論点の削除に失敗しました。",
+    variant: "destructive",
+    run: (themeId, questionId) => apiClient.deleteQuestion(themeId, questionId),
+  },
+};
+
+/** 下書きの論点の操作の確認ダイアログの状態（null は閉じている） */
+interface PendingAction {
+  action: DraftQuestionAction;
+  question: Question;
+  running: boolean;
+  error: string | null;
+}
+
+/**
+ * 下書きの論点かを判定する
+ *
+ * 注意: 状態を持たない以前の論点は、公開中として扱う（下書きではない）。
+ */
+const isDraftQuestion = (question: Question): boolean =>
+  question.status === "draft";
 
 const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -38,6 +109,9 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   >({});
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [questionsError, setQuestionsError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(
+    null
+  );
   // 重要論点ごとの「気になる」の数（issue #178）。未取得・取得失敗のときは null
   const [likeCounts, setLikeCounts] = useState<Record<string, number> | null>(
     null
@@ -47,11 +121,17 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const latestLoadRequestRef = useRef(0);
   // 表示中のテーマ。生成の応答が届いた時点で、別のテーマに切り替わっていないかを確かめるために使う
   const currentThemeIdRef = useRef(themeId);
+  // 最新の公開・削除の操作の番号。テーマを切り替えたら進め、古い操作の応答を画面に反映しないために使う
+  const latestActionRequestRef = useRef(0);
   // 生成後の再読み込みのタイマー。テーマを切り替えたら取り消す
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     currentThemeIdRef.current = themeId;
+    // 前のテーマの論点を、切り替え後のテーマで公開・削除できる状態を残さない。
+    // 前のテーマで始めた操作の応答も、切り替え後（同じテーマに戻った後を含む）には反映しない
+    setPendingAction(null);
+    latestActionRequestRef.current += 1;
     fetchQuestions(themeId);
     return () => {
       // 前のテーマの再読み込みが、切り替え後に走らないようにする
@@ -227,6 +307,49 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     }));
   };
 
+  /**
+   * 確認ダイアログで確認した下書きの論点を公開または削除し、一覧を読み直す（issue #272）
+   *
+   * 注意: 失敗したときはダイアログを開いたままエラーを表示し、再実行できるようにする。
+   *       テーマを切り替えるとダイアログは閉じ、切り替える前に始めた操作の応答は、
+   *       同じテーマに戻った後に届いても無視する。
+   */
+  const handleConfirmAction = async () => {
+    if (pendingAction === null) return;
+    const requestId = ++latestActionRequestRef.current;
+    setPendingAction({ ...pendingAction, running: true, error: null });
+    const { action, question } = pendingAction;
+
+    const result = await DRAFT_QUESTION_ACTIONS[action].run(
+      themeId,
+      question._id
+    );
+    // 応答を待つ間にテーマを切り替えた場合は、切り替え後の画面に結果を出さず、前のテーマも読み直さない
+    if (requestId !== latestActionRequestRef.current) {
+      return;
+    }
+    if (result.isErr()) {
+      console.error(
+        "Failed to %s question %s:",
+        action,
+        question._id,
+        result.error
+      );
+      setPendingAction({
+        ...pendingAction,
+        running: false,
+        error: DRAFT_QUESTION_ACTIONS[action].errorMessage,
+      });
+      return;
+    }
+
+    setPendingAction(null);
+    if (action === "delete" && selectedQuestionId === question._id) {
+      setSelectedQuestionId(null);
+    }
+    await fetchQuestions(themeId);
+  };
+
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleString("ja-JP", {
       year: "numeric",
@@ -235,10 +358,6 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       hour: "2-digit",
       minute: "2-digit",
     });
-  };
-
-  const handleToggleVisibility = () => {
-    alert("未実装です。");
   };
 
   return (
@@ -300,6 +419,9 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
             </h3>
             <p className="text-sm text-muted-foreground">
               課題データから新しい重要論点を生成します
+            </p>
+            <p className="text-sm text-muted-foreground">
+              生成した論点は下書きとして追加され、公開するまで参加者には表示されません
             </p>
           </div>
           <button
@@ -401,7 +523,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                     scope="col"
                     className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
                   >
-                    表示
+                    状態
                   </th>
                   <th
                     scope="col"
@@ -420,6 +542,12 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                     className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
                   >
                     市民意見レポート
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                  >
+                    削除
                   </th>
                 </tr>
               </thead>
@@ -471,16 +599,33 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                       {formatDate(question.createdAt)}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleVisibility();
-                        }}
-                        className="px-3 py-1 bg-success/20 text-success-foreground rounded-full text-sm font-medium"
-                        type="button"
-                      >
-                        表示
-                      </button>
+                      {isDraftQuestion(question) ? (
+                        <div className="flex items-center gap-2">
+                          <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium">
+                            下書き
+                          </span>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPendingAction({
+                                action: "publish",
+                                question,
+                                running: false,
+                                error: null,
+                              });
+                            }}
+                            aria-label={`「${question.tagLine}」を公開する`}
+                            className="px-3 py-1 bg-primary text-primary-foreground rounded-full text-sm font-medium hover:bg-primary/90"
+                            type="button"
+                          >
+                            公開する
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="px-3 py-1 bg-success/20 text-success-foreground rounded-full text-sm font-medium">
+                          公開中
+                        </span>
+                      )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
                       <button
@@ -489,7 +634,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           setSelectedQuestionId(question._id);
                           handleGenerateVisualReport(question._id);
                         }}
-                        disabled={isGeneratingVisualReport[question._id]}
+                        disabled={
+                          isDraftQuestion(question) ||
+                          isGeneratingVisualReport[question._id]
+                        }
                         aria-label={`「${question.tagLine}」のイラストまとめを更新する`}
                         className="px-3 py-1 bg-primary text-primary-foreground rounded-full text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:bg-primary/90"
                         type="button"
@@ -532,7 +680,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           e.stopPropagation();
                           handleGenerateDebateAnalysis(question._id, e);
                         }}
-                        disabled={isGeneratingDebateAnalysis[question._id]}
+                        disabled={
+                          isDraftQuestion(question) ||
+                          isGeneratingDebateAnalysis[question._id]
+                        }
                         aria-label={`「${question.tagLine}」の論点まとめを更新する`}
                         className="px-3 py-1 bg-primary text-primary-foreground rounded-full text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:bg-primary/90"
                         type="button"
@@ -575,7 +726,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           e.stopPropagation();
                           handleGenerateReport(question._id, e);
                         }}
-                        disabled={isGeneratingReports[question._id]}
+                        disabled={
+                          isDraftQuestion(question) ||
+                          isGeneratingReports[question._id]
+                        }
                         aria-label={`「${question.tagLine}」の市民意見レポートを更新する`}
                         className="px-3 py-1 bg-primary text-primary-foreground rounded-full text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:bg-primary/90"
                         type="button"
@@ -612,6 +766,27 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                         )}
                       </button>
                     </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm">
+                      {/* 公開中の論点は参加者が見ているため削除できない */}
+                      {isDraftQuestion(question) && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingAction({
+                              action: "delete",
+                              question,
+                              running: false,
+                              error: null,
+                            });
+                          }}
+                          aria-label={`「${question.tagLine}」を削除する`}
+                          className="px-3 py-1 bg-destructive text-destructive-foreground rounded-full text-sm font-medium hover:bg-destructive/90"
+                          type="button"
+                        >
+                          削除
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -626,6 +801,54 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
           </div>
         )}
       </div>
+
+      {/* 下書きの論点の公開・削除の確認ダイアログ（issue #272） */}
+      <Dialog
+        open={pendingAction !== null}
+        onOpenChange={(open) => {
+          // 処理中は閉じない（完了時に、閉じた後の別の論点の確認を上書きしないため）
+          if (!open && !pendingAction?.running) setPendingAction(null);
+        }}
+      >
+        {pendingAction && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                {DRAFT_QUESTION_ACTIONS[pendingAction.action].title}
+              </DialogTitle>
+              <DialogDescription>
+                「{pendingAction.question.questionText}」
+                {DRAFT_QUESTION_ACTIONS[pendingAction.action].consequence}
+              </DialogDescription>
+            </DialogHeader>
+            {pendingAction.error && (
+              <p className="text-destructive text-sm" role="alert">
+                {pendingAction.error}
+              </p>
+            )}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setPendingAction(null)}
+                disabled={pendingAction.running}
+              >
+                キャンセル
+              </Button>
+              <Button
+                type="button"
+                variant={DRAFT_QUESTION_ACTIONS[pendingAction.action].variant}
+                onClick={handleConfirmAction}
+                disabled={pendingAction.running}
+              >
+                {pendingAction.running
+                  ? DRAFT_QUESTION_ACTIONS[pendingAction.action].runningLabel
+                  : DRAFT_QUESTION_ACTIONS[pendingAction.action].confirmLabel}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 };

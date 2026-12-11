@@ -1,0 +1,75 @@
+/**
+ * 重要論点の生成で、新しい論点を下書きとして保存することのテスト（issue #272）
+ *
+ * 目的: 生成した論点が、管理者が公開するまで参加者に見えないことを検証する。
+ *       - 新しく作る論点は status: draft で保存する
+ *       - 同じ文の論点がすでにある場合は、その論点の状態を変えない（公開中の論点を下書きに戻さない）
+ * 前提: LLM・パイプライン設定・リンキングはモックする。
+ *       重要論点の保存（findOneAndUpdate による upsert）に渡す内容を検査する。
+ */
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+vi.mock("../models/Problem.js", () => ({
+  default: {
+    find: vi.fn(() => ({
+      lean: vi
+        .fn()
+        .mockResolvedValue([
+          { statement: "在宅勤務の日に、上司へ相談しづらい。" },
+        ]),
+    })),
+  },
+}));
+vi.mock("../models/SharpQuestion.js", () => ({
+  default: {
+    findOneAndUpdate: vi.fn().mockResolvedValue({
+      _id: "650000000000000000000011",
+    }),
+  },
+}));
+vi.mock("../services/llmService.js", () => ({
+  callLLM: vi.fn().mockResolvedValue({
+    questions: [
+      {
+        question: "在宅勤務の日でも、上司に気軽に相談できるようにするには？",
+        tagLine: "在宅の日の相談",
+        tags: ["在宅勤務"],
+      },
+    ],
+  }),
+}));
+vi.mock("../services/pipelineConfigService.js", () => ({
+  resolveStageConfig: vi.fn().mockResolvedValue({
+    model: "google/gemini-3.8-flash",
+    prompt: "重要論点を生成してください。",
+  }),
+}));
+vi.mock("../workers/linkingWorker.js", () => ({
+  linkQuestionToAllItems: vi.fn(),
+}));
+
+import SharpQuestion from "../models/SharpQuestion.js";
+import { generateSharpQuestions } from "../workers/questionGenerator.js";
+
+describe("generateSharpQuestions の論点の状態", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test("新しく作る論点は下書きとして保存し、既にある同じ文の論点の状態は変えない", async () => {
+    await generateSharpQuestions("650000000000000000000001");
+
+    expect(SharpQuestion.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    const [, update] = vi.mocked(SharpQuestion.findOneAndUpdate).mock
+      .calls[0] as unknown as [
+      unknown,
+      {
+        $setOnInsert?: Record<string, unknown>;
+        $set?: Record<string, unknown>;
+      },
+    ];
+    // 新規作成のときだけ下書きにする（$setOnInsert）。既存の論点を更新する $set では状態を触らない
+    expect(update.$setOnInsert?.status).toBe("draft");
+    expect(update.$set?.status).toBeUndefined();
+  });
+});

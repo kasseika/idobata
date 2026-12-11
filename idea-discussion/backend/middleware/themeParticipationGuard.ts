@@ -1,3 +1,5 @@
+import type { NextFunction, Request, Response } from "express";
+import mongoose from "mongoose";
 /**
  * 参加者の書き込み API を、テーマの状態（status）で制限するミドルウェア（issue #245）
  *
@@ -11,8 +13,7 @@
  *       - ID の形式が不正な場合は 400 を返す。DB の読み込みに失敗した場合は next(error) に渡す
  *       - 応答の形式は themeVisibilityGuard.ts と同じ { message } とする
  */
-import type { NextFunction, Request, Response } from "express";
-import mongoose from "mongoose";
+import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
 import {
   isAcceptingParticipation,
   isHiddenFromParticipants,
@@ -69,7 +70,13 @@ export const requireThemeAcceptingParticipation = async (
 
 /** いいねの対象の種類ごとに、対象が属するテーマの ID を調べる関数（対象がなければ null） */
 const likeTargetThemeFinders = {
-  question: (id: string) => SharpQuestion.findById(id).select("themeId").lean(),
+  // 下書きの論点（issue #272）は参加者に見せていないため、存在しない対象と同じく扱う
+  question: async (id: string) => {
+    const question = await SharpQuestion.findById(id)
+      .select("themeId status")
+      .lean();
+    return question && isParticipantVisibleQuestion(question) ? question : null;
+  },
   problem: (id: string) => Problem.findById(id).select("themeId").lean(),
   solution: (id: string) => Solution.findById(id).select("themeId").lean(),
 } as const;

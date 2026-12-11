@@ -210,6 +210,31 @@ describe("getAllThemes コントローラー", () => {
     });
   });
 
+  describe("論点の数と下書きの重要論点（issue #272）", () => {
+    /** 論点の数を集計するときの $match 条件を返す */
+    const questionCountMatch = () =>
+      (SharpQuestion.aggregate as ReturnType<typeof vi.fn>).mock.calls[0][0][0]
+        .$match;
+
+    test("参加者向けには、下書きの論点を数えない条件で集計すること", async () => {
+      mockThemeFindSorted([]);
+
+      const { req, res } = createMockReqRes();
+      await getAllThemes(req as unknown as Request, res as unknown as Response);
+
+      expect(questionCountMatch()).toMatchObject({ status: { $ne: "draft" } });
+    });
+
+    test("管理者向けには、下書きの論点も数えること", async () => {
+      mockThemeFindSorted([]);
+
+      const { req, res } = createMockReqRes({}, { role: "admin" });
+      await getAllThemes(req as unknown as Request, res as unknown as Response);
+
+      expect(questionCountMatch()).not.toHaveProperty("status");
+    });
+  });
+
   describe("includeInactive パラメータによるフィルタリング", () => {
     test("管理者かつ includeInactive=true の場合、全テーマを取得するフィルタ（{}）を使用すること", async () => {
       mockThemeFindSorted([]);

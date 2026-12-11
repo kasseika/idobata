@@ -271,6 +271,32 @@ describe("generateOtherOpinions の材料", () => {
   });
 });
 
+describe("generateOtherOpinions の材料と下書きの重要論点（issue #272）", () => {
+  test("下書きの論点にだけ強くリンクされた課題は、参加者に見える論点で扱われていないため LLM に渡すこと", async () => {
+    // 前提: 会議の課題が強くリンクされた論点は、管理者がまだ公開していない下書き
+    setUpTheme({ themeId: ids.openThemeId, minContributors: null });
+    vi.mocked(SharpQuestion.find).mockReturnValue(
+      queryReturning([
+        {
+          _id: ids.visibleQuestionId,
+          themeId: ids.openThemeId,
+          status: "draft",
+        },
+        { _id: ids.hiddenQuestionId, themeId: ids.openThemeId },
+      ]) as never
+    );
+    vi.mocked(selectVisibleQuestions).mockImplementation(
+      async (questions) =>
+        ({ visibleQuestions: questions, hiddenCount: 0 }) as never
+    );
+    vi.mocked(callLLM).mockResolvedValue({ groups: [fivePersonGroup] });
+
+    await generateOtherOpinions(ids.openThemeId);
+
+    expect(promptOfCall(0)).toContain(problems.meetings.statement);
+  });
+});
+
 describe("generateOtherOpinions のモデル", () => {
   test("レポート生成ステージと同じ既定モデル（Gemini 3.8 Flash）で LLM を呼ぶこと", async () => {
     // 前提: issue #268 の検証で、重い生成処理の既定モデルを Gemini 3.8 Flash に見直した

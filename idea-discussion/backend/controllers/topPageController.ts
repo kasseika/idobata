@@ -9,6 +9,10 @@
 import type { Request, Response } from "express";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
+import {
+  isParticipantVisibleQuestion,
+  participantVisibleQuestionCondition,
+} from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
 import Problem from "../models/Problem.js";
@@ -62,10 +66,17 @@ export const getTopPageData = async (req: Request, res: Response) => {
     // 理由: 先に100件に絞ると、k を満たさない新しい論点が枠を占め、表示できる論点が欠けるため。
     //       k が有効なテーマは少人数の研修向けで論点の数も少ないため、全件を取得する。
     const [openThemeQuestions, protectedThemeQuestions] = await Promise.all([
-      SharpQuestion.find({ themeId: { $in: opinionThemeIds } })
+      // 下書きの論点（issue #272）は参加者に見せない
+      SharpQuestion.find({
+        themeId: { $in: opinionThemeIds },
+        ...participantVisibleQuestionCondition,
+      })
         .sort({ createdAt: -1 })
         .limit(LATEST_QUESTIONS_LIMIT),
-      SharpQuestion.find({ themeId: { $in: protectedThemeIds } }).sort({
+      SharpQuestion.find({
+        themeId: { $in: protectedThemeIds },
+        ...participantVisibleQuestionCondition,
+      }).sort({
         createdAt: -1,
       }),
     ]);
@@ -125,6 +136,12 @@ export const getTopPageData = async (req: Request, res: Response) => {
           linkedItemType: opinion.type,
           ...relevantQuestionLinkCondition,
         }).populate<{ questionId: ISharpQuestion }>("questionId");
+        // 下書きの論点（issue #272）は参加者に見せないため、結び付いていないものとして扱う
+        const linkedQuestion =
+          questionLink?.questionId &&
+          isParticipantVisibleQuestion(questionLink.questionId)
+            ? questionLink.questionId
+            : null;
 
         // Get author info from chat thread
         const chatThread = await ChatThread.findOne({
@@ -155,11 +172,9 @@ export const getTopPageData = async (req: Request, res: Response) => {
           text: opinion.statement,
           authorName,
           questionTitle:
-            questionLink?.questionId?.questionText ||
-            opinion.themeId?.title ||
-            "質問",
-          questionTagline: questionLink?.questionId?.tagLine || "",
-          questionId: questionLink?.questionId?._id || "",
+            linkedQuestion?.questionText || opinion.themeId?.title || "質問",
+          questionTagline: linkedQuestion?.tagLine || "",
+          questionId: linkedQuestion?._id || "",
           themeId: opinion.themeId?._id || "",
           themeName: opinion.themeId?.title || "",
           createdAt: opinion.createdAt,
@@ -173,6 +188,7 @@ export const getTopPageData = async (req: Request, res: Response) => {
       themes.map(async (theme) => {
         const keyQuestionCount = await SharpQuestion.countDocuments({
           themeId: theme._id,
+          ...participantVisibleQuestionCondition,
         });
 
         const commentCount = await ChatThread.countDocuments({

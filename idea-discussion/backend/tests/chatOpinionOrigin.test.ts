@@ -418,6 +418,25 @@ describe("起点を付けた送信を拒否する場合", () => {
     expect(callLLM).not.toHaveBeenCalled();
   });
 
+  test("下書きの重要論点（issue #272）を起点に指定された場合は、存在しない論点と同じく 404 で拒否すること", async () => {
+    // 前提: 起点の論点は、管理者がまだ公開していない下書き
+    vi.mocked(SharpQuestion.findById).mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: ids.questionId,
+        themeId: ids.themeId,
+        questionText: "評価面談を廃止するべきだろうか？",
+        status: "draft",
+      }),
+    } as never);
+
+    const res = await send({
+      origin: { type: "question", id: ids.questionId, reaction: "agree" },
+    });
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(callLLM).not.toHaveBeenCalled();
+  });
+
   test("存在しない課題を起点に指定された場合は 404 で拒否すること", async () => {
     const res = await send({
       origin: {

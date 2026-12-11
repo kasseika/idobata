@@ -21,6 +21,7 @@
 
 import { Types } from "mongoose";
 import { type Result, err, ok } from "neverthrow";
+import { resolveQuestionStatus } from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import DebateAnalysis from "../models/DebateAnalysis.js";
 import DigestDraft from "../models/DigestDraft.js";
@@ -388,6 +389,8 @@ export async function importThemeData(
           tagLine: q.tagLine ?? undefined,
           tags: q.tags,
           sourceProblemIds: resolveIdArray(q.sourceProblemIds),
+          // 状態の無い古いファイルの論点は、書き出した時点で参加者に見えていたため公開中にする
+          status: resolveQuestionStatus(q.status),
           createdAt: new Date(q.createdAt),
           updatedAt: new Date(q.updatedAt),
         }))

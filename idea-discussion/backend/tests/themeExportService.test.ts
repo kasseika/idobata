@@ -381,6 +381,47 @@ describe("buildExportData", () => {
     });
   });
 
+  test("重要論点の公開状態（issue #272）をエクスポートし、状態のない古い論点は公開中として出す", async () => {
+    // 準備: 下書きの論点と、公開状態を持たない古い論点がある
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockTheme()
+    );
+    mockAllEmpty();
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => makeId(301) },
+        questionText: "通院のための移動手段をどう確保するか？",
+        tagLine: null,
+        tags: [],
+        sourceProblemIds: [],
+        status: "draft",
+        createdAt: new Date("2026-01-02T00:00:00.000Z"),
+        updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+      },
+      {
+        _id: { toString: () => makeId(302) },
+        questionText: "バスの本数を増やすべきだろうか？",
+        tagLine: null,
+        tags: [],
+        sourceProblemIds: [],
+        createdAt: new Date("2026-01-02T00:00:00.000Z"),
+        updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+      },
+    ]);
+
+    // 実行
+    const result = await buildExportData(makeId(1));
+
+    // 検証
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.sharpQuestions.map((q) => q.status)).toEqual([
+        "draft",
+        "published",
+      ]);
+    }
+  });
+
   describe("正常系: includeLikes オプション", () => {
     test("includeLikes が false（デフォルト）の場合、いいねデータが空配列になる", async () => {
       // 準備

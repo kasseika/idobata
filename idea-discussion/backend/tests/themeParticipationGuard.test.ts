@@ -44,7 +44,9 @@ const fixtures = vi.hoisted(() => {
       "650000000000000000000014": { themeId: archivedThemeId },
       // テーマが存在しない（孤立した）対象
       "650000000000000000000015": { themeId: missingThemeId },
-    } as Record<string, { themeId: string }>,
+      // 公開中のテーマの、まだ公開していない下書きの論点（issue #272）
+      "650000000000000000000016": { themeId: activeThemeId, status: "draft" },
+    } as Record<string, { themeId: string; status?: string }>,
   };
 });
 
@@ -216,6 +218,12 @@ describe("POST /api/likes/:targetType/:targetId（いいね）", () => {
     ["存在しない対象", "650000000000000000000099", 404],
   ])("%s へのいいねは拒否される", async (_label, targetId, status) => {
     expect((await post("problem", targetId)).status).toBe(status);
+  });
+
+  test("下書きの論点（issue #272）へのいいねは、存在しない対象と同じく 404 で拒否される", async () => {
+    expect((await post("question", "650000000000000000000016")).status).toBe(
+      404
+    );
   });
 
   test("未対応の targetType は 400 を返して拒否する", async () => {

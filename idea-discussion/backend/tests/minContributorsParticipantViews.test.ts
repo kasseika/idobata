@@ -8,6 +8,7 @@
  *       - k が無効なテーマでは、従来どおりの応答を返す
  *       あわせて、issue #147 の PR 2 のうち、テーマ詳細が最新の「その他の意見」の要約を返し、
  *       材料にした課題の ID（problemIds）を返さないことを検証する（k の有無を問わない）
+ *       あわせて、下書きの重要論点（issue #272）を参加者向けの API が返さないことを検証する。
  * 前提: Mongoose モデルはモックする。寄与人数の判定（selectVisibleQuestions）は
  *       minContributorsService.test.ts で検証済みのため、ここでは判定結果をモックで与える。
  */
@@ -103,6 +104,7 @@ import { getThemeDetail } from "../controllers/themeController.js";
 import { getTopPageData } from "../controllers/topPageController.js";
 import OtherOpinions from "../models/OtherOpinions.js";
 import Problem from "../models/Problem.js";
+import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
@@ -132,12 +134,14 @@ const themes = {
 const createQuestionDoc = (
   questionId: string,
   themeId: string,
-  createdAt = new Date("2026-11-03T10:00:00+09:00")
+  createdAt = new Date("2026-11-03T10:00:00+09:00"),
+  status?: "draft" | "published"
 ) => {
   const data = {
     _id: questionId,
     themeId,
     createdAt,
+    status,
     sourceProblemIds: ["課題ID-1"],
     questionText:
       questionId === ids.hiddenQuestionId
@@ -548,9 +552,10 @@ describe("トップページ（GET /top-page-data）", () => {
     questions: ReturnType<typeof createQuestionDoc>[]
   ) => {
     (SharpQuestion.find as ReturnType<typeof vi.fn>).mockImplementation(
-      (filter: { themeId: { $in: unknown[] } }) => {
+      (filter: { themeId: { $in: unknown[] }; status?: { $ne: string } }) => {
         const matched = questions
           .filter((q) => filter.themeId.$in.map(String).includes(q.themeId))
+          .filter((q) => !filter.status || q.status !== filter.status.$ne)
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
         return {
           sort: () =>
@@ -624,6 +629,59 @@ describe("トップページ（GET /top-page-data）", () => {
     expect(JSON.stringify(body)).not.toContain("経理部の月末処理");
   });
 
+  test("下書きの論点（issue #272）は最新の論点に含めず、テーマごとの論点の数にも数えないこと", async () => {
+    // 前提: 一般テーマに、公開中の論点と下書きの論点がある
+    setUpTopPageQuestions([
+      createQuestionDoc(ids.visibleQuestionId, ids.openThemeId),
+      createQuestionDoc(
+        "650000000000000000000103",
+        ids.openThemeId,
+        new Date("2026-11-04T10:00:00+09:00"),
+        "draft"
+      ),
+    ]);
+    const { res, json } = createReqRes({});
+
+    await getTopPageData({} as Request, res as unknown as Response);
+
+    const body = json.mock.calls[0][0];
+    expect(body.latestQuestions.map((q: { _id: string }) => q._id)).toEqual([
+      ids.visibleQuestionId,
+    ]);
+    // 論点の数は DB で数えるため、数える条件に下書きを除く条件が入っていることを確かめる
+    for (const [condition] of (
+      SharpQuestion.countDocuments as ReturnType<typeof vi.fn>
+    ).mock.calls) {
+      expect(condition).toMatchObject({ status: { $ne: "draft" } });
+    }
+    expect(SharpQuestion.countDocuments).toHaveBeenCalled();
+  });
+
+  test("最新の意見が下書きの論点（issue #272）に結び付いていても、その論点の文を出さないこと", async () => {
+    // 前提: 一般テーマの課題が、まだ公開していない下書きの論点に強く結び付いている
+    (QuestionLink.findOne as ReturnType<typeof vi.fn>).mockReturnValue({
+      populate: vi.fn().mockResolvedValue({
+        questionId: {
+          _id: "650000000000000000000103",
+          questionText: "避難所の運営を住民だけに任せるべきだろうか？",
+          tagLine: "住民主体の避難所運営",
+          status: "draft",
+        },
+      }),
+    });
+    const { res, json } = createReqRes({});
+
+    await getTopPageData({} as Request, res as unknown as Response);
+
+    const body = json.mock.calls[0][0];
+    expect(JSON.stringify(body.latestOpinions)).not.toContain(
+      "避難所の運営を住民だけに任せるべきだろうか？"
+    );
+    expect(JSON.stringify(body.latestOpinions)).not.toContain(
+      "住民主体の避難所運営"
+    );
+  });
+
   test("非表示の論点が新しい100件を占めていても、それより古い表示できる論点を最新の論点に含めること", async () => {
     // 前提: 研修テーマに、k を満たさない新しい論点が100件と、k を満たす古い論点が1件ある
     const hiddenRecentQuestions = Array.from({ length: 100 }, (_, i) =>
@@ -649,5 +707,90 @@ describe("トップページ（GET /top-page-data）", () => {
     expect(body.latestQuestions.map((q: { _id: string }) => q._id)).toEqual([
       ids.visibleQuestionId,
     ]);
+  });
+});
+
+describe("下書きの重要論点（issue #272）", () => {
+  /** 管理者がまだ公開していない論点の ID と文 */
+  const draftQuestionId = "650000000000000000000103";
+  const draftQuestionDoc = () =>
+    createQuestionDoc(
+      draftQuestionId,
+      ids.openThemeId,
+      new Date("2026-11-04T10:00:00+09:00"),
+      "draft"
+    );
+
+  test("論点の一覧では、参加者には下書きの論点を返さないこと", async () => {
+    mockThemeFindById(themes.open);
+    mockFindSorted(SharpQuestion, [
+      draftQuestionDoc(),
+      createQuestionDoc(ids.visibleQuestionId, ids.openThemeId),
+    ]);
+    const { req, res, json } = createReqRes({ themeId: ids.openThemeId });
+
+    await getQuestionsByTheme(
+      req as unknown as Request,
+      res as unknown as Response
+    );
+
+    expect(json.mock.calls[0][0].map((q: { _id: string }) => q._id)).toEqual([
+      ids.visibleQuestionId,
+    ]);
+  });
+
+  test("論点の一覧では、管理者には下書きの論点も返すこと（公開するかを判断するため）", async () => {
+    mockThemeFindById(themes.open);
+    mockFindSorted(SharpQuestion, [
+      draftQuestionDoc(),
+      createQuestionDoc(ids.visibleQuestionId, ids.openThemeId),
+    ]);
+    const { req, res, json } = createReqRes({ themeId: ids.openThemeId });
+
+    await getQuestionsByTheme(
+      { ...req, user: { role: "admin" } } as unknown as Request,
+      res as unknown as Response
+    );
+
+    expect(json.mock.calls[0][0].map((q: { _id: string }) => q._id)).toEqual([
+      draftQuestionId,
+      ids.visibleQuestionId,
+    ]);
+  });
+
+  test("論点の詳細では、下書きの論点は存在しない論点と同じく 404 を返すこと", async () => {
+    (SharpQuestion.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      draftQuestionDoc()
+    );
+    mockThemeFindById(themes.open);
+    const { req, res } = createReqRes({
+      themeId: ids.openThemeId,
+      questionId: draftQuestionId,
+    });
+
+    await getQuestionDetails(
+      req as unknown as Request,
+      res as unknown as Response
+    );
+
+    expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  test("テーマ詳細では、下書きの論点を返さないこと", async () => {
+    mockThemeFindById(themes.open);
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      draftQuestionDoc(),
+      createQuestionDoc(ids.visibleQuestionId, ids.openThemeId),
+    ]);
+    mockFindSorted(Problem, [problemDoc]);
+    mockFindSorted(Solution, [solutionDoc]);
+    mockLatestOtherOpinions(null);
+    const { req, res, json } = createReqRes({ themeId: ids.openThemeId });
+
+    await getThemeDetail(req as unknown as Request, res as unknown as Response);
+
+    expect(
+      json.mock.calls[0][0].keyQuestions.map((q: { _id: string }) => q._id)
+    ).toEqual([ids.visibleQuestionId]);
   });
 });
