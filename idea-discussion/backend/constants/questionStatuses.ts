@@ -36,3 +36,14 @@ export const participantVisibleQuestionCondition = {
 export const isParticipantVisibleQuestion = (
   question: Pick<ISharpQuestion, "status">
 ): boolean => question.status !== "draft";
+
+/**
+ * 論点の状態を、状態を持たない既存の論点も含めて確定する
+ *
+ * 目的: エクスポート・インポートでファイルに書く・読む状態を、必ずどちらかに決める。
+ * @param status - 論点が持つ状態（既存の論点では undefined）
+ * @returns 状態があればその状態、無ければ公開中
+ */
+export const resolveQuestionStatus = (
+  status: QuestionStatus | undefined
+): QuestionStatus => status ?? "published";

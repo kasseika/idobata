@@ -15,6 +15,7 @@
  */
 
 import { type Result, err, ok } from "neverthrow";
+import type { QuestionStatus } from "../constants/questionStatuses.js";
 import {
   MAX_THEME_DOCUMENT_TOTAL_CHARS,
   type ThemeDocumentFileType,
@@ -147,6 +148,11 @@ export interface ExportSharpQuestion {
   tags: string[];
   /** Problem の _exportId 配列 */
   sourceProblemIds: string[];
+  /**
+   * 公開状態（issue #272）。
+   * 注意: この項目より前に書き出したファイルには無い。無い場合は公開中として扱う
+   */
+  status?: QuestionStatus;
   createdAt: string;
   updatedAt: string;
 }
