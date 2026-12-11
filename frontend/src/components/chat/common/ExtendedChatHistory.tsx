@@ -134,9 +134,19 @@ function SystemMessageContent({
 
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
-  for (const match of content.matchAll(REFERENCE_MENTION)) {
+  // 正規表現の検索位置（lastIndex）を描画ごとに独立させるため、毎回作り直す
+  const pattern = new RegExp(REFERENCE_MENTION.source, "g");
+  for (
+    let match = pattern.exec(content);
+    match !== null;
+    match = pattern.exec(content)
+  ) {
     const link = toLink(match);
-    if (!link) continue;
+    if (!link) {
+      // 資料名ではない「」『』の中にある引用のラベルを見落とさないよう、括弧の直後から探し直す
+      if (match[3] === undefined) pattern.lastIndex = match.index + 1;
+      continue;
+    }
     parts.push(content.slice(lastIndex, match.index));
     parts.push(
       <button

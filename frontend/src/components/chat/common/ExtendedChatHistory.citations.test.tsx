@@ -80,6 +80,10 @@ const findButton = (text: string) =>
 const highlightedParagraphs = () =>
   Array.from(document.body.querySelectorAll('[aria-current="true"]'));
 
+/** 指定した要素が scrollIntoView でスクロールされたか（チャットの末尾へのスクロールと区別するため、呼ばれた要素で判定する） */
+const wasScrolledIntoView = (element: Element) =>
+  vi.mocked(Element.prototype.scrollIntoView).mock.contexts.includes(element);
+
 describe("ExtendedChatHistory の引用", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -148,7 +152,7 @@ describe("ExtendedChatHistory の引用", () => {
     expect(highlightedParagraphs().map((p) => p.textContent)).toEqual([
       guidelineParagraphs[1],
     ]);
-    expect(highlightedParagraphs()[0].scrollIntoView).toHaveBeenCalled();
+    expect(wasScrolledIntoView(highlightedParagraphs()[0])).toBe(true);
     // 前後の文章は、そのまま残る
     expect(container.textContent).toContain("市内在住の方が対象です");
   });
@@ -199,6 +203,108 @@ describe("ExtendedChatHistory の引用", () => {
     expect(container.querySelector("button")).toBeNull();
     expect(container.textContent).toContain(
       "対象は市内在住の方です[資料1-段落5]。郵送でも申請できます[資料2-段落0]。"
+    );
+  });
+
+  it("文中の「」の中にある引用のラベルも、ボタンにすること", async () => {
+    // 準備: 資料名ではない「」の中に、引用のラベルがある
+    await renderHistory([
+      new SystemMessage(
+        "要領には「市内在住の方が対象です[資料1-段落1]」とあります。",
+        new Date(),
+        false,
+        undefined,
+        [citationOfEligibility]
+      ),
+    ]);
+
+    // 検証: ラベルはボタンになり、前後の文章はそのまま残る
+    expect(findButton("[資料1-段落1]")).toBeDefined();
+    expect(container.textContent).toBe(
+      "要領には「市内在住の方が対象です[資料1-段落1]」とあります。"
+    );
+  });
+
+  it("本文の読み込み中にソースガイドへ切り替えてから全文に戻っても、引用した段落までスクロールすること", async () => {
+    // 準備: 本文の取得を待たせる
+    let resolveDetail: (value: unknown) => void = () => {};
+    mocks.getReferenceDocument.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveDetail = resolve;
+      })
+    );
+    await renderHistory([
+      new SystemMessage(
+        "市内在住の方が対象です[資料1-段落1]。",
+        new Date(),
+        false,
+        undefined,
+        [citationOfEligibility]
+      ),
+    ]);
+    await clickCitation("[資料1-段落1]");
+
+    // 実行: 読み込み中にソースガイドへ切り替え、本文が届いてから全文に戻る
+    act(() => {
+      findButton("ソースガイド")?.click();
+    });
+    await act(async () => {
+      resolveDetail(ok(guidelineDetail));
+    });
+    await flush();
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    await act(async () => {
+      findButton("全文")?.click();
+    });
+    await flush();
+
+    // 検証
+    expect(highlightedParagraphs()).toHaveLength(1);
+    expect(wasScrolledIntoView(highlightedParagraphs()[0])).toBe(true);
+  });
+
+  it("同じ資料を開き直したとき、前に開いたときの遅れた応答を表示しないこと", async () => {
+    // 準備: 1回目の取得は遅れて、編集前（版1）の本文を返す。2回目はすぐに今の本文（版2）を返す
+    let resolveFirst: (value: unknown) => void = () => {};
+    mocks.getReferenceDocument
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        })
+      )
+      .mockResolvedValueOnce(ok(guidelineDetail));
+    await renderHistory([
+      new SystemMessage(
+        "市内在住の方が対象です[資料1-段落1]。",
+        new Date(),
+        false,
+        undefined,
+        [{ ...citationOfEligibility, textRevision: 1 }]
+      ),
+    ]);
+
+    // 実行: 開いて閉じ、開き直す。そのあとで1回目の応答が届く
+    await clickCitation("[資料1-段落1]");
+    act(() => {
+      findButton("閉じる")?.click();
+    });
+    await clickCitation("[資料1-段落1]");
+    await act(async () => {
+      resolveFirst(
+        ok({
+          ...guidelineDetail,
+          textRevision: 1,
+          paragraphs: ["古い第1条", "古い第2条"],
+        })
+      );
+    });
+    await flush();
+
+    // 検証: 今の本文（版2）のまま、引用の後に更新されたことを知らせる
+    expect(document.body.textContent).not.toContain("古い第2条");
+    expect(highlightedParagraphs()).toHaveLength(0);
+    expect(document.body.textContent).toContain(
+      "この回答の後に資料が更新されたため、引用した箇所を示せません。"
     );
   });
 

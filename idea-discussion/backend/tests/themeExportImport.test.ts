@@ -968,6 +968,18 @@ describe("validateExportData: AI の発言の引用（issue #273）", () => {
       _exportId: "td_001",
       textRevision: 2,
     });
+    // 発言の引用も、取り込みに渡すデータに残す
+    expect(
+      result._unsafeUnwrap().chatThreads[0].messages[0].referenceCitations
+    ).toEqual([
+      {
+        label: "資料1-段落12",
+        documentId: "td_001",
+        fileName: "制度要領.pdf",
+        textRevision: 2,
+        paragraphIndex: 12,
+      },
+    ]);
   });
 
   test("引用が、ファイルにない参考資料を指していれば err を返す", () => {

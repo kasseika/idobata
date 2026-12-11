@@ -7,7 +7,8 @@
  * 仕様: - 一覧を取得し、`useReferenceDocuments` で資料の一覧と「資料を開く」操作を渡す
  *       - ドロワーは PC（幅 1280px 以上）では右から、それ以外では下から出す
  *       - 本文は「全文」を開いたときに取得する。取得に失敗したら、開き直すと取り直す
- *       - 本文の応答は、その資料をまだ開いている場合だけ反映する（遅れた応答で別の資料の本文を表示しないため）
+ *       - 本文の応答は、その応答を求めたときから資料を開き直していない場合だけ反映する
+ *         （遅れた応答で、別の資料や、開き直した同じ資料の古い本文を表示しないため）
  *       - 一覧の取得に失敗したときは、資料が無いものとして扱う（資料はテーマの補足であり、
  *         取得の失敗でページ全体の表示を妨げないため）
  *       - AI の引用（[資料N-段落M]）から開いたときは、全文を開いて引用した段落を強調し、その位置までスクロールする。
@@ -107,15 +108,16 @@ const ReferenceDocumentsProvider = ({
   const [citation, setCitation] = useState<ReferenceCitation | null>(null);
   // 強調した段落。本文を読み込んだあとに、この段落までスクロールする
   const citedParagraphRef = useRef<HTMLParagraphElement | null>(null);
-  // 今ドロワーで開いている資料のID。本文の応答が届いたときに、まだ同じ資料を開いているかを確かめる
-  const openDocumentIdRef = useRef<string | null>(null);
+  // ドロワーを開いた・閉じた回数。本文の応答が届いたときに、求めたときから開き直していないかを確かめる
+  // （資料の ID だけでは、同じ資料を閉じて開き直したときの遅れた応答を見分けられないため）
+  const openingGenerationRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     // テーマが変わったら、前のテーマの資料を表示しない
     setDocuments([]);
     setOpenedDocument(null);
-    openDocumentIdRef.current = null;
+    openingGenerationRef.current += 1;
     apiClient.getReferenceDocuments(themeId).then((result) => {
       if (cancelled) return;
       if (result.isOk()) {
@@ -135,19 +137,20 @@ const ReferenceDocumentsProvider = ({
 
   /** 資料のドロワーを、ソースガイドを表示した状態で開く */
   const openDrawer = (document: ReferenceDocumentSummary) => {
-    openDocumentIdRef.current = document._id;
+    openingGenerationRef.current += 1;
     setOpenedDocument(document);
     setTab("guide");
     setFullText({ kind: "idle" });
     setCitation(null);
   };
 
-  /** 資料の本文を取得する。応答を待つ間に別の資料を開いていたら反映しない */
+  /** 資料の本文を取得する。応答を待つ間にドロワーを開き直していたら反映しない */
   const loadFullText = async (targetId: string) => {
+    const generation = openingGenerationRef.current;
     setFullText({ kind: "loading" });
     const result = await apiClient.getReferenceDocument(themeId, targetId);
-    // 応答を待つ間に、ドロワーを閉じたり別の資料を開いたりしていたら反映しない
-    if (openDocumentIdRef.current !== targetId) return;
+    // 応答を待つ間に、ドロワーを閉じたり資料を開き直したりしていたら反映しない
+    if (openingGenerationRef.current !== generation) return;
     if (result.isOk()) {
       setFullText({
         kind: "loaded",
@@ -169,7 +172,7 @@ const ReferenceDocumentsProvider = ({
     document: ReferenceDocumentSummary,
     target: ReferenceCitation
   ) => {
-    openDocumentIdRef.current = document._id;
+    openingGenerationRef.current += 1;
     setOpenedDocument(document);
     setTab("fullText");
     setCitation(target);
@@ -178,17 +181,18 @@ const ReferenceDocumentsProvider = ({
 
   /** ドロワーを閉じる */
   const closeDrawer = () => {
-    openDocumentIdRef.current = null;
+    openingGenerationRef.current += 1;
     setOpenedDocument(null);
     setCitation(null);
   };
 
-  // 引用した段落を強調して表示したら、その段落までスクロールする
+  // 引用した段落を強調して表示したら、その段落までスクロールする。
+  // 読み込み中にソースガイドへ切り替えていた場合は、全文に戻ったときにスクロールする
   useEffect(() => {
-    if (fullText.kind === "loaded" && citation !== null) {
+    if (tab === "fullText" && fullText.kind === "loaded" && citation !== null) {
       citedParagraphRef.current?.scrollIntoView({ block: "center" });
     }
-  }, [fullText, citation]);
+  }, [tab, fullText, citation]);
 
   /** 「全文」に切り替え、まだ読み込んでいなければ（または前回失敗していれば）本文を取得する */
   const showFullText = async () => {
