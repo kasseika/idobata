@@ -32,21 +32,39 @@ export class UserMessage implements Message {
   }
 }
 
+/**
+ * AI の発言の引用（issue #273）
+ *
+ * 資料を検索して答えた AI の発言で、本文中のラベル（[資料N-段落M]）が指す資料の段落。
+ * 注意: label は角括弧を含まない（例: 資料1-段落12）。paragraphIndex は textRevision の版の本文での段落番号。
+ */
+export interface ReferenceCitation {
+  label: string;
+  documentId: string;
+  fileName: string;
+  textRevision: number;
+  paragraphIndex: number;
+}
+
 export class SystemMessage implements Message {
   content: string;
   createdAt: Date;
   isStreaming?: boolean;
   id?: string;
+  /** 資料を検索して答えた発言の引用。全文方式の発言や、引用の無い発言では undefined */
+  referenceCitations?: ReferenceCitation[];
   constructor(
     content: string,
     createdAt: Date = new Date(),
     isStreaming = false,
-    id?: string
+    id?: string,
+    referenceCitations?: ReferenceCitation[]
   ) {
     this.content = content;
     this.createdAt = createdAt;
     this.isStreaming = isStreaming;
     this.id = id;
+    this.referenceCitations = referenceCitations;
   }
 }
 

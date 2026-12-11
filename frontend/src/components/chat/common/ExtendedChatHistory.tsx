@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef } from "react";
 import { cn } from "../../../lib/utils";
 import {
   Message,
+  type ReferenceCitation,
   SystemMessage,
   SystemNotification,
   UserMessage,
@@ -67,15 +68,31 @@ function NotificationLine({
   );
 }
 
-/** 参考資料名を囲む括弧付きの表記（『資料名』または「資料名」）に一致する正規表現。AI は両方の括弧を使うため */
-const REFERENCE_DOCUMENT_MENTION = /『([^』]+)』|「([^」]+)」/g;
+/**
+ * AI の発言の中で、ボタンにする表記に一致する正規表現
+ * - 1・2番目のグループ: 参考資料名を囲む括弧付きの表記（『資料名』または「資料名」）。AI は両方の括弧を使うため
+ * - 3番目のグループ: 引用のラベル（[資料N-段落M] の角括弧の中。issue #273）
+ */
+const REFERENCE_MENTION = /『([^』]+)』|「([^」]+)」|\[(資料\d+-段落\d+)\]/g;
+
+/** 資料のリンクのボタンの見た目 */
+const REFERENCE_LINK_CLASS_NAME =
+  "text-blue-600 underline underline-offset-2 hover:text-blue-800";
 
 /**
- * AI の発言を表示する。テーマの参考資料に登録された『資料名』（「資料名」も可）は、参考資料のドロワーを開くボタンにする（issue #222）
+ * AI の発言を表示する。テーマの参考資料に登録された『資料名』（「資料名」も可）は、参考資料のドロワーを開くボタンにする（issue #222）。
+ * 発言に付いた引用のラベル（[資料N-段落M]）は、引用した段落を開くボタンにする（issue #273）
  *
- * 注意: 参考資料の一覧に無い名前や、参考資料の Provider の外では、文章のまま表示する。
+ * 注意: 参考資料の一覧に無い名前、発言の引用に無いラベル、削除済みの資料を指す引用、
+ *       参考資料の Provider の外では、文章のまま表示する。
  */
-function SystemMessageContent({ content }: { content: string }) {
+function SystemMessageContent({
+  content,
+  referenceCitations,
+}: {
+  content: string;
+  referenceCitations: ReferenceCitation[] | undefined;
+}) {
   const referenceDocuments = useOptionalReferenceDocuments();
   if (
     referenceDocuments === null ||
@@ -84,21 +101,50 @@ function SystemMessageContent({ content }: { content: string }) {
     return <>{content}</>;
   }
 
+  /** 表記に一致した箇所を、押したときの操作とボタンの説明にする。ボタンにしない表記は null */
+  const toLink = (
+    match: RegExpExecArray
+  ): { onClick: () => void; ariaLabel: string; key: string } | null => {
+    const citationLabel = match[3];
+    if (citationLabel !== undefined) {
+      const citation = referenceCitations?.find(
+        (candidate) => candidate.label === citationLabel
+      );
+      // 引用は資料の ID で引く（同じ名前の資料があっても取り違えないため）
+      const document = referenceDocuments.documents.find(
+        (candidate) => candidate._id === citation?.documentId
+      );
+      if (!citation || !document) return null;
+      return {
+        onClick: () => referenceDocuments.openCitation(document, citation),
+        ariaLabel: `参考資料「${document.fileName}」の引用した箇所を開く`,
+        key: `${match.index}-${document._id}-${citation.paragraphIndex}`,
+      };
+    }
+    const document = referenceDocuments.documents.find(
+      (candidate) => candidate.fileName === (match[1] ?? match[2])
+    );
+    if (!document) return null;
+    return {
+      onClick: () => referenceDocuments.openDocument(document),
+      ariaLabel: `参考資料「${document.fileName}」を開く`,
+      key: `${match.index}-${document._id}`,
+    };
+  };
+
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
-  for (const match of content.matchAll(REFERENCE_DOCUMENT_MENTION)) {
-    const target = referenceDocuments.documents.find(
-      (document) => document.fileName === (match[1] ?? match[2])
-    );
-    if (!target) continue;
+  for (const match of content.matchAll(REFERENCE_MENTION)) {
+    const link = toLink(match);
+    if (!link) continue;
     parts.push(content.slice(lastIndex, match.index));
     parts.push(
       <button
-        key={`${match.index}-${target._id}`}
+        key={link.key}
         type="button"
-        onClick={() => referenceDocuments.openDocument(target)}
-        aria-label={`参考資料「${target.fileName}」を開く`}
-        className="text-blue-600 underline underline-offset-2 hover:text-blue-800"
+        onClick={link.onClick}
+        aria-label={link.ariaLabel}
+        className={REFERENCE_LINK_CLASS_NAME}
       >
         {match[0]}
       </button>
@@ -171,7 +217,10 @@ function ExtendedChatHistory({ messages }: ExtendedChatHistoryProps) {
                   {msg.isStreaming ? (
                     <StreamingText content={msg.content} />
                   ) : msg instanceof SystemMessage ? (
-                    <SystemMessageContent content={msg.content} />
+                    <SystemMessageContent
+                      content={msg.content}
+                      referenceCitations={msg.referenceCitations}
+                    />
                   ) : (
                     msg.content
                   )}
