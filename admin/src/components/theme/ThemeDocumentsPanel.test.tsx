@@ -30,6 +30,7 @@ vi.mock("../../services/api/apiClient", () => ({
     deleteThemeDocument: vi.fn(),
     updateThemeDocumentSourceGuide: vi.fn(),
     regenerateThemeDocumentSourceGuide: vi.fn(),
+    generateThemeDocumentSourceGuides: vi.fn(),
   },
 }));
 
@@ -47,6 +48,7 @@ const workRulesDocument: ThemeDocument = {
     topics: ["在宅勤務の日数", "担当者"],
   },
   sourceGuideStatus: "ready",
+  sourceGuideEstimate: { llmCalls: 1, inputTokens: 28, outputTokens: 1000 },
   createdAt: "2026-12-01T09:00:00.000Z",
   updatedAt: "2026-12-01T09:00:00.000Z",
 };
@@ -55,7 +57,8 @@ const workRulesDocument: ThemeDocument = {
 const listOf = (documents: ThemeDocument[]): ThemeDocumentList => ({
   documents,
   totalChars: documents.reduce((total, doc) => total + doc.charCount, 0),
-  maxTotalChars: 100000,
+  maxTotalChars: 1000000,
+  sourceGuideModel: "google/gemini-3.1-flash-lite",
 });
 
 /** 添付する Markdown ファイル（昨年度の経緯） */
@@ -82,7 +85,7 @@ describe("一覧の表示", () => {
 
     expect(await screen.findByText("就業規則.md")).toBeInTheDocument();
     expect(screen.getByText("28字")).toBeInTheDocument();
-    expect(screen.getByText("合計 28 / 100,000 字")).toBeInTheDocument();
+    expect(screen.getByText("合計 28 / 1,000,000 字")).toBeInTheDocument();
     expect(apiClient.getThemeDocuments).toHaveBeenCalledWith(THEME_ID);
   });
 
@@ -524,7 +527,11 @@ describe("ソースガイド（issue #200）", () => {
   test.each([
     ["generating", "ソースガイドを生成しています。"],
     ["failed", "ソースガイドの生成に失敗しました。"],
-    ["none", "ソースガイドはまだありません。"],
+    ["none", "ソースガイドはまだ作成していません。"],
+    [
+      "stale",
+      "本文を編集したため、ソースガイドが古くなっています（参加者には表示されません）。",
+    ],
   ] as const)(
     "生成済みでない（%s）ときは、その状態を表示すること",
     async (sourceGuideStatus, message) => {
@@ -807,5 +814,171 @@ describe("ソースガイド（issue #200）", () => {
         topics: ["在宅勤務の日数", "申請の期限"],
       }
     );
+  });
+});
+
+describe("ソースガイドの一括作成（issue #273）", () => {
+  /** ソースガイドがまだない、長い制度要領（100万字。21回の呼び出しで作る見積もり） */
+  const longGuidelineDocument: ThemeDocument = {
+    ...workRulesDocument,
+    _id: "650000000000000000000103",
+    fileName: "制度要領.pdf",
+    fileType: "pdf",
+    charCount: 1_000_000,
+    sourceGuide: null,
+    sourceGuideStatus: "none",
+    sourceGuideEstimate: {
+      llmCalls: 21,
+      inputTokens: 1_020_000,
+      outputTokens: 21_000,
+    },
+  };
+
+  test("未作成・古い資料の件数と、作成に使うモデルの単価で計算した費用の目安を表示すること", async () => {
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(listOf([workRulesDocument, longGuidelineDocument]))
+    );
+
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+
+    // Gemini 3.1 Flash Lite（入力 $0.25・出力 $1.50 / 100万トークン）:
+    // 1.02 × 0.25 + 0.021 × 1.5 = 0.2865 → 約 $0.29
+    expect(
+      await screen.findByRole("button", { name: "ソースガイドを作成（1件）" })
+    ).toBeEnabled();
+    const estimate = screen.getByText(/費用の目安/);
+    expect(estimate).toHaveTextContent("約 $0.29");
+    expect(estimate).toHaveTextContent("Gemini 3.1 Flash Lite");
+    expect(estimate).toHaveTextContent("AI の呼び出し 21 回");
+  });
+
+  test("費用の目安が1セント未満のときは「$0.01 未満」と表示すること", async () => {
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(
+        listOf([
+          {
+            ...workRulesDocument,
+            sourceGuideStatus: "stale",
+            sourceGuideEstimate: {
+              llmCalls: 1,
+              inputTokens: 28,
+              outputTokens: 1000,
+            },
+          },
+        ])
+      )
+    );
+
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+
+    expect(await screen.findByText(/費用の目安/)).toHaveTextContent(
+      "$0.01 未満"
+    );
+  });
+
+  test("作成に使うモデルの単価が分からないときは、金額ではなくトークン数の目安を表示すること", async () => {
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok({
+        ...listOf([longGuidelineDocument]),
+        sourceGuideModel: "example/unlisted-model",
+      })
+    );
+
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+
+    const estimate = await screen.findByText(/費用の目安/);
+    expect(estimate).toHaveTextContent("入力 約1,020,000 トークン");
+    expect(estimate).toHaveTextContent("出力 約21,000 トークン");
+    expect(estimate).toHaveTextContent("example/unlisted-model");
+    expect(estimate).not.toHaveTextContent("$");
+  });
+
+  test("ボタンを押すと一括作成を始め、一覧を読み直すこと", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(listOf([longGuidelineDocument]))
+    );
+    const generating = {
+      ...longGuidelineDocument,
+      sourceGuideStatus: "generating" as const,
+    };
+    vi.mocked(apiClient.generateThemeDocumentSourceGuides).mockResolvedValue(
+      ok({ documents: [generating] })
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    const button = await screen.findByRole("button", {
+      name: "ソースガイドを作成（1件）",
+    });
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(listOf([generating]))
+    );
+
+    await user.click(button);
+
+    expect(apiClient.generateThemeDocumentSourceGuides).toHaveBeenCalledWith(
+      THEME_ID
+    );
+    expect(
+      await screen.findByText("ソースガイドを生成しています。")
+    ).toBeInTheDocument();
+    // 作成が必要な資料がなくなったので、ボタンは消える
+    expect(
+      screen.queryByRole("button", { name: /ソースガイドを作成/ })
+    ).not.toBeInTheDocument();
+  });
+
+  test("一括作成に失敗したときは、バックエンドが返した理由を表示すること", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(listOf([longGuidelineDocument]))
+    );
+    vi.mocked(apiClient.generateThemeDocumentSourceGuides).mockResolvedValue(
+      err(
+        validationError(
+          "ソースガイドを作成する必要がある資料はありません。",
+          400
+        )
+      )
+    );
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "ソースガイドを作成（1件）" })
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "ソースガイドを作成する必要がある資料はありません。"
+    );
+  });
+
+  test("すべての資料のソースガイドが作成済みなら、一括作成のボタンを出さないこと", async () => {
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    expect(
+      screen.queryByRole("button", { name: /ソースガイドを作成/ })
+    ).not.toBeInTheDocument();
+  });
+
+  test("意見募集を終えたテーマでは、一括作成のボタンを出さないこと", async () => {
+    vi.mocked(apiClient.getThemeDocuments).mockResolvedValue(
+      ok(listOf([longGuidelineDocument]))
+    );
+
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="closed" />);
+    await screen.findByText("制度要領.pdf");
+
+    expect(
+      screen.queryByRole("button", { name: /ソースガイドを作成/ })
+    ).not.toBeInTheDocument();
+  });
+
+  test("公開前にソースガイドが必要なことを、説明で伝えること", async () => {
+    render(<ThemeDocumentsPanel themeId={THEME_ID} themeStatus="draft" />);
+    await screen.findByText("就業規則.md");
+
+    expect(
+      screen.getByText(/公開するには、すべての資料のソースガイドが必要です/)
+    ).toBeInTheDocument();
   });
 });

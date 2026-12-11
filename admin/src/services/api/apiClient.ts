@@ -22,6 +22,7 @@ import type {
   Theme,
   ThemeDocument,
   ThemeDocumentList,
+  ThemeDocumentSourceGuideGeneration,
   ThemeDraft,
   ThemeImportStats,
   UpdateSiteConfigPayload,
@@ -578,6 +579,21 @@ export class ApiClient {
   ): Promise<ApiResult<ThemeDocument>> {
     return this.request<ThemeDocument>(
       `/themes/${themeId}/documents/${documentId}/source-guide/regenerate`,
+      { method: "POST" }
+    );
+  }
+
+  /**
+   * ソースガイドが未作成・古い・失敗の参考資料について、まとめて作成を始める（issue #273）。
+   * 完了を待たずに、今の資料の一覧を返す
+   *
+   * @param themeId - テーマID
+   */
+  async generateThemeDocumentSourceGuides(
+    themeId: string
+  ): Promise<ApiResult<ThemeDocumentSourceGuideGeneration>> {
+    return this.request<ThemeDocumentSourceGuideGeneration>(
+      `/themes/${themeId}/documents/source-guides/generate`,
       { method: "POST" }
     );
   }

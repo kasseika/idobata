@@ -9,6 +9,7 @@ import express from "express";
 import {
   addThemeDocument,
   deleteThemeDocument,
+  generateThemeDocumentSourceGuides,
   listThemeDocuments,
   regenerateThemeDocumentSourceGuide,
   updateThemeDocument,
@@ -19,8 +20,8 @@ import { uploadThemeDocumentFile } from "../middleware/themeDocumentUpload.js";
 
 const router = express.Router({ mergeParams: true });
 
-// テキストの編集では資料の全文（テーマ合計で最大10万字。UTF-8 で約300KB）を受け取るため、既定の 100KB より広げる
-const documentTextJsonParser = express.json({ limit: "1mb" });
+// テキストの編集では資料の全文（テーマ合計で最大100万字。UTF-8 で約3MB）を受け取るため、既定の 100KB より広げる
+const documentTextJsonParser = express.json({ limit: "4mb" });
 // 削除では変更理由だけを受け取る
 const jsonParser = express.json();
 
@@ -28,6 +29,8 @@ router.use(protect, admin);
 
 router.get("/", listThemeDocuments);
 router.post("/", uploadThemeDocumentFile, addThemeDocument);
+// ソースガイドの一括作成（issue #273）。/:documentId より前に置き、資料IDと取り違えないようにする
+router.post("/source-guides/generate", generateThemeDocumentSourceGuides);
 router.put("/:documentId", documentTextJsonParser, updateThemeDocument);
 router.delete("/:documentId", jsonParser, deleteThemeDocument);
 // ソースガイド（issue #200）の編集と再生成

@@ -29,12 +29,14 @@ import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import ThemeDocument from "../models/ThemeDocument.js";
 import {
   omitProblemReferences,
   selectVisibleQuestions,
 } from "../services/minContributorsService.js";
 import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
 import { deleteThemeWithRelatedData } from "../services/themeDeletionService.js";
+import type { ThemeDocumentSourceGuideStatus } from "../types/index.js";
 import { parseThemeInput } from "../utils/parseThemeInput.js";
 
 /** MongoDB の一意制約違反のエラーコード */
@@ -80,6 +82,49 @@ const ALLOWED_STATUS_TRANSITIONS: Record<string, string[]> = {
   active: ["closed"],
   closed: ["archived"],
   archived: ["closed"],
+};
+
+/** 公開を止めるときに示す、ソースガイドの状態の言い方 */
+const SOURCE_GUIDE_STATUS_LABELS: Record<
+  ThemeDocumentSourceGuideStatus,
+  string
+> = {
+  none: "未作成",
+  generating: "作成中",
+  ready: "作成済み",
+  failed: "作成に失敗",
+  stale: "本文の編集後に未更新",
+};
+
+/**
+ * テーマを公開する前に、参考資料のソースガイドがすべて生成済みかを確かめる（issue #273）
+ *
+ * 目的: 準備中のテーマでは資料の添付・編集でソースガイドを自動では作らないため、作り忘れたまま
+ *       公開して、参加者に資料の概要が表示されない・チャットの AI に概要が渡らない状態を防ぐ。
+ *       公開時に自動で作らないのは、長い資料では数分かかり公開が待たされるため。
+ *
+ * @returns 公開できればnull、できなければ管理者に示すメッセージ
+ */
+const describeSourceGuidesNotReady = async (
+  themeId: string
+): Promise<string | null> => {
+  const notReady = await ThemeDocument.find({
+    themeId,
+    sourceGuideStatus: { $ne: "ready" },
+  })
+    .sort({ createdAt: 1 })
+    .select("fileName sourceGuideStatus")
+    .lean();
+  if (notReady.length === 0) {
+    return null;
+  }
+  const list = notReady
+    .map(
+      (doc) =>
+        `${doc.fileName}（${SOURCE_GUIDE_STATUS_LABELS[doc.sourceGuideStatus ?? "none"]}）`
+    )
+    .join("、");
+  return `参考資料のソースガイドが作成されていないため、公開できません。参考資料の欄でソースガイドを作成してから公開してください: ${list}`;
 };
 
 export const getAllThemes = async (req: Request, res: Response) => {
@@ -263,6 +308,13 @@ export const updateTheme = async (req: Request, res: Response) => {
         return res.status(400).json({
           message: `ステータスの遷移 "${theme.status}" → "${status}" は許可されていません。`,
         });
+      }
+    }
+
+    if (status === "active" && theme.status === "draft") {
+      const notReadyMessage = await describeSourceGuidesNotReady(themeId);
+      if (notReadyMessage !== null) {
+        return res.status(409).json({ message: notReadyMessage });
       }
     }
 

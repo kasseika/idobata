@@ -11,6 +11,7 @@ import type { Model } from "mongoose";
 import type { AdminUserRole } from "../constants/adminUserRoles.js";
 import type {
   THEME_DOCUMENT_CHANGE_ACTIONS,
+  THEME_DOCUMENT_SOURCE_GUIDE_STATUSES,
   ThemeDocumentFileType,
 } from "../constants/themeDocuments.js";
 
@@ -457,16 +458,15 @@ export interface ThemeDocumentSourceGuide {
 
 /**
  * ソースガイドの生成の状態
- * - none: まだ生成していない（PR1 の時点で登録した資料・インポートした資料）
+ * - none: まだ生成していない（準備中のテーマで登録した資料・インポートした資料など）
  * - generating: 生成中
  * - ready: 生成済み（参加者に公開する）
  * - failed: 生成に失敗した
+ * - stale: 準備中のテーマで本文を編集したため、ソースガイドが本文と食い違っている。
+ *          管理者の確認用に古いソースガイドを残すが、参加者には公開しない（issue #273）
  */
 export type ThemeDocumentSourceGuideStatus =
-  | "none"
-  | "generating"
-  | "ready"
-  | "failed";
+  (typeof THEME_DOCUMENT_SOURCE_GUIDE_STATUSES)[number];
 
 /** テーマの参考資料モデル。原本は保存せず、抽出（または管理者が編集）したテキストだけを持つ */
 export interface IThemeDocument extends BaseDocument {

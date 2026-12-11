@@ -18,6 +18,7 @@ export const THEME_DOCUMENT_SOURCE_GUIDE_STATUSES = [
   "generating",
   "ready",
   "failed",
+  "stale",
 ] as const;
 
 /**
@@ -38,8 +39,39 @@ export const MAX_SOURCE_GUIDE_TOPICS = 10;
 /** アップロードできる1ファイルの最大サイズ（5MB） */
 export const MAX_THEME_DOCUMENT_FILE_SIZE = 5 * 1024 * 1024;
 
-/** 1テーマに登録できる参考資料のテキストの合計文字数 */
-export const MAX_THEME_DOCUMENT_TOTAL_CHARS = 100_000;
+/**
+ * 1テーマに登録できる参考資料のテキストの合計文字数
+ *
+ * 注意: 合計が FULL_TEXT_MAX_TOTAL_CHARS を超えるテーマは、チャットで全文を渡さず検索方式にする（issue #273）
+ */
+export const MAX_THEME_DOCUMENT_TOTAL_CHARS = 1_000_000;
+
+/**
+ * ソースガイドの生成で、資料の全文を一度に LLM へ渡す資料の最大文字数（issue #273）
+ *
+ * 注意: これより長い資料は区切りに分けて要約させ、区切りの要約をまとめてソースガイドにする
+ */
+export const SOURCE_GUIDE_SINGLE_PASS_MAX_CHARS = 100_000;
+
+/** ソースガイドの生成で、長い資料を分けるときの1区切りの最大文字数（issue #273） */
+export const SOURCE_GUIDE_SECTION_MAX_CHARS = 50_000;
+
+/**
+ * ソースガイドの生成で、長い資料を見出しの位置で分け始める文字数（issue #273）
+ *
+ * 注意: 区切りがこの文字数に達したら、次の見出しの前で区切る。見出しがなければ上限の手前で区切る
+ */
+export const SOURCE_GUIDE_SECTION_MIN_CHARS = 25_000;
+
+/** ソースガイドの生成で、長い資料の区切りを同時に要約させる最大数（issue #273） */
+export const SOURCE_GUIDE_MAX_CONCURRENCY = 4;
+
+/**
+ * ソースガイドの費用の目安で、LLM の呼び出し1回あたりの出力のトークン数（issue #273）
+ *
+ * 注意: 要約200字程度とトピック3〜6件の JSON を、多めに見積もった値（実測ではない）
+ */
+export const SOURCE_GUIDE_ESTIMATED_OUTPUT_TOKENS = 1000;
 
 /**
  * 参考資料の1段落の最大文字数（issue #273）

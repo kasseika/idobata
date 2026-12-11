@@ -3,7 +3,8 @@
  *
  * 目的: getAllThemes・updateTheme・emergencyUpdatePipelineConfig・getThemeDetail の動作を検証する。
  *       - getAllThemes: status フィールドを含むレスポンス、フィルタリング動作
- *       - updateTheme: ステータスベースのプロンプトロック制御、ステータス遷移バリデーション
+ *       - updateTheme: ステータスベースのプロンプトロック制御、ステータス遷移バリデーション、
+ *         公開時の参考資料のソースガイドの確認（issue #273）
  *       - emergencyUpdatePipelineConfig: active テーマのみ、reason 必須、変更ログ記録
  *       - getThemeDetail: 課題・解決策は createdAt 降順、重要論点は関連数降順。
  *         リクエストした参加者（userId）自身の対話から抽出した課題・解決策に isMine: true を付ける（issue #177）
@@ -32,6 +33,21 @@ vi.mock("../models/ChatThread.js", () => ({
   },
 }));
 vi.mock("../models/Like.js", () => ({ default: { countDocuments: vi.fn() } }));
+// 公開時に読む参考資料。既定では、ソースガイドが生成済みでない資料はない
+const themeDocumentRows = vi.hoisted(() => ({
+  notReady: [] as { fileName: string; sourceGuideStatus: string }[],
+}));
+vi.mock("../models/ThemeDocument.js", () => ({
+  default: {
+    find: vi.fn(() => ({
+      sort: () => ({
+        select: () => ({
+          lean: vi.fn(async () => themeDocumentRows.notReady),
+        }),
+      }),
+    })),
+  },
+}));
 // getThemeDetail は最新の「その他の意見」も読む。このファイルの検証対象ではないため、未生成として扱う
 vi.mock("../models/OtherOpinions.js", () => ({
   default: {
@@ -70,6 +86,7 @@ import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import ThemeDocument from "../models/ThemeDocument.js";
 import {
   type FakeQuestionLink,
   matchesLinkFilter,
@@ -523,6 +540,81 @@ describe("updateTheme コントローラー - ステータスベースプロン�
       await updateTheme(req as unknown as Request, res as unknown as Response);
 
       expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    describe("公開時の参考資料のソースガイドの確認（issue #273）", () => {
+      beforeEach(() => {
+        themeDocumentRows.notReady = [];
+      });
+
+      test("ソースガイドが生成済みでない資料があれば、公開せず 409 と資料名・状態を返すこと", async () => {
+        // 前提: 準備中のテーマでは、資料の添付・編集でソースガイドを自動では作らない
+        themeDocumentRows.notReady = [
+          { fileName: "制度要領.pdf", sourceGuideStatus: "none" },
+          { fileName: "就業規則.md", sourceGuideStatus: "stale" },
+        ];
+        const mockTheme = createMockThemeDoc({ status: "draft" });
+        (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+          mockTheme
+        );
+
+        const { req, res } = createUpdateMockReqRes({ status: "active" });
+        await updateTheme(
+          req as unknown as Request,
+          res as unknown as Response
+        );
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        const { message } = (res.json as ReturnType<typeof vi.fn>).mock
+          .calls[0][0];
+        expect(message).toContain("制度要領.pdf（未作成）");
+        expect(message).toContain("就業規則.md（本文の編集後に未更新）");
+        expect(Theme.findByIdAndUpdate).not.toHaveBeenCalled();
+        // 生成済みでない資料を、このテーマの中から探していること
+        expect(ThemeDocument.find).toHaveBeenCalledWith({
+          themeId: VALID_THEME_ID,
+          sourceGuideStatus: { $ne: "ready" },
+        });
+      });
+
+      test("すべての資料のソースガイドが生成済みなら公開できること", async () => {
+        const mockTheme = createMockThemeDoc({ status: "draft" });
+        (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+          mockTheme
+        );
+        (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(
+          { ...mockTheme, status: "active" }
+        );
+
+        const { req, res } = createUpdateMockReqRes({ status: "active" });
+        await updateTheme(
+          req as unknown as Request,
+          res as unknown as Response
+        );
+
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test("公開以外の更新（準備中のままタイトルを変える）では、ソースガイドを確認しないこと", async () => {
+        themeDocumentRows.notReady = [
+          { fileName: "制度要領.pdf", sourceGuideStatus: "none" },
+        ];
+        const mockTheme = createMockThemeDoc({ status: "draft" });
+        (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+          mockTheme
+        );
+        (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(
+          mockTheme
+        );
+
+        const { req, res } = createUpdateMockReqRes({ title: "タイトル更新" });
+        await updateTheme(
+          req as unknown as Request,
+          res as unknown as Response
+        );
+
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
     });
 
     test("active → closed の遷移は許可されること", async () => {
