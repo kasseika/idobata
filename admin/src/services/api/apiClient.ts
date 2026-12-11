@@ -336,9 +336,25 @@ export class ApiClient {
   }
 
   /**
-   * 重要論点を削除する（issue #272）
+   * 下書きの重要論点を公開する（issue #272）
+   *
+   * 注意: 公開すると参加者に表示され、削除できなくなる。公開中の論点を指定すると 409 になる。
+   */
+  async publishQuestion(
+    themeId: string,
+    questionId: string
+  ): Promise<ApiResult<{ message: string }>> {
+    return this.request<{ message: string }>(
+      `/themes/${themeId}/questions/${questionId}/publish`,
+      { method: "POST" }
+    );
+  }
+
+  /**
+   * 下書きの重要論点を削除する（issue #272）
    *
    * 注意: 論点にひもづくレポート類・「気になる」も削除され、元に戻せない。
+   *       公開中の論点は削除できず、409 になる。
    */
   async deleteQuestion(
     themeId: string,

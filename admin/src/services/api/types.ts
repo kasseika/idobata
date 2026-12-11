@@ -274,6 +274,11 @@ export interface Question {
   questionText: string;
   tagLine?: string;
   tags?: string[];
+  /**
+   * 公開状態（issue #272）。下書きは参加者に表示されない。
+   * 注意: 下書きの仕組みより前に生成した論点は持たず、公開中として扱う
+   */
+  status?: "draft" | "published";
   createdAt: string;
   updatedAt: string;
 }
