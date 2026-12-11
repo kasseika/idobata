@@ -212,6 +212,40 @@ describe("searchDocuments（キーワード検索）", () => {
     expect(result.hits).toHaveLength(2);
   });
 
+  it("段落の境界（PDF の行の折り返し）をまたぐキーワードも、始まる段落の一致として返す", () => {
+    // 前提: 「育児休業」が「育児」と「休業の申請は…」の2行に分かれている
+    const documents = [
+      {
+        documentId: "doc-wrapped",
+        fileName: "育児休業の手引き.pdf",
+        paragraphs: splitIntoParagraphs(
+          "職員は子どもが3歳になるまで育児\n休業の申請は1か月前までに行う。"
+        ),
+      },
+    ];
+
+    const result = searchDocuments(documents, ["育児休業"]);
+
+    expect(result.hits.map((hit) => hit.paragraphIndex)).toEqual([0]);
+  });
+
+  it("長い行を分けた境界をまたぐキーワードも、始まる段落の一致として返す", () => {
+    // 前提: 1段落目の末尾が「育」、2段落目の先頭が「児休業」になるように分かれる
+    const documents = [
+      {
+        documentId: "doc-long-line",
+        fileName: "制度要領.txt",
+        paragraphs: splitIntoParagraphs(
+          `${"あ".repeat(MAX_PARAGRAPH_CHARS - 1)}育児休業`
+        ),
+      },
+    ];
+
+    const result = searchDocuments(documents, ["育児休業"]);
+
+    expect(result.hits.map((hit) => hit.paragraphIndex)).toEqual([0]);
+  });
+
   it("一致する段落がなければ、空の結果を返す（エラーにしない）", () => {
     const result = searchDocuments(buildDocuments(), ["介護休業"]);
 

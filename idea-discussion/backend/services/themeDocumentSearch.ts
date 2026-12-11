@@ -6,6 +6,7 @@
  * 仕様: - 資料の本文を段落（改行区切りの行。長い行は MAX_PARAGRAPH_CHARS ごとに分ける）に分け、
  *         段落番号で箇所を指す。段落番号は 0 から数える
  *       - 検索は、全角半角・大文字小文字・カタカナとひらがな・空白の違いを吸収したうえでの部分一致とする。
+ *         段落の境界をまたぐ一致も、始まる段落の一致として扱う。
  *         言い換え（意味は同じで語が違うもの）は吸収しないため、AI が複数のキーワードを渡して補う
  *       - 見出し（「第◯編/部/章/節/条」と Markdown の見出し）を検出し、目次として AI に渡せるようにする
  * 注意: すべて純粋な関数で、データベースや外部サービスには触れない。
@@ -300,11 +301,21 @@ export const searchDocuments = (
 ): DocumentSearchResult => {
   const parsedKeywords = parseKeywords(keywords);
 
-  const hits = documents.flatMap((document) =>
-    document.paragraphs.flatMap((paragraph) => {
-      const normalizedParagraph = normalizeForSearch(paragraph.text);
+  const hits = documents.flatMap((document) => {
+    const normalizedParagraphs = document.paragraphs.map((paragraph) =>
+      normalizeForSearch(paragraph.text)
+    );
+    return document.paragraphs.flatMap((paragraph, position) => {
+      const normalizedParagraph = normalizedParagraphs[position];
+      const normalizedNext = normalizedParagraphs[position + 1] ?? "";
+      // 段落の境界（PDF の行の折り返し・長い行を分けた箇所）をまたぐキーワードも見つけるため、
+      // 次の段落の先頭を「キーワードの長さ - 1」文字だけつないで探す。
+      // つなぐ部分はキーワードより短いので、見つかった一致は必ずこの段落の中で始まっている
       const matched = parsedKeywords.filter((keyword) =>
-        normalizedParagraph.includes(keyword.normalized)
+        (
+          normalizedParagraph +
+          normalizedNext.slice(0, keyword.normalized.length - 1)
+        ).includes(keyword.normalized)
       );
       if (matched.length === 0) {
         return [];
@@ -322,8 +333,8 @@ export const searchDocuments = (
           excerpt,
         },
       ];
-    })
-  );
+    });
+  });
 
   // Array.prototype.sort は安定なので、同数のときは資料の順・段落の順が保たれる
   const ranked = [...hits].sort(
