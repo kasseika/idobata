@@ -295,6 +295,61 @@ describe("linkItemToQuestions の更新通知", () => {
       problem
     );
   });
+
+  test("テーマに論点が1件もなくても、更新した課題を通知すること（issue #284）", async () => {
+    // 前提: 論点がまだ作られていないテーマで、チャットから既存の課題の文を更新した
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    const problem = {
+      _id: "課題ID003",
+      statement: "バスの本数が少なく、通院に困っています。",
+      themeId,
+      sourceType: "chat",
+      sourceOriginId: threadId,
+    };
+    (Problem.findById as ReturnType<typeof vi.fn>).mockResolvedValue(problem);
+
+    await linkItemToQuestions("課題ID003", "problem");
+
+    // 検証: 結び付ける論点が無いので LLM は呼ばないが、画面への通知は送る
+    expect(callLLM).not.toHaveBeenCalled();
+    expect(emitExtractionUpdate).toHaveBeenCalledWith(
+      themeId,
+      threadId,
+      "problem",
+      problem
+    );
+  });
+
+  test("論点がすべて取り下げ済みでも、更新した解決策を通知すること（issue #284）", async () => {
+    // 前提: テーマの論点は1件だけで、それは取り下げ済み
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: "質問ID002",
+        questionText: "地域の移動手段をどう確保するか？",
+        themeId,
+        status: "withdrawn",
+      },
+    ]);
+    const solution = {
+      _id: "解決策ID001",
+      statement: "乗り合いタクシーを週3回運行するとよいと思います。",
+      themeId,
+      sourceType: "chat",
+      sourceOriginId: threadId,
+    };
+    (Solution.findById as ReturnType<typeof vi.fn>).mockResolvedValue(solution);
+
+    await linkItemToQuestions("解決策ID001", "solution");
+
+    // 検証: 取り下げた論点には結び付けないが、画面への通知は送る
+    expect(callLLM).not.toHaveBeenCalled();
+    expect(emitExtractionUpdate).toHaveBeenCalledWith(
+      themeId,
+      threadId,
+      "solution",
+      solution
+    );
+  });
 });
 
 describe("linkItemToQuestions の紐付けの保存（issue #263）", () => {
