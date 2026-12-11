@@ -7,7 +7,7 @@ import {
 } from "react";
 import type { OpinionOrigin, OpinionReaction } from "../../lib/opinionReaction";
 import { apiClient } from "../../services/api/apiClient";
-import { MessageType } from "../../types";
+import { MessageType, type WithdrawnQuestion } from "../../types";
 import { userIdManager } from "../../utils/userIdManager";
 import { FloatingChat, type FloatingChatRef } from "../chat";
 import BreadcrumbView from "../common/BreadcrumbView";
@@ -23,6 +23,7 @@ import OtherOpinionsSection, {
 import ReferenceDocumentsProvider from "./ReferenceDocumentsProvider";
 import ReferenceDocumentsSection from "./ReferenceDocumentsSection";
 import ThemeCard from "./ThemeCard";
+import WithdrawnQuestionsSection from "./WithdrawnQuestionsSection";
 
 interface ThemeDetailTemplateProps {
   theme: {
@@ -57,6 +58,8 @@ interface ThemeDetailTemplateProps {
     text: string;
     isMine?: boolean;
   }[];
+  /** 管理者が取り下げた重要論点（issue #272）。0件のときはセクションを表示しない */
+  withdrawnQuestions?: WithdrawnQuestion[];
   disabled?: boolean;
   showClosedBanner?: boolean;
   onSendMessage?: (message: string) => void;
@@ -76,6 +79,7 @@ const ThemeDetailTemplate = forwardRef<
       theme,
       hiddenQuestionCount = 0,
       otherOpinionGroups = [],
+      withdrawnQuestions = [],
       keyQuestions,
       issues,
       solutions,
@@ -236,6 +240,11 @@ const ThemeDetailTemplate = forwardRef<
               ))}
             </div>
           </div>
+
+          <WithdrawnQuestionsSection
+            themeId={theme._id}
+            questions={withdrawnQuestions}
+          />
 
           <OtherOpinionsSection
             groups={otherOpinionGroups}

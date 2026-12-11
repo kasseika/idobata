@@ -12,6 +12,7 @@ import type {
   Question,
   Solution,
   Theme,
+  WithdrawnQuestion,
 } from "../types";
 import { userIdManager } from "../utils/userIdManager";
 
@@ -29,6 +30,11 @@ export interface ThemeDetailResponse {
   hiddenQuestionCount?: number;
   /** 最新の「その他の意見」。まだ生成されていなければ null（issue #147） */
   otherOpinions: OtherOpinions | null;
+  /**
+   * 管理者が取り下げた重要論点（issue #272）。テーマが見せない設定なら空配列。
+   * 注意: この項目より前のバックエンドは返さない
+   */
+  withdrawnQuestions?: WithdrawnQuestion[];
 }
 
 export function useThemeDetail(themeId: string) {

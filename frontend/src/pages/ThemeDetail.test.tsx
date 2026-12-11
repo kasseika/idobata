@@ -7,6 +7,7 @@
  *       - Socket.IO で届いた新しい抽出は、スレッドのルーム（room: "thread"）から届いたものだけを自分の意見とする
  *         （スレッドのルームは、スレッドの持ち主だけが購読できるため）
  *       - 「その他の意見」の要約を、グループの ID とともに表示部品へ渡す（要約を起点に対話を始めるため）
+ *       - 管理者が取り下げた論点（issue #272）を、表示部品へそのまま渡す
  * 前提: テーマの取得・認証・チャットの管理・Socket.IO はモックする。
  *       表示部品は、受け取った課題・解決策を記録するだけの部品に置き換える。
  */
@@ -23,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   renderedIssues: [] as Opinion[],
   /** 表示部品が最後に受け取った「その他の意見」のグループ */
   renderedOtherOpinionGroups: [] as unknown[],
+  /** 表示部品が最後に受け取った、取り下げた論点 */
+  renderedWithdrawnQuestions: [] as unknown[],
   themeDetailResult: {
     themeDetail: {
       theme: { _id: "650000000000000000000001", title: "お菓子の好み" },
@@ -41,6 +44,17 @@ const mocks = vi.hoisted(() => ({
         },
       ],
       solutions: [],
+      withdrawnQuestions: [
+        {
+          _id: "650000000000000000000104",
+          tagLine: "チョコレートの値上げ",
+          questionText: "チョコレートの値上げを受け入れるべきだろうか？",
+          withdrawal: {
+            reason: "ほかの論点と内容が重なっているため",
+            withdrawnAt: "2026-12-01T01:00:00.000Z",
+          },
+        },
+      ],
       otherOpinions: {
         createdAt: "2026-11-10T00:00:00.000Z",
         groups: [
@@ -79,9 +93,14 @@ vi.mock("../services/socket/socketClient", () => ({
   },
 }));
 vi.mock("../components/theme/ThemeDetailTemplate", () => ({
-  default: (props: { issues: Opinion[]; otherOpinionGroups?: unknown[] }) => {
+  default: (props: {
+    issues: Opinion[];
+    otherOpinionGroups?: unknown[];
+    withdrawnQuestions?: unknown[];
+  }) => {
     mocks.renderedIssues = props.issues;
     mocks.renderedOtherOpinionGroups = props.otherOpinionGroups ?? [];
+    mocks.renderedWithdrawnQuestions = props.withdrawnQuestions ?? [];
     return null;
   },
 }));
@@ -177,6 +196,20 @@ describe("ThemeDetail の寄せられた意見", () => {
       {
         id: "650000000000000000000311",
         summary: "在宅勤務の日は成果を伝えにくいという意見があります。",
+      },
+    ]);
+  });
+
+  it("管理者が取り下げた論点（issue #272）を、表示部品へそのまま渡すこと", () => {
+    expect(mocks.renderedWithdrawnQuestions).toEqual([
+      {
+        _id: "650000000000000000000104",
+        tagLine: "チョコレートの値上げ",
+        questionText: "チョコレートの値上げを受け入れるべきだろうか？",
+        withdrawal: {
+          reason: "ほかの論点と内容が重なっているため",
+          withdrawnAt: "2026-12-01T01:00:00.000Z",
+        },
       },
     ]);
   });
