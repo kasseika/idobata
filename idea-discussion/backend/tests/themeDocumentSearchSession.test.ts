@@ -147,6 +147,11 @@ describe("ツールの実行", () => {
       { documentNumber: 1, fromParagraph: 7 },
     ],
     [
+      "整数でない段落番号を指定した",
+      "read_reference_document",
+      { documentNumber: 1, fromParagraph: 1.5 },
+    ],
+    [
       "知らないツールを呼んだ",
       "delete_reference_document",
       { documentNumber: 1 },
