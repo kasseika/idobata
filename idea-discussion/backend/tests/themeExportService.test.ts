@@ -794,6 +794,7 @@ describe("buildExportData: テーマの参考資料（issue #200）", () => {
           topics: ["在宅勤務の日数"],
         },
         sourceGuideStatus: "ready",
+        textRevision: 3,
         createdBy: makeId(500),
         createdAt: new Date("2026-12-01T09:00:00.000Z"),
         updatedAt: new Date("2026-12-02T09:00:00.000Z"),
@@ -818,6 +819,9 @@ describe("buildExportData: テーマの参考資料（issue #200）", () => {
     // 検証
     expect(result._unsafeUnwrap().themeDocuments).toEqual([
       {
+        // 引用（issue #273）から資料を指すための ID と、引用した本文の版
+        _exportId: "td_001",
+        textRevision: 3,
         fileName: "就業規則.md",
         fileType: "md",
         text: "在宅勤務は週2日まで認められています。",
@@ -829,12 +833,99 @@ describe("buildExportData: テーマの参考資料（issue #200）", () => {
         updatedAt: "2026-12-02T09:00:00.000Z",
       },
       {
+        _exportId: "td_002",
+        // 本文の版の項目がない以前の資料は 0 として書き出す
+        textRevision: 0,
         fileName: "昨年度の経緯.pdf",
         fileType: "pdf",
         text: "昨年度は予算の都合で見送られました。",
         sourceGuide: null,
         createdAt: "2026-12-01T10:00:00.000Z",
         updatedAt: "2026-12-01T10:00:00.000Z",
+      },
+    ]);
+  });
+});
+
+describe("buildExportData: AI の発言の引用（issue #273）", () => {
+  test("引用が指す資料を参考資料の _exportId に置き換え、削除済みの資料を指す引用は書き出さない", async () => {
+    // 準備: AI が制度要領の段落12を引用して答えた。もう1つの引用は、その後に削除した資料を指す
+    const documentObjectId = makeId(400);
+    const deletedDocumentObjectId = makeId(499);
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockTheme()
+    );
+    mockAllEmpty();
+    (ThemeDocument.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => documentObjectId },
+        themeId: makeId(1),
+        fileName: "制度要領.pdf",
+        fileType: "pdf",
+        text: "支給の対象は市内在住の方です。",
+        sourceGuide: null,
+        sourceGuideStatus: "none",
+        textRevision: 2,
+        createdAt: new Date("2026-12-01T09:00:00.000Z"),
+        updatedAt: new Date("2026-12-01T09:00:00.000Z"),
+      },
+    ]);
+    (ChatThread.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => makeId(100) },
+        userId: "uuid-子育て中の山田さんの端末",
+        messages: [
+          {
+            role: "user",
+            content: "支援金は誰がもらえますか",
+            timestamp: new Date("2026-12-02T10:00:00.000Z"),
+          },
+          {
+            role: "assistant",
+            content:
+              "市内在住の方が対象です[資料1-段落12]。申請は郵送でもできます[資料2-段落3]。",
+            timestamp: new Date("2026-12-02T10:00:05.000Z"),
+            referenceCitations: [
+              {
+                label: "資料1-段落12",
+                documentId: { toString: () => documentObjectId },
+                fileName: "制度要領.pdf",
+                textRevision: 2,
+                paragraphIndex: 12,
+              },
+              {
+                label: "資料2-段落3",
+                documentId: { toString: () => deletedDocumentObjectId },
+                fileName: "削除した申請の手引き.pdf",
+                textRevision: 0,
+                paragraphIndex: 3,
+              },
+            ],
+          },
+        ],
+        extractedProblemIds: [],
+        extractedSolutionIds: [],
+        sessionId: null,
+        questionId: null,
+        createdAt: new Date("2026-12-02T10:00:00.000Z"),
+        updatedAt: new Date("2026-12-02T10:00:05.000Z"),
+      },
+    ]);
+
+    // 実行
+    const result = await buildExportData(makeId(1));
+
+    // 検証: 残っている資料の引用だけを、_exportId で書き出す。引用のない発言には項目を付けない
+    const [userMessage, assistantMessage] =
+      result._unsafeUnwrap().chatThreads[0].messages;
+    expect(userMessage).not.toHaveProperty("referenceCitations");
+    expect(assistantMessage.referenceCitations).toEqual([
+      {
+        label: "資料1-段落12",
+        documentId: "td_001",
+        fileName: "制度要領.pdf",
+        textRevision: 2,
+        paragraphIndex: 12,
       },
     ]);
   });
