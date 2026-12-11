@@ -76,6 +76,8 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
 
   useEffect(() => {
     currentThemeIdRef.current = themeId;
+    // 前のテーマの論点を、切り替え後のテーマで削除できる状態を残さない
+    setDeleteState(null);
     fetchQuestions(themeId);
     return () => {
       // 前のテーマの再読み込みが、切り替え後に走らないようにする
@@ -255,6 +257,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
    * 確認ダイアログで確認した論点を削除し、一覧を読み直す（issue #272）
    *
    * 注意: 失敗したときはダイアログを開いたままエラーを表示し、再実行できるようにする。
+   *       テーマを切り替えるとダイアログは閉じ、前のテーマの削除の応答は無視する。
    */
   const handleDeleteQuestion = async () => {
     if (deleteState === null) return;
@@ -264,6 +267,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
       themeId,
       deleteState.question._id
     );
+    // 応答を待つ間に別のテーマへ切り替わった場合は、切り替え後の画面に結果を出さず、前のテーマも読み直さない
+    if (currentThemeIdRef.current !== themeId) {
+      return;
+    }
     if (result.isErr()) {
       console.error(
         "Failed to delete question %s:",

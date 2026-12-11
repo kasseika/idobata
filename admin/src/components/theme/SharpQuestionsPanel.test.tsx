@@ -336,6 +336,77 @@ describe("SharpQuestionsPanel のテーマの切り替え", () => {
     expect(screen.getByText("社員食堂")).toBeInTheDocument();
     unmount();
   });
+
+  test("削除の確認ダイアログを開いたまま別のテーマに切り替えると、ダイアログを閉じる", async () => {
+    // 前提: 働き方のテーマで、在宅と出社の論点の削除の確認ダイアログを開く
+    vi.mocked(apiClient.getQuestionsByTheme).mockImplementation(
+      async (themeId) =>
+        ok(themeId === benefitsThemeId ? [lunchQuestion] : [workStyleQuestion])
+    );
+    const user = userEvent.setup();
+    const { rerender } = renderPanel();
+    const row = await findQuestionRow("在宅と出社の両立");
+    await user.click(
+      within(row).getByRole("button", {
+        name: "「在宅と出社の両立」を削除する",
+      })
+    );
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    rerender(
+      <MemoryRouter>
+        <SharpQuestionsPanel themeId={benefitsThemeId} themeStatus="active" />
+      </MemoryRouter>
+    );
+
+    // 検証: 前のテーマの論点を、切り替え後のテーマで削除できる状態を残さない
+    await screen.findByText("社員食堂");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("削除の応答が別のテーマに切り替えた後に届いても、前のテーマを読み直さない", async () => {
+    // 前提: 働き方のテーマで削除を確認する。削除の応答は、別のテーマに切り替えた後に届く
+    vi.mocked(apiClient.getQuestionsByTheme).mockImplementation(
+      async (themeId) =>
+        ok(themeId === benefitsThemeId ? [lunchQuestion] : [workStyleQuestion])
+    );
+    let resolveDeletion: () => void = () => {};
+    vi.mocked(apiClient.deleteQuestion).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDeletion = () =>
+            resolve(ok({ message: "Question deleted successfully" }));
+        })
+    );
+    const countWorkStyleFetches = () =>
+      vi
+        .mocked(apiClient.getQuestionsByTheme)
+        .mock.calls.filter(([themeId]) => themeId === theme._id).length;
+    const user = userEvent.setup();
+    const { rerender } = renderPanel();
+    const row = await findQuestionRow("在宅と出社の両立");
+    await user.click(
+      within(row).getByRole("button", {
+        name: "「在宅と出社の両立」を削除する",
+      })
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "削除する" }));
+
+    rerender(
+      <MemoryRouter>
+        <SharpQuestionsPanel themeId={benefitsThemeId} themeStatus="active" />
+      </MemoryRouter>
+    );
+    await screen.findByText("社員食堂");
+    await act(async () => {
+      resolveDeletion();
+    });
+
+    // 検証: 前のテーマの一覧を読み直さず、切り替え後のテーマの一覧が残る
+    expect(countWorkStyleFetches()).toBe(1);
+    expect(screen.getByText("社員食堂")).toBeInTheDocument();
+  });
 });
 
 describe("SharpQuestionsPanel の論点の削除", () => {
