@@ -69,6 +69,23 @@ interface ExportOpinionOriginRef {
   id: string;
 }
 
+/**
+ * エクスポートされた、AI の発言の引用（issue #273）
+ *
+ * 注意: documentId は参考資料（themeDocuments）の _exportId。削除済みの資料を指す引用は書き出さない。
+ */
+export interface ExportReferenceCitation {
+  /** 発言の中のラベル（例: [資料1-段落12]） */
+  label: string;
+  /** 参考資料の _exportId */
+  documentId: string;
+  fileName: string;
+  /** 引用した時点の本文の版 */
+  textRevision: number;
+  /** 引用した段落の番号（0 から数える） */
+  paragraphIndex: number;
+}
+
 /** エクスポートされたチャットメッセージ */
 export interface ExportChatMessage {
   role: "user" | "assistant";
@@ -76,6 +93,8 @@ export interface ExportChatMessage {
   timestamp: string;
   /** 他の人の意見を起点に始めた発言の場合だけ持つ（issue #177） */
   origin?: ExportOpinionOriginRef & { reaction: OpinionReaction };
+  /** 参考資料を検索して答えた AI の発言の場合だけ持つ（issue #273） */
+  referenceCitations?: ExportReferenceCitation[];
 }
 
 /** エクスポートされたチャットスレッド */
@@ -346,10 +365,14 @@ export interface ExportOtherOpinions {
 /**
  * テーマの参考資料（issue #200）
  *
- * 注意: 参考資料はどのデータからも参照されないため、_exportId を持たない。
+ * 注意: _exportId は、AI の発言の引用（issue #273）から資料を指すために使う。
+ *       この項目を加える前に書き出したファイルには _exportId と textRevision が無いため、任意項目とする。
  *       作成者（管理者のID）は、インポート先の環境では意味を持たないため含めない
  */
 export interface ExportThemeDocument {
+  _exportId?: string;
+  /** 本文の版。引用が、取り込んだ本文と同じ版を指しているかを見分けるために引き継ぐ */
+  textRevision?: number;
   fileName: string;
   fileType: ThemeDocumentFileType;
   text: string;
@@ -412,6 +435,10 @@ export class ExportValidationError extends Error {
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
 
+/** 値が0以上の整数かを判定する（段落番号・本文の版の検証に使う。issue #273） */
+const isNonNegativeInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+
 /** 値が日時として読める文字列かを判定する（インポート時に new Date で Date に戻すため） */
 const isDateString = (value: unknown): value is string =>
   typeof value === "string" && !Number.isNaN(Date.parse(value));
@@ -431,6 +458,8 @@ const parseExportThemeDocuments = (
   }
 
   const documents: ExportThemeDocument[] = [];
+  // 引用が指す資料を一意に決められるよう、_exportId の重なりを検出する
+  const exportIds = new Set<string>();
   for (const [index, item] of value.entries()) {
     const label = `themeDocuments[${index}]`;
     if (typeof item !== "object" || item === null) {
@@ -438,8 +467,30 @@ const parseExportThemeDocuments = (
         new ExportValidationError(`${label} がオブジェクトではありません`)
       );
     }
-    const { fileName, fileType, text, sourceGuide, createdAt, updatedAt } =
-      item as Record<string, unknown>;
+    const {
+      _exportId,
+      textRevision,
+      fileName,
+      fileType,
+      text,
+      sourceGuide,
+      createdAt,
+      updatedAt,
+    } = item as Record<string, unknown>;
+    // _exportId と textRevision は、引用（issue #273）を加える前に書き出したファイルには無い
+    if (_exportId !== undefined && !isNonEmptyString(_exportId)) {
+      return err(new ExportValidationError(`${label}._exportId が不正です`));
+    }
+    if (_exportId !== undefined && exportIds.has(_exportId)) {
+      return err(
+        new ExportValidationError(
+          `${label}._exportId "${_exportId}" が重複しています`
+        )
+      );
+    }
+    if (textRevision !== undefined && !isNonNegativeInteger(textRevision)) {
+      return err(new ExportValidationError(`${label}.textRevision が不正です`));
+    }
     if (!isNonEmptyString(fileName)) {
       return err(new ExportValidationError(`${label}.fileName が不正です`));
     }
@@ -465,7 +516,12 @@ const parseExportThemeDocuments = (
     ) {
       return err(new ExportValidationError(`${label}.sourceGuide が不正です`));
     }
+    if (_exportId !== undefined) {
+      exportIds.add(_exportId);
+    }
     documents.push({
+      ...(_exportId !== undefined ? { _exportId } : {}),
+      ...(textRevision !== undefined ? { textRevision } : {}),
       fileName,
       fileType,
       text,
@@ -707,6 +763,7 @@ function findInvalidQuestionStatus(
  *   - reportExample.questionId -> sharpQuestions
  *   - like.targetId -> sharpQuestions | problems | solutions
  *   - otherOpinions[].groups[].problemIds -> problems
+ *   - chatThread.messages[].referenceCitations[].documentId -> themeDocuments（issue #273）
  */
 function validateReferences(
   data: ThemeExportData
@@ -721,6 +778,11 @@ function validateReferences(
   const sourceOriginIds = new Set([...chatThreadIds, ...importedItemIds]);
   const otherOpinionGroupIds = new Set(
     data.otherOpinions.flatMap((oo) => oo.groups.map((g) => g._exportId))
+  );
+  const themeDocumentIds = new Set(
+    data.themeDocuments.flatMap((doc) =>
+      doc._exportId === undefined ? [] : [doc._exportId]
+    )
   );
 
   /** 指定された _exportId が指定のセットに存在するか検証するヘルパー */
@@ -766,6 +828,42 @@ function validateReferences(
     }
   }
 
+  /**
+   * AI の発言の引用（issue #273）の形と、引用が指す参考資料を検証するヘルパー
+   * 引用はそのまま DB に入り参加者の画面に出るため、形も外部入力として確かめる
+   */
+  function checkReferenceCitations(
+    citations: unknown,
+    context: string
+  ): Result<void, ExportValidationError> {
+    if (!Array.isArray(citations)) {
+      return err(new ExportValidationError(`${context} が配列ではありません`));
+    }
+    for (const citation of citations) {
+      if (typeof citation !== "object" || citation === null) {
+        return err(
+          new ExportValidationError(`${context} に不正な引用があります`)
+        );
+      }
+      const { label, documentId, fileName, textRevision, paragraphIndex } =
+        citation as Record<string, unknown>;
+      if (
+        !isNonEmptyString(label) ||
+        !isNonEmptyString(documentId) ||
+        !isNonEmptyString(fileName) ||
+        !isNonNegativeInteger(textRevision) ||
+        !isNonNegativeInteger(paragraphIndex)
+      ) {
+        return err(
+          new ExportValidationError(`${context} に不正な引用があります`)
+        );
+      }
+      const r = checkRef(documentId, themeDocumentIds, context);
+      if (r.isErr()) return r;
+    }
+    return ok(undefined);
+  }
+
   // chatThread の参照チェック
   for (const ct of data.chatThreads) {
     for (const pid of ct.extractedProblemIds) {
@@ -797,6 +895,13 @@ function validateReferences(
         const r = checkOriginRef(
           m.origin,
           `chatThread(${ct._exportId}).messages[].origin`
+        );
+        if (r.isErr()) return r;
+      }
+      if (m.referenceCitations !== undefined) {
+        const r = checkReferenceCitations(
+          m.referenceCitations,
+          `chatThread(${ct._exportId}).messages[].referenceCitations`
         );
         if (r.isErr()) return r;
       }

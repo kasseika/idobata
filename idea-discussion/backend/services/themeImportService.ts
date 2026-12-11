@@ -151,6 +151,13 @@ export async function importThemeData(
   for (const ct of exportData.chatThreads) {
     idMap.set(ct._exportId, new Types.ObjectId());
   }
+  // 参考資料は、AI の発言の引用（issue #273）から _exportId で参照される。
+  // _exportId のない以前のファイルの資料は、どこからも参照されないため挿入時に ID を振る
+  for (const doc of exportData.themeDocuments) {
+    if (doc._exportId !== undefined) {
+      idMap.set(doc._exportId, new Types.ObjectId());
+    }
+  }
   for (const ii of exportData.importedItems) {
     idMap.set(ii._exportId, new Types.ObjectId());
   }
@@ -278,6 +285,21 @@ export async function importThemeData(
                     ),
                     reaction: m.origin.reaction,
                   },
+                }
+              : {}),
+            // 引用（issue #273）が指す資料の _exportId を、取り込んだ資料の新しい ID に置き換える
+            ...(m.referenceCitations
+              ? {
+                  referenceCitations: m.referenceCitations.map((citation) => ({
+                    label: citation.label,
+                    documentId: resolveIdStrict(
+                      citation.documentId,
+                      `chatThread(${ct._exportId}).messages[].referenceCitations`
+                    ),
+                    fileName: citation.fileName,
+                    textRevision: citation.textRevision,
+                    paragraphIndex: citation.paragraphIndex,
+                  })),
                 }
               : {}),
           })),
@@ -595,10 +617,16 @@ export async function importThemeData(
       );
     }
 
-    // テーマの参考資料（issue #200）の挿入。どのデータからも参照されないため、ID は新しく振る
+    // テーマの参考資料（issue #200）の挿入。引用（issue #273）から参照される資料は、事前に振った ID を使う。
+    // 本文の版は引き継ぐ（引用した段落番号が、取り込んだ本文と同じ版を指していると分かるようにするため）
     if (exportData.themeDocuments.length > 0) {
       await ThemeDocument.insertMany(
         exportData.themeDocuments.map((doc) => ({
+          _id:
+            doc._exportId !== undefined
+              ? resolveIdStrict(doc._exportId, "themeDocument._id")
+              : new Types.ObjectId(),
+          textRevision: doc.textRevision ?? 0,
           themeId: newThemeId,
           fileName: doc.fileName,
           fileType: doc.fileType,

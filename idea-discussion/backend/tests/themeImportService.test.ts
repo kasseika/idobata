@@ -888,3 +888,114 @@ describe("importThemeData: 取り下げ（issue #272）", () => {
     expect(createdTheme.showWithdrawnQuestions).toBe(true);
   });
 });
+
+describe("importThemeData: AI の発言の引用（issue #273）", () => {
+  test("引用が指す資料を、取り込んだ参考資料の新しい ID に付け替え、資料の本文の版を引き継ぐ", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "子育て支援金のテーマ" },
+    ]);
+    mockAllInsertMany();
+    const exportData: ThemeExportData = {
+      ...createMinimalExportData(),
+      themeDocuments: [
+        {
+          _exportId: "td_001",
+          textRevision: 2,
+          fileName: "制度要領.pdf",
+          fileType: "pdf",
+          text: "支給の対象は市内在住の方です。",
+          sourceGuide: null,
+          createdAt: "2026-12-01T09:00:00.000Z",
+          updatedAt: "2026-12-01T09:00:00.000Z",
+        },
+      ],
+      chatThreads: [
+        {
+          _exportId: "ct_001",
+          _originalId: "507f1f77bcf86cd799439011",
+          userId: "uuid-子育て中の山田さんの端末",
+          messages: [
+            {
+              role: "user",
+              content: "支援金は誰がもらえますか",
+              timestamp: "2026-12-02T10:00:00.000Z",
+            },
+            {
+              role: "assistant",
+              content: "市内在住の方が対象です[資料1-段落12]。",
+              timestamp: "2026-12-02T10:00:05.000Z",
+              referenceCitations: [
+                {
+                  label: "資料1-段落12",
+                  documentId: "td_001",
+                  fileName: "制度要領.pdf",
+                  textRevision: 2,
+                  paragraphIndex: 12,
+                },
+              ],
+            },
+          ],
+          extractedProblemIds: [],
+          extractedSolutionIds: [],
+          sessionId: null,
+          questionId: null,
+          createdAt: "2026-12-02T10:00:00.000Z",
+          updatedAt: "2026-12-02T10:00:05.000Z",
+        },
+      ],
+    };
+
+    const result = await importThemeData(exportData);
+
+    expect(result.isOk()).toBe(true);
+    const [insertedDocument] = (
+      ThemeDocument.insertMany as ReturnType<typeof vi.fn>
+    ).mock.calls[0][0];
+    // 引用した版のまま取り込む（取り込んだ本文と引用の段落番号が食い違わないため）
+    expect(insertedDocument.textRevision).toBe(2);
+    const [insertedThread] = (ChatThread.insertMany as ReturnType<typeof vi.fn>)
+      .mock.calls[0][0];
+    const [userMessage, assistantMessage] = insertedThread.messages;
+    expect(userMessage).not.toHaveProperty("referenceCitations");
+    expect(assistantMessage.referenceCitations).toEqual([
+      {
+        label: "資料1-段落12",
+        documentId: insertedDocument._id,
+        fileName: "制度要領.pdf",
+        textRevision: 2,
+        paragraphIndex: 12,
+      },
+    ]);
+    expect(insertedDocument._id).toBeInstanceOf(Types.ObjectId);
+  });
+
+  test("_exportId と本文の版がない以前のファイルの資料は、新しい ID と版 0 で取り込む", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "子育て支援金のテーマ" },
+    ]);
+    mockAllInsertMany();
+    const exportData: ThemeExportData = {
+      ...createMinimalExportData(),
+      themeDocuments: [
+        {
+          fileName: "制度要領.pdf",
+          fileType: "pdf",
+          text: "支給の対象は市内在住の方です。",
+          sourceGuide: null,
+          createdAt: "2026-12-01T09:00:00.000Z",
+          updatedAt: "2026-12-01T09:00:00.000Z",
+        },
+      ],
+    };
+
+    await importThemeData(exportData);
+
+    const [insertedDocument] = (
+      ThemeDocument.insertMany as ReturnType<typeof vi.fn>
+    ).mock.calls[0][0];
+    expect(insertedDocument._id).toBeInstanceOf(Types.ObjectId);
+    expect(insertedDocument.textRevision).toBe(0);
+  });
+});

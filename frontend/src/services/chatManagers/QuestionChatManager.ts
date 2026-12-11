@@ -3,7 +3,7 @@ import {
   type OpinionOrigin,
   formatOriginNotice,
 } from "../../lib/opinionReaction";
-import { apiClient } from "../../services/api/apiClient";
+import { type ChatSendResponse, apiClient } from "../../services/api/apiClient";
 import type { HttpResult } from "../../services/api/httpClient";
 import { socketClient } from "../../services/socket/socketClient";
 import type { NewExtractionEvent } from "../../services/socket/socketClient";
@@ -157,9 +157,7 @@ export class QuestionChatManager {
   /**
    * 送信結果を処理する。失敗ならエラーを表示し、成功なら threadId を保存して AI の応答を表示する
    */
-  private handleSendResult(
-    result: HttpResult<{ response: string; threadId: string }>
-  ): void {
+  private handleSendResult(result: HttpResult<ChatSendResponse>): void {
     // 応答が届く前に破棄された場合は、表示もスレッドの購読もしない
     if (this.isDisposed) return;
     if (!result.isOk()) {
@@ -172,14 +170,21 @@ export class QuestionChatManager {
       return;
     }
 
-    const { response, threadId } = result.value;
+    const { response, threadId, referenceCitations } = result.value;
 
     if (threadId && !this.threadId) {
       this.setThreadId(threadId);
     }
 
     if (response) {
-      const systemResponse = new SystemMessage(response);
+      // 資料を検索して答えた応答は、引用した箇所を開けるよう引用を付ける（issue #273）
+      const systemResponse = new SystemMessage(
+        response,
+        new Date(),
+        false,
+        undefined,
+        referenceCitations
+      );
       this.messages.push(systemResponse);
       this.onNewMessage?.(systemResponse);
     }
@@ -333,7 +338,7 @@ export class QuestionChatManager {
 
       this.showQuestionNotification();
 
-      for (const msg of messages as Array<{ role: string; content: string }>) {
+      for (const msg of messages) {
         const { role, content } = msg;
 
         if (role === "user") {
@@ -341,7 +346,14 @@ export class QuestionChatManager {
           this.messages.push(userMessage);
           this.onNewMessage?.(userMessage);
         } else if (role === "assistant") {
-          const systemMessage = new SystemMessage(content);
+          const systemMessage = new SystemMessage(
+            content,
+            new Date(),
+            false,
+            undefined,
+            // 資料を検索して答えた発言は、保存された引用を付ける（issue #273）
+            msg.referenceCitations
+          );
           this.messages.push(systemMessage);
           this.onNewMessage?.(systemMessage);
         }

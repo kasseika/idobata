@@ -259,6 +259,19 @@ describe("資料の合計がちょうど全文方式の上限のテーマ", () =
     expect(messages[1].content).toContain(exactlyLimitText);
     expect(callLLMWithTools).not.toHaveBeenCalled();
   });
+
+  test("全文方式の応答には、引用の項目を付けない（段落を指す引用を作らないため）", async () => {
+    mockTheme(null);
+    storedDocuments.push({
+      themeId: ids.themeId,
+      fileName: "制度要領.txt",
+      text: "在宅勤務は週2日までです。",
+    });
+
+    const body = await postMessage();
+
+    expect(body).not.toHaveProperty("referenceCitations");
+  });
 });
 
 describe("資料の合計が全文方式の上限を超えるテーマ（検索方式、issue #273）", () => {
@@ -333,6 +346,29 @@ describe("資料の合計が全文方式の上限を超えるテーマ（検索�
     const aiMessage = threadMessages.at(-1);
     expect(aiMessage?.role).toBe("assistant");
     expect(aiMessage?.referenceCitations).toEqual([
+      {
+        label: "資料1-段落1",
+        documentId: RULEBOOK_ID,
+        fileName: "在宅勤務制度要領.pdf",
+        textRevision: 2,
+        paragraphIndex: 1,
+      },
+    ]);
+  });
+
+  test("画面への応答にも引用を含め、参加者が送信直後に引用した箇所を開けるようにする", async () => {
+    vi.mocked(callLLMWithTools).mockImplementationOnce(
+      async (_messages, _model, options) => {
+        await options.executeTool("search_reference_documents", {
+          keywords: ["在宅勤務"],
+        });
+        return "在宅勤務は週2日までとされています[資料1-段落1]。";
+      }
+    );
+
+    const body = await postMessage();
+
+    expect(body.referenceCitations).toEqual([
       {
         label: "資料1-段落1",
         documentId: RULEBOOK_ID,

@@ -745,6 +745,10 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     const responsePayload: Record<string, unknown> = {
       response: finalizedAnswer.content,
       threadId: chatThread._id,
+      // 検索方式の応答だけ、引用を返す（参加者が送信直後に引用した箇所を開けるようにするため。issue #273）
+      ...(finalizedAnswer.citations !== undefined && {
+        referenceCitations: finalizedAnswer.citations,
+      }),
     };
     if (req.body.userId !== userId) {
       responsePayload.userId = userId;

@@ -6,6 +6,7 @@
  * 仕様: - 一覧には本文を含めない（一覧を軽くするため）。本文は1件の取得で返す
  *       - ソースガイドは生成済み（ready）のときだけ返す。生成中・失敗のときは null
  *       - 返す項目は許可したものだけを詰め直す（作成者・生成の状態などの内部情報は返さない）
+ *       - 1件の取得では、AI の引用が指す段落を開けるよう、本文の版と段落の配列も返す（issue #273）
  * 注意: 参加者に見せていないテーマ（draft・archived）は、ルートの hideUnpublishedTheme が 404 にする。
  *       資料は参加者の意見ではないため、最小寄与人数 k による非表示は掛けない。
  */
@@ -14,6 +15,7 @@ import mongoose from "mongoose";
 import { countThemeDocumentChars } from "../constants/themeDocuments.js";
 import Theme from "../models/Theme.js";
 import ThemeDocument from "../models/ThemeDocument.js";
+import { splitIntoParagraphs } from "../services/themeDocumentSearch.js";
 import type {
   IThemeDocument,
   ThemeDocumentSourceGuide,
@@ -32,6 +34,10 @@ interface ReferenceDocumentSummary {
 /** 参加者向けの1件の取得で返す参考資料の形 */
 interface ReferenceDocumentDetail extends ReferenceDocumentSummary {
   text: string;
+  /** 本文の版。AI の引用が、今の本文と同じ版を指しているかを画面で見分けるために返す（issue #273） */
+  textRevision: number;
+  /** AI の引用（[資料N-段落M]）と同じ分け方の段落。画面は段落番号でこの配列を引く（issue #273） */
+  paragraphs: string[];
 }
 
 type PublicSource = Pick<
@@ -43,6 +49,7 @@ type PublicSource = Pick<
   | "sourceGuide"
   | "sourceGuideStatus"
   | "updatedAt"
+  | "textRevision"
 >;
 
 /** 参考資料を、参加者に返してよい項目だけの形にする（本文は含めない） */
@@ -123,6 +130,11 @@ export const getReferenceDocument = async (req: Request, res: Response) => {
     const detail: ReferenceDocumentDetail = {
       ...toSummary(doc),
       text: doc.text,
+      // 本文の版の項目がない以前の資料は 0 とみなす（モデルの既定値と同じ）
+      textRevision: doc.textRevision ?? 0,
+      paragraphs: splitIntoParagraphs(doc.text).map(
+        (paragraph) => paragraph.text
+      ),
     };
     return res.status(200).json(detail);
   } catch (error) {

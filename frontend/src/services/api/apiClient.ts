@@ -8,6 +8,7 @@ import type {
   PolicyDraft,
   Problem,
   Question,
+  ReferenceCitation,
   Solution,
   Theme,
   WithdrawnQuestion,
@@ -79,6 +80,28 @@ export interface DocumentChangeLog {
   changedAt: string;
 }
 
+/**
+ * チャットの送信（意見を起点にした開始を含む）の応答
+ *
+ * 注意: referenceCitations は、資料を検索して答えたときだけ含まれる（issue #273）
+ */
+export interface ChatSendResponse {
+  response: string;
+  threadId: string;
+  referenceCitations?: ReferenceCitation[];
+}
+
+/**
+ * 会話履歴の発言1件
+ *
+ * 注意: referenceCitations は、資料を検索して答えた AI の発言だけが持つ（issue #273）
+ */
+export interface ChatThreadMessage {
+  role: string;
+  content: string;
+  referenceCitations?: ReferenceCitation[];
+}
+
 /** 参考資料のソースガイド（資料の要約と主なトピック。issue #200） */
 export interface ReferenceDocumentSourceGuide {
   summary: string;
@@ -100,6 +123,10 @@ export interface ReferenceDocumentSummary {
 /** 参加者向けの参考資料1件（本文を含む） */
 export interface ReferenceDocumentDetail extends ReferenceDocumentSummary {
   text: string;
+  /** 本文の版。AI の引用が今の本文と同じ版を指しているかを見分けるために使う（issue #273） */
+  textRevision: number;
+  /** AI の引用（[資料N-段落M]）と同じ分け方の段落。段落番号でこの配列を引く（issue #273） */
+  paragraphs: string[];
 }
 
 // 透明性情報のレスポンス型
@@ -273,19 +300,16 @@ export class ApiClient {
     message: string,
     themeId: string,
     threadId?: string
-  ): Promise<
-    HttpResult<{ response: string; threadId: string; userId: string }>
-  > {
+  ): Promise<HttpResult<ChatSendResponse & { userId: string }>> {
     return this.withRetry(() =>
-      this.httpClient.post<{
-        response: string;
-        threadId: string;
-        userId: string;
-      }>(`/themes/${themeId}/chat/messages`, {
-        userId,
-        message,
-        threadId,
-      })
+      this.httpClient.post<ChatSendResponse & { userId: string }>(
+        `/themes/${themeId}/chat/messages`,
+        {
+          userId,
+          message,
+          threadId,
+        }
+      )
     );
   }
 
@@ -295,21 +319,18 @@ export class ApiClient {
     themeId: string,
     questionId: string,
     threadId?: string
-  ): Promise<
-    HttpResult<{ response: string; threadId: string; userId: string }>
-  > {
+  ): Promise<HttpResult<ChatSendResponse & { userId: string }>> {
     return this.withRetry(() =>
-      this.httpClient.post<{
-        response: string;
-        threadId: string;
-        userId: string;
-      }>(`/themes/${themeId}/chat/messages`, {
-        userId,
-        message,
-        threadId,
-        questionId, // Pass questionId as part of the request body
-        context: "question", // Add context to indicate this is a question-specific message
-      })
+      this.httpClient.post<ChatSendResponse & { userId: string }>(
+        `/themes/${themeId}/chat/messages`,
+        {
+          userId,
+          message,
+          threadId,
+          questionId, // Pass questionId as part of the request body
+          context: "question", // Add context to indicate this is a question-specific message
+        }
+      )
     );
   }
 
@@ -325,19 +346,16 @@ export class ApiClient {
     themeId: string,
     origin: OpinionOrigin,
     threadId?: string
-  ): Promise<
-    HttpResult<{ response: string; threadId: string; userId?: string }>
-  > {
+  ): Promise<HttpResult<ChatSendResponse & { userId?: string }>> {
     return this.withRetry(() =>
-      this.httpClient.post<{
-        response: string;
-        threadId: string;
-        userId?: string;
-      }>(`/themes/${themeId}/chat/messages`, {
-        userId,
-        threadId,
-        origin,
-      })
+      this.httpClient.post<ChatSendResponse & { userId?: string }>(
+        `/themes/${themeId}/chat/messages`,
+        {
+          userId,
+          threadId,
+          origin,
+        }
+      )
     );
   }
 
@@ -354,21 +372,18 @@ export class ApiClient {
     questionId: string,
     origin: OpinionOrigin,
     threadId?: string
-  ): Promise<
-    HttpResult<{ response: string; threadId: string; userId?: string }>
-  > {
+  ): Promise<HttpResult<ChatSendResponse & { userId?: string }>> {
     return this.withRetry(() =>
-      this.httpClient.post<{
-        response: string;
-        threadId: string;
-        userId?: string;
-      }>(`/themes/${themeId}/chat/messages`, {
-        userId,
-        threadId,
-        questionId,
-        context: "question",
-        origin,
-      })
+      this.httpClient.post<ChatSendResponse & { userId?: string }>(
+        `/themes/${themeId}/chat/messages`,
+        {
+          userId,
+          threadId,
+          questionId,
+          context: "question",
+          origin,
+        }
+      )
     );
   }
 
@@ -531,7 +546,7 @@ export class ApiClient {
     HttpResult<{
       threadId: string | null;
       themeId: string;
-      messages: unknown[];
+      messages: ChatThreadMessage[];
     }>
   > {
     const url = `/themes/${themeId}/chat/thread?userId=${encodeURIComponent(userId)}`;
@@ -541,7 +556,7 @@ export class ApiClient {
       this.httpClient.get<{
         threadId: string | null;
         themeId: string;
-        messages: unknown[];
+        messages: ChatThreadMessage[];
       }>(url)
     );
   }
@@ -602,7 +617,7 @@ export class ApiClient {
   ): Promise<
     HttpResult<{
       threadId: string | null;
-      messages: unknown[];
+      messages: ChatThreadMessage[];
       questionId: string;
       themeId: string;
     }>
@@ -612,7 +627,7 @@ export class ApiClient {
     return this.withRetry(() =>
       this.httpClient.get<{
         threadId: string | null;
-        messages: unknown[];
+        messages: ChatThreadMessage[];
         questionId: string;
         themeId: string;
       }>(url)

@@ -40,7 +40,10 @@ const documentsOf = (themeId: string) => [
     themeId,
     fileName: "就業規則.md",
     fileType: "md",
-    text: "在宅勤務は週2日まで認められています。",
+    // 2つの段落の間に空行がある本文（空行は段落として数えない）
+    text: "在宅勤務は週2日まで認められています。\n\n申請は前日までに行います。",
+    // 本文を3回編集した資料
+    textRevision: 3,
     sourceGuide: fixtures.readyGuide,
     sourceGuideStatus: "ready",
     createdBy: "650000000000000000000100",
@@ -199,7 +202,7 @@ describe("GET 一覧", () => {
         _id: readyDocumentId(themeId),
         fileName: "就業規則.md",
         fileType: "md",
-        charCount: 19,
+        charCount: 34,
         updatedAt: "2026-12-02T09:00:00.000Z",
         sourceGuide: fixtures.readyGuide,
       },
@@ -228,10 +231,16 @@ describe("GET 1件の取得", () => {
       _id: readyDocumentId(themeId),
       fileName: "就業規則.md",
       fileType: "md",
-      charCount: 19,
+      charCount: 34,
       updatedAt: "2026-12-02T09:00:00.000Z",
       sourceGuide: fixtures.readyGuide,
-      text: "在宅勤務は週2日まで認められています。",
+      text: "在宅勤務は週2日まで認められています。\n\n申請は前日までに行います。",
+      // AI の引用（[資料N-段落M]）が指す段落を参加者が開けるよう、本文の版と、AI と同じ分け方の段落を返す
+      textRevision: 3,
+      paragraphs: [
+        "在宅勤務は週2日まで認められています。",
+        "申請は前日までに行います。",
+      ],
     });
   });
 

@@ -908,3 +908,124 @@ describe("validateExportData: テーマの参考資料（issue #200）", () => {
     expect(result.isErr()).toBe(true);
   });
 });
+
+describe("validateExportData: AI の発言の引用（issue #273）", () => {
+  /** 制度要領（引用される参考資料） */
+  const guidelineDocument = {
+    _exportId: "td_001",
+    textRevision: 2,
+    fileName: "制度要領.pdf",
+    fileType: "pdf",
+    text: "支給の対象は市内在住の方です。",
+    sourceGuide: null,
+    createdAt: "2026-12-01T09:00:00.000Z",
+    updatedAt: "2026-12-01T09:00:00.000Z",
+  };
+
+  /** 制度要領の段落12を引用した AI の発言を含むデータを作る */
+  const createDataWithCitation = (
+    citationOverrides: Record<string, unknown>
+  ) => ({
+    ...createMinimalExportData(),
+    themeDocuments: [guidelineDocument],
+    chatThreads: [
+      {
+        _exportId: "ct_001",
+        _originalId: "507f1f77bcf86cd799439011",
+        userId: "uuid-子育て中の山田さんの端末",
+        messages: [
+          {
+            role: "assistant",
+            content: "市内在住の方が対象です[資料1-段落12]。",
+            timestamp: "2026-12-02T10:00:05.000Z",
+            referenceCitations: [
+              {
+                label: "資料1-段落12",
+                documentId: "td_001",
+                fileName: "制度要領.pdf",
+                textRevision: 2,
+                paragraphIndex: 12,
+                ...citationOverrides,
+              },
+            ],
+          },
+        ],
+        extractedProblemIds: [],
+        extractedSolutionIds: [],
+        sessionId: null,
+        questionId: null,
+        createdAt: "2026-12-02T10:00:00.000Z",
+        updatedAt: "2026-12-02T10:00:05.000Z",
+      },
+    ],
+  });
+
+  test("引用が書き出した参考資料を指していれば ok を返し、資料の _exportId と本文の版を保つ", () => {
+    const result = validateExportData(createDataWithCitation({}));
+
+    expect(result.isOk()).toBe(true);
+    expect(result._unsafeUnwrap().themeDocuments[0]).toMatchObject({
+      _exportId: "td_001",
+      textRevision: 2,
+    });
+    // 発言の引用も、取り込みに渡すデータに残す
+    expect(
+      result._unsafeUnwrap().chatThreads[0].messages[0].referenceCitations
+    ).toEqual([
+      {
+        label: "資料1-段落12",
+        documentId: "td_001",
+        fileName: "制度要領.pdf",
+        textRevision: 2,
+        paragraphIndex: 12,
+      },
+    ]);
+  });
+
+  test("引用が、ファイルにない参考資料を指していれば err を返す", () => {
+    const result = validateExportData(
+      createDataWithCitation({ documentId: "td_999" })
+    );
+
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error.message).toContain("td_999");
+    }
+  });
+
+  test.each([
+    ["段落番号が負の数", { paragraphIndex: -1 }],
+    ["段落番号が整数でない", { paragraphIndex: 1.5 }],
+    ["本文の版が文字列", { textRevision: "2" }],
+    ["ラベルが空", { label: "" }],
+    ["資料名がない", { fileName: undefined }],
+  ])("引用の形が不正（%s）なら err を返す", (_label, overrides) => {
+    const result = validateExportData(createDataWithCitation(overrides));
+
+    expect(result.isErr()).toBe(true);
+  });
+
+  test.each([
+    ["_exportId が文字列でない", { _exportId: 1 }],
+    ["本文の版が負の数", { textRevision: -1 }],
+  ])("参考資料の %s なら err を返す", (_label, overrides) => {
+    const data = {
+      ...createMinimalExportData(),
+      themeDocuments: [{ ...guidelineDocument, ...overrides }],
+    };
+
+    expect(validateExportData(data).isErr()).toBe(true);
+  });
+
+  test("参考資料の _exportId が重なっていれば err を返す（引用がどちらを指すか決まらないため）", () => {
+    const data = {
+      ...createMinimalExportData(),
+      themeDocuments: [
+        guidelineDocument,
+        { ...guidelineDocument, fileName: "申請の手引き.pdf" },
+      ],
+    };
+
+    expect(validateExportData(data).isErr()).toBe(true);
+  });
+});

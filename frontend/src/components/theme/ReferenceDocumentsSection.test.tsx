@@ -76,6 +76,14 @@ const flush = async () => {
 };
 
 /** 文字列を含むボタンを document.body から探す（資料の一覧のボタンを資料名で探すため） */
+/** 本文が1段落の資料の詳細（参加者向けの1件の取得の応答）を作る */
+const withFullText = <T extends object>(document: T, text: string) => ({
+  ...document,
+  text,
+  textRevision: 0,
+  paragraphs: [text],
+});
+
 const findButton = (text: string) =>
   Array.from(document.body.querySelectorAll("button")).find((button) =>
     button.textContent?.includes(text)
@@ -177,7 +185,7 @@ describe("ReferenceDocumentsSection", () => {
       ok({ documents: [workRules] })
     );
     mocks.getReferenceDocument.mockResolvedValue(
-      ok({ ...workRules, text: "在宅勤務は週2日まで認められています。" })
+      ok(withFullText(workRules, "在宅勤務は週2日まで認められています。"))
     );
     await renderSection();
     act(() => {
@@ -247,7 +255,7 @@ describe("ReferenceDocumentsSection", () => {
         err(new ApiError(ApiErrorType.NETWORK_ERROR, "Network error"))
       )
       .mockResolvedValueOnce(
-        ok({ ...workRules, text: "在宅勤務は週2日まで認められています。" })
+        ok(withFullText(workRules, "在宅勤務は週2日まで認められています。"))
       );
     await renderSection();
     act(() => {
@@ -285,7 +293,7 @@ describe("ReferenceDocumentsSection", () => {
         documentId === workRules._id
           ? slowWorkRules.promise
           : Promise.resolve(
-              ok({ ...history, text: "昨年度は予算の都合で見送られました。" })
+              ok(withFullText(history, "昨年度は予算の都合で見送られました。"))
             )
     );
     await renderSection();
@@ -303,7 +311,7 @@ describe("ReferenceDocumentsSection", () => {
     await flush();
 
     slowWorkRules.resolve(
-      ok({ text: "在宅勤務は週2日まで認められています。" })
+      ok(withFullText(workRules, "在宅勤務は週2日まで認められています。"))
     );
     await flush();
     act(() => {

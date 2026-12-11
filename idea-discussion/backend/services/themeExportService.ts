@@ -184,6 +184,8 @@ export async function buildExportData(
   assignExportIds(questionLinks, "ql");
   assignExportIds(reportExamples, "re");
   assignExportIds(otherOpinions, "oo");
+  // 参考資料は、AI の発言の引用（issue #273）から参照される
+  assignExportIds(themeDocuments, "td");
   // 「その他の意見」のグループは、全版を通した連番を割り当てる
   assignExportIds(
     otherOpinions.flatMap((oo) => oo.groups),
@@ -272,6 +274,28 @@ export async function buildExportData(
                   ),
                   reaction: m.origin.reaction,
                 },
+              }
+            : {}),
+          // 引用（issue #273）は、資料の ID を _exportId に置き換えて出力する。
+          // 削除済みの資料を指す引用は、取り込み先で開けないため書き出さない
+          ...(m.referenceCitations && m.referenceCitations.length > 0
+            ? {
+                referenceCitations: m.referenceCitations.flatMap((citation) => {
+                  const documentId = objectIdToExportId.get(
+                    String(citation.documentId)
+                  );
+                  return documentId === undefined
+                    ? []
+                    : [
+                        {
+                          label: citation.label,
+                          documentId,
+                          fileName: citation.fileName,
+                          textRevision: citation.textRevision,
+                          paragraphIndex: citation.paragraphIndex,
+                        },
+                      ];
+                }),
               }
             : {}),
         })),
@@ -582,9 +606,13 @@ export async function buildExportData(
       }
     );
 
-    // 参考資料（issue #200）。作成者（管理者のID）はインポート先で意味を持たないため含めない
+    // 参考資料（issue #200）。作成者（管理者のID）はインポート先で意味を持たないため含めない。
+    // 引用（issue #273）から指せるよう、_exportId と本文の版を含める
     const exportThemeDocuments: ExportThemeDocument[] = themeDocuments.map(
       (doc) => ({
+        _exportId: toRequiredExportId(doc._id, "themeDocument._id"),
+        // 本文の版の項目がない以前の資料は 0 とみなす
+        textRevision: doc.textRevision ?? 0,
         fileName: doc.fileName,
         fileType: doc.fileType,
         text: doc.text,
