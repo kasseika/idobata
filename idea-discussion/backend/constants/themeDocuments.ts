@@ -62,6 +62,24 @@ export const MAX_SEARCH_KEYWORD_CHARS = 50;
 export const DEFAULT_MAX_SEARCH_HITS = 8;
 
 /**
+ * 参考資料の全文をチャットに渡すテーマの、資料の合計文字数の上限（issue #273）
+ *
+ * 注意: これ以下のテーマは全文を毎ターン渡す（全文方式）。超えるテーマは、概要と目次だけを渡し、
+ *       本文は AI にツールで検索・読み取りさせる（検索方式）。
+ *       登録できる合計の上限（MAX_THEME_DOCUMENT_TOTAL_CHARS）とは別の値である
+ */
+export const FULL_TEXT_MAX_TOTAL_CHARS = 100_000;
+
+/** 検索方式で AI に渡す目次の、資料ごとの最大件数（issue #273） */
+export const MAX_TABLE_OF_CONTENTS_ENTRIES = 100;
+
+/** 検索方式で、AI が1回の読み取りで読める本文の最大文字数（issue #273） */
+export const MAX_READ_CHARS = 3000;
+
+/** 検索方式で、1ターンに AI がツールを使える往復の最大回数（issue #273） */
+export const MAX_REFERENCE_TOOL_ROUNDS = 2;
+
+/**
  * 型ガード: 値が対応している参考資料の形式かを判定する
  */
 export const isThemeDocumentFileType = (

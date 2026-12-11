@@ -5,11 +5,32 @@
  *       抽出された課題・解決策のIDを保持し、後続のパイプライン処理に使用する。
  * 注意: userId は必須フィールド。questionId は特定の重要論点に関連するスレッドの場合のみ設定される。
  *       参加者の発言の origin は、他の人の意見を起点に始めた発言の場合だけ設定される（issue #177）。
+ *       AI の発言の referenceCitations は、検索方式の参考資料を使ったターンだけ設定される（issue #273）。
  */
 
 import mongoose from "mongoose";
-import type { IChatMessage, IChatThread } from "../types/index.js";
+import type {
+  IChatMessage,
+  IChatMessageReferenceCitation,
+  IChatThread,
+} from "../types/index.js";
 import { chatMessageOriginSchema } from "./opinionOriginSchemas.js";
+
+/** AI の発言が根拠にした参考資料の段落（意味は types/index.ts の IChatMessageReferenceCitation を参照） */
+const referenceCitationSchema =
+  new mongoose.Schema<IChatMessageReferenceCitation>(
+    {
+      label: { type: String, required: true },
+      documentId: {
+        type: String,
+        required: true,
+      },
+      fileName: { type: String, required: true },
+      textRevision: { type: Number, required: true },
+      paragraphIndex: { type: Number, required: true },
+    },
+    { _id: false }
+  );
 
 const messageSchema = new mongoose.Schema<IChatMessage>(
   {
@@ -30,6 +51,12 @@ const messageSchema = new mongoose.Schema<IChatMessage>(
       // 他の人の意見を起点に始めた発言の場合だけ設定する（issue #177）
       type: chatMessageOriginSchema,
       required: false,
+    },
+    referenceCitations: {
+      // 検索方式の参考資料を使ったターンの、AI の発言の引用（issue #273）。
+      // それ以外の発言に空の配列を保存しないよう、既定値を持たせない
+      type: [referenceCitationSchema],
+      default: undefined,
     },
   },
   { _id: false }

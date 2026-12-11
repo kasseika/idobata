@@ -167,7 +167,7 @@ describe("buildTableOfContents（目次の作成）", () => {
 });
 
 describe("searchDocuments（キーワード検索）", () => {
-  it("キーワードを含む段落を、資料名・段落番号・前後の段落を含む抜粋つきで返す", () => {
+  it("キーワードを含む段落を、資料名・段落番号と、前後1段落ずつを含む抜粋（段落の配列）つきで返す", () => {
     const result = searchDocuments(buildDocuments(), ["試用期間"]);
 
     expect(result.totalHits).toBe(1);
@@ -178,10 +178,13 @@ describe("searchDocuments（キーワード検索）", () => {
         paragraphIndex: 4,
         matchedKeywords: ["試用期間"],
         excerpt: [
-          "第2条　職員は、子どもが3歳に達するまで育児休業を取得できる。",
-          "ただし、試用期間中の職員は対象外とする。",
-          "第3章　テレワーク",
-        ].join("\n"),
+          {
+            index: 3,
+            text: "第2条　職員は、子どもが3歳に達するまで育児休業を取得できる。",
+          },
+          { index: 4, text: "ただし、試用期間中の職員は対象外とする。" },
+          { index: 5, text: "第3章　テレワーク" },
+        ],
       },
     ]);
   });
@@ -289,13 +292,14 @@ describe("readDocumentParagraphs（段落の範囲の読み取り）", () => {
     expect(result).toEqual({
       documentId: "doc-rulebook",
       fileName: "子育て支援制度要領.pdf",
-      fromParagraphIndex: 2,
-      toParagraphIndex: 3,
       totalParagraphs: 7,
-      text: [
-        "第2章　育児休業",
-        "第2条　職員は、子どもが3歳に達するまで育児休業を取得できる。",
-      ].join("\n"),
+      paragraphs: [
+        { index: 2, text: "第2章　育児休業" },
+        {
+          index: 3,
+          text: "第2条　職員は、子どもが3歳に達するまで育児休業を取得できる。",
+        },
+      ],
     });
   });
 
@@ -304,7 +308,7 @@ describe("readDocumentParagraphs（段落の範囲の読み取り）", () => {
 
     const result = readDocumentParagraphs(rulebook, 3, 5);
 
-    expect(result.toParagraphIndex).toBe(3);
+    expect(result.paragraphs.map((paragraph) => paragraph.index)).toEqual([3]);
   });
 
   it("資料の末尾に達したら、そこまでを返す", () => {
@@ -312,7 +316,7 @@ describe("readDocumentParagraphs（段落の範囲の読み取り）", () => {
 
     const result = readDocumentParagraphs(rulebook, 6, 3000);
 
-    expect(result.toParagraphIndex).toBe(6);
+    expect(result.paragraphs.map((paragraph) => paragraph.index)).toEqual([6]);
   });
 
   it("段落番号が範囲外・整数でない場合は、エラーにする", () => {

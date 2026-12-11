@@ -13,6 +13,8 @@ import OpenAI from "openai";
 import type {
   ChatCompletionCreateParamsNonStreaming,
   ChatCompletionMessageParam,
+  ChatCompletionMessageToolCall,
+  ChatCompletionTool,
 } from "openai/resources/chat/completions.js";
 import { getOpenRouterApiKey } from "./apiKeyService.js";
 import {
@@ -181,6 +183,135 @@ async function callLLM(
   }
 }
 
+/** LLM に持たせるツール（関数）の定義（issue #273） */
+export interface LLMTool {
+  /** ツールの名前（英数字・アンダースコア・ハイフン） */
+  name: string;
+  /** AI がツールを使うかを判断するための説明 */
+  description: string;
+  /** 引数の JSON Schema */
+  parameters: Record<string, unknown>;
+}
+
+/** callLLMWithTools の指定 */
+export interface LLMToolCallOptions {
+  tools: LLMTool[];
+  /**
+   * ツールを実行し、AI に返す結果の文を返す
+   *
+   * 注意: args は AI が作った値で、形は検証していない。実行する側が検証すること。
+   *       引数の誤りは例外にせず、誤りを説明する文を返すこと（AI が引数を直せるようにするため）
+   */
+  executeTool: (name: string, args: unknown) => string | Promise<string>;
+  /** ツールを使う往復の最大回数。超えたら、ツールを使わずに応答させる */
+  maxToolRounds: number;
+}
+
+/**
+ * AI が送ったツールの呼び出しを実行し、AI に返すツールの結果のメッセージを作る
+ *
+ * 注意: 引数を JSON として読めないときは、実行せずにその旨を結果として返す（AI が引数を直せるようにするため）
+ */
+const runToolCall = async (
+  toolCall: ChatCompletionMessageToolCall,
+  executeTool: LLMToolCallOptions["executeTool"]
+): Promise<ChatCompletionMessageParam> => {
+  let args: unknown;
+  try {
+    args = JSON.parse(toolCall.function.arguments);
+  } catch {
+    return {
+      role: "tool",
+      tool_call_id: toolCall.id,
+      content:
+        "ツールの引数を JSON として読めませんでした。正しい JSON で呼び直してください。",
+    };
+  }
+  return {
+    role: "tool",
+    tool_call_id: toolCall.id,
+    content: await executeTool(toolCall.function.name, args),
+  };
+};
+
+/**
+ * ツールを持たせて LLM を呼び出し、最終的な応答の文を返す（issue #273）
+ *
+ * 仕様: - AI がツールを呼んだら実行し、AI の発言とツールの結果を会話に足して呼び直す
+ *       - ツールを使う往復が maxToolRounds に達したら、最後はツールを使わせずに（tool_choice: none）応答させる
+ *       - ツールに対応するプロバイダーだけに送る（require_parameters）。対応しないプロバイダーに回ると、
+ *         ツールが黙って無視されるため
+ * 注意: AI の発言は、受け取った形のまま会話に足す。Gemini は推論情報（reasoning_details）が
+ *       欠けた会話ではツールの続きを受け付けないため。
+ *       送る内容には参考資料の本文が含まれ大きくなるため、callLLM と違い、リクエストと応答の全文はログに出さない。
+ *       呼び出し元の messages は書き換えない。
+ *
+ * @param messages - 会話のメッセージ
+ * @param model - 使用するモデル ID
+ * @param options - ツールの定義・実行関数・往復の上限
+ * @returns AI の最終的な応答の文
+ * @throws 最後の応答が空の場合。利用上限に達した場合は LlmCreditLimitExceededError
+ */
+async function callLLMWithTools(
+  messages: LLMMessage[],
+  model: string,
+  { tools, executeTool, maxToolRounds }: LLMToolCallOptions
+): Promise<string> {
+  const apiKey = await getOpenRouterApiKey();
+  const openai = new OpenAI({
+    baseURL: "https://openrouter.ai/api/v1",
+    apiKey,
+  });
+  const toolDefinitions: ChatCompletionTool[] = tools.map((tool) => ({
+    type: "function",
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    },
+  }));
+
+  let conversation: ChatCompletionMessageParam[] = [...messages];
+  try {
+    for (let round = 0; ; round++) {
+      const requestParams: OpenRouterChatCompletionParams = {
+        model,
+        messages: conversation,
+        tools: toolDefinitions,
+        ...(round >= maxToolRounds ? { tool_choice: "none" as const } : {}),
+        provider: { require_parameters: true },
+      };
+      const completion = await openai.chat.completions.create(requestParams);
+      console.log(
+        "[LLM] ツールつきの呼び出し: model=%s round=%d usage=%j",
+        model,
+        round,
+        completion.usage ?? null
+      );
+      const message = completion.choices[0].message;
+      const toolCalls = message.tool_calls ?? [];
+      if (toolCalls.length === 0 || round >= maxToolRounds) {
+        if (!message.content) {
+          console.error("LLM returned empty content.");
+          throw new Error("LLM returned empty content.");
+        }
+        return message.content;
+      }
+      const toolMessages = await Promise.all(
+        toolCalls.map((toolCall) => runToolCall(toolCall, executeTool))
+      );
+      // 呼び出しごとに新しい配列を作る（呼び出し元と、過去のリクエストの配列を書き換えないため）
+      conversation = [...conversation, message, ...toolMessages];
+    }
+  } catch (error) {
+    // 利用上限への到達は、呼び出し元が利用者向けの案内に切り替えられるよう専用のエラーにする
+    if (isCreditLimitError(error)) {
+      throw new LlmCreditLimitExceededError({ cause: error });
+    }
+    throw error;
+  }
+}
+
 // Simple test function
 async function testLLM(model?: string): Promise<string | object | undefined> {
   console.log("Testing LLM connection...");
@@ -210,4 +341,4 @@ const RECOMMENDED_MODELS: Record<string, string> = {
   "gpt-5": "openai/gpt-5.4",
 };
 
-export { callLLM, testLLM, RECOMMENDED_MODELS };
+export { callLLM, callLLMWithTools, testLLM, RECOMMENDED_MODELS };

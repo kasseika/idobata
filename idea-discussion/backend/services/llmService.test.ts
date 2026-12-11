@@ -23,7 +23,7 @@ vi.mock("openai", () => {
 
 import { getOpenRouterApiKey } from "./apiKeyService.js";
 import { LlmCreditLimitExceededError } from "./llmErrors.js";
-import { callLLM, testLLM } from "./llmService.js";
+import { callLLM, callLLMWithTools, testLLM } from "./llmService.js";
 
 // Mock process.env
 const originalEnv = { ...process.env };
@@ -322,6 +322,189 @@ describe("llmService", () => {
       );
 
       consoleSpy.mockRestore();
+    });
+  });
+  /**
+   * ツールを持たせた LLM の呼び出し（issue #273）
+   *
+   * 前提: OpenAI SDK の create をモックし、送ったリクエストと、ツールの実行関数が受け取った引数を観測する。
+   *       create は呼び出しのたびに渡したメッセージの配列を記録するため、
+   *       各回のリクエストは、その時点のメッセージで検証する。
+   */
+  describe("callLLMWithTools", () => {
+    const model = "google/gemini-3.1-flash-lite";
+    const messages = [
+      { role: "system" as const, content: "あなたは対話の聞き手です。" },
+      { role: "user" as const, content: "育児休業はいつまで取れますか" },
+    ];
+    const searchTool = {
+      name: "search_reference_documents",
+      description: "参考資料をキーワードで検索する",
+      parameters: {
+        type: "object",
+        properties: { keywords: { type: "array", items: { type: "string" } } },
+        required: ["keywords"],
+        additionalProperties: false,
+      },
+    };
+    /** ツールを1回呼ぶ AI の応答（Gemini の推論情報 reasoning_details を含む） */
+    const toolCallResponse = (args: string) => ({
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: null,
+            reasoning_details: [{ type: "reasoning.encrypted", data: "署名" }],
+            tool_calls: [
+              {
+                id: "call-1",
+                type: "function",
+                function: {
+                  name: "search_reference_documents",
+                  arguments: args,
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const answerResponse = (content: string) => ({
+      choices: [{ message: { role: "assistant", content } }],
+    });
+
+    it("AI がツールを呼ばなければ、1回の呼び出しで応答を返し、ツールの定義を送る", async () => {
+      mockCreate.mockResolvedValueOnce(
+        answerResponse("お話を聞かせてください。")
+      );
+      const executeTool = vi.fn();
+
+      const response = await callLLMWithTools(messages, model, {
+        tools: [searchTool],
+        executeTool,
+        maxToolRounds: 2,
+      });
+
+      expect(response).toBe("お話を聞かせてください。");
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      expect(mockCreate).toHaveBeenCalledWith({
+        model,
+        messages,
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: searchTool.name,
+              description: searchTool.description,
+              parameters: searchTool.parameters,
+            },
+          },
+        ],
+        // ツールに対応しないプロバイダーに回り、ツールが黙って無視されることを防ぐ
+        provider: { require_parameters: true },
+      });
+      expect(executeTool).not.toHaveBeenCalled();
+    });
+
+    it("AI がツールを呼んだら、引数を読んで実行し、AI の発言と結果を返して応答を得る", async () => {
+      mockCreate
+        .mockResolvedValueOnce(toolCallResponse('{"keywords":["育児休業"]}'))
+        .mockResolvedValueOnce(answerResponse("3歳までです[資料1-段落3]。"));
+      const executeTool = vi
+        .fn()
+        .mockResolvedValue("[資料1-段落3] 3歳まで取得できる。");
+
+      const response = await callLLMWithTools(messages, model, {
+        tools: [searchTool],
+        executeTool,
+        maxToolRounds: 2,
+      });
+
+      expect(response).toBe("3歳までです[資料1-段落3]。");
+      expect(executeTool).toHaveBeenCalledWith("search_reference_documents", {
+        keywords: ["育児休業"],
+      });
+      const secondRequest = mockCreate.mock.calls[1][0];
+      expect(secondRequest.messages).toEqual([
+        ...messages,
+        // AI の発言は受け取った形のまま返す（Gemini は推論情報がないとツールの続きを受け付けないため）
+        toolCallResponse('{"keywords":["育児休業"]}').choices[0].message,
+        {
+          role: "tool",
+          tool_call_id: "call-1",
+          content: "[資料1-段落3] 3歳まで取得できる。",
+        },
+      ]);
+      // 呼び出し元のメッセージの配列は書き換えない
+      expect(messages).toHaveLength(2);
+    });
+
+    it("ツールの往復が上限に達したら、最後はツールを使わずに応答させる", async () => {
+      mockCreate
+        .mockResolvedValueOnce(toolCallResponse('{"keywords":["育児休業"]}'))
+        .mockResolvedValueOnce(toolCallResponse('{"keywords":["育休"]}'))
+        .mockResolvedValueOnce(
+          answerResponse("資料では確認できませんでした。")
+        );
+      const executeTool = vi
+        .fn()
+        .mockResolvedValue("一致する箇所はありません。");
+
+      const response = await callLLMWithTools(messages, model, {
+        tools: [searchTool],
+        executeTool,
+        maxToolRounds: 2,
+      });
+
+      expect(response).toBe("資料では確認できませんでした。");
+      expect(executeTool).toHaveBeenCalledTimes(2);
+      expect(mockCreate).toHaveBeenCalledTimes(3);
+      expect(mockCreate.mock.calls[1][0].tool_choice).toBeUndefined();
+      expect(mockCreate.mock.calls[2][0].tool_choice).toBe("none");
+    });
+
+    it("ツールの引数を JSON として読めなければ、実行せずに、その旨をツールの結果として AI に返す", async () => {
+      mockCreate
+        .mockResolvedValueOnce(toolCallResponse("{keywords: 育児休業"))
+        .mockResolvedValueOnce(answerResponse("お話を聞かせてください。"));
+      const executeTool = vi.fn();
+
+      await callLLMWithTools(messages, model, {
+        tools: [searchTool],
+        executeTool,
+        maxToolRounds: 2,
+      });
+
+      expect(executeTool).not.toHaveBeenCalled();
+      const toolMessage = mockCreate.mock.calls[1][0].messages.at(-1);
+      expect(toolMessage.role).toBe("tool");
+      expect(toolMessage.content).toContain("JSON");
+    });
+
+    it("最後の応答が空なら、エラーにする", async () => {
+      mockCreate.mockResolvedValueOnce(answerResponse(""));
+
+      await expect(
+        callLLMWithTools(messages, model, {
+          tools: [searchTool],
+          executeTool: vi.fn(),
+          maxToolRounds: 2,
+        })
+      ).rejects.toThrow("LLM returned empty content.");
+    });
+
+    it("OpenRouter が 402 を返したら、LlmCreditLimitExceededError を投げる", async () => {
+      mockCreate.mockRejectedValueOnce(
+        Object.assign(new Error("402 Key limit exceeded"), { status: 402 })
+      );
+
+      await expect(
+        callLLMWithTools(messages, model, {
+          tools: [searchTool],
+          executeTool: vi.fn(),
+          maxToolRounds: 2,
+        })
+      ).rejects.toBeInstanceOf(LlmCreditLimitExceededError);
     });
   });
 });

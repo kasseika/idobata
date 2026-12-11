@@ -24,6 +24,7 @@ import {
 } from "../constants/defaultPrompts.js";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
+import { MAX_REFERENCE_TOOL_ROUNDS } from "../constants/themeDocuments.js";
 import ChatThread from "../models/ChatThread.js";
 import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
@@ -32,7 +33,7 @@ import {
   AI_CREDIT_LIMIT_EXCEEDED_CODE,
   LlmCreditLimitExceededError,
 } from "../services/llmErrors.js";
-import { callLLM } from "../services/llmService.js";
+import { callLLM, callLLMWithTools } from "../services/llmService.js";
 import { selectVisibleQuestions } from "../services/minContributorsService.js";
 import {
   buildOriginContext,
@@ -43,7 +44,7 @@ import {
   parseOpinionOrigin,
 } from "../services/opinionOrigin.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
-import { buildReferenceDocumentsMessage } from "../services/themeDocumentContext.js";
+import { buildReferenceDocumentsContext } from "../services/themeDocumentContext.js";
 import type { IChatThread } from "../types/index.js";
 import { processExtraction } from "../workers/extractionWorker.js";
 
@@ -609,12 +610,16 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     llmMessages.push({ role: "system", content: systemPrompt });
     // --- End core system prompt ---
 
-    // テーマの参考資料（issue #200）は、システムプロンプトの直後に置く。
+    // テーマの参考資料（issue #200, #273）は、システムプロンプトの直後に置く。
     // ターンごとに変わる参考意見より前に置き、プロンプトの先頭部分を固定するため
-    const referenceDocumentsMessage =
-      await buildReferenceDocumentsMessage(themeId);
-    if (referenceDocumentsMessage !== null) {
-      llmMessages.push({ role: "system", content: referenceDocumentsMessage });
+    const referenceDocuments = await buildReferenceDocumentsContext(themeId);
+    if (referenceDocuments.kind === "full_text") {
+      llmMessages.push({ role: "system", content: referenceDocuments.message });
+    } else if (referenceDocuments.kind === "search") {
+      llmMessages.push({
+        role: "system",
+        content: referenceDocuments.session.message,
+      });
     }
 
     // Add the reference opinions as a system message
@@ -631,7 +636,16 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     );
 
     // Call the LLM service
-    const aiResponseContent = await callLLM(llmMessages, false, chatModel);
+    // 検索方式の参考資料（issue #273）では、AI に資料の検索・読み取りのツールを持たせる。
+    // ツールの結果（資料の本文）は会話履歴に保存しない（意見の抽出に資料の内容が混ざらないようにするため）
+    const aiResponseContent =
+      referenceDocuments.kind === "search"
+        ? await callLLMWithTools(llmMessages, chatModel, {
+            tools: referenceDocuments.session.tools,
+            executeTool: referenceDocuments.session.executeTool,
+            maxToolRounds: MAX_REFERENCE_TOOL_ROUNDS,
+          })
+        : await callLLM(llmMessages, false, chatModel);
 
     if (!aiResponseContent) {
       console.error("LLM did not return a response.");
@@ -640,11 +654,20 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
         .json({ error: "AI failed to generate a response." });
     }
 
+    // 検索方式では、そのターンでツールが返した段落の引用だけを残し、それ以外のラベルは応答から取り除く
+    const finalizedAnswer =
+      referenceDocuments.kind === "search"
+        ? referenceDocuments.session.finalizeAnswer(aiResponseContent as string)
+        : { content: aiResponseContent as string, citations: undefined };
+
     // Add AI response to the thread
     chatThread.messages.push({
       role: "assistant",
-      content: aiResponseContent as string,
+      content: finalizedAnswer.content,
       timestamp: new Date(),
+      ...(finalizedAnswer.citations !== undefined && {
+        referenceCitations: finalizedAnswer.citations,
+      }),
     });
     // --- End LLM Call ---
 
@@ -677,7 +700,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
 
     // Return the response
     const responsePayload: Record<string, unknown> = {
-      response: aiResponseContent,
+      response: finalizedAnswer.content,
       threadId: chatThread._id,
     };
     if (req.body.userId !== userId) {
