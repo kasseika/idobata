@@ -298,6 +298,25 @@ describe("validateExportData", () => {
       expect(withdrawn.isOk()).toBe(true);
       expect(legacy.isOk()).toBe(true);
     });
+
+    test("重要論点の要素が null なら、例外を投げずに err を返す（issue #283）", () => {
+      const data = { ...createMinimalExportData(), sharpQuestions: [null] };
+
+      const result = validateExportData(data);
+
+      expect(result.isErr()).toBe(true);
+    });
+
+    test("重要論点の要素がオブジェクトでない（文字列）なら err を返す（issue #283）", () => {
+      const data = {
+        ...createMinimalExportData(),
+        sharpQuestions: ["高齢者の移動手段"],
+      };
+
+      const result = validateExportData(data);
+
+      expect(result.isErr()).toBe(true);
+    });
   });
 
   describe("異常系: 参照整合性エラー", () => {

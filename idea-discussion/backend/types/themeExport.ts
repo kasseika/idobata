@@ -706,6 +706,12 @@ function findInvalidQuestionStatus(
 ): ExportValidationError | null {
   if (!Array.isArray(sharpQuestions)) return null;
   for (const question of sharpQuestions) {
+    // 壊れた・手で編集したファイルでは要素が null などになりうる。分割代入で例外にせず検証エラーにする（issue #283）
+    if (typeof question !== "object" || question === null) {
+      return new ExportValidationError(
+        `重要論点の要素がオブジェクトではありません: ${String(question)}`
+      );
+    }
     const { _exportId, status, withdrawal } = question as Record<
       string,
       unknown
