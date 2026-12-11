@@ -11,6 +11,7 @@ import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
+import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
 import Problem from "../models/Problem.js";
@@ -47,7 +48,8 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
 
   try {
     const question = await SharpQuestion.findById(questionId);
-    if (!question) {
+    // 下書きの論点（issue #272）は参加者に見せていないため、存在しない論点と同じく扱う
+    if (!question || !isParticipantVisibleQuestion(question)) {
       return res.status(404).json({ message: "Question not found" });
     }
 
@@ -463,9 +465,14 @@ export const getQuestionsByTheme = async (req: Request, res: Response) => {
   }
 
   try {
-    const questions = await SharpQuestion.find({ themeId }).sort({
+    const allQuestions = await SharpQuestion.find({ themeId }).sort({
       createdAt: -1,
     });
+    // 下書きの論点（issue #272）は、公開するかを判断する管理者にだけ返す
+    const questions =
+      req.user?.role === "admin"
+        ? allQuestions
+        : allQuestions.filter(isParticipantVisibleQuestion);
 
     // k が有効なテーマでは、k 人以上が寄与した論点だけを返し、
     // 課題 ID を持つフィールド（クラスタリング結果など）も返さない（issue #146）

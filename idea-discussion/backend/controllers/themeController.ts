@@ -13,6 +13,10 @@ import { DEFAULT_CHAT_SYSTEM_PROMPT } from "../constants/defaultPrompts.js";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { PIPELINE_STAGES } from "../constants/pipelineStages.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
+import {
+  isParticipantVisibleQuestion,
+  participantVisibleQuestionCondition,
+} from "../constants/questionStatuses.js";
 import { isHiddenFromParticipants } from "../constants/themeStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
@@ -90,7 +94,13 @@ export const getAllThemes = async (req: Request, res: Response) => {
     const themeIds = themes.map((t) => t._id);
     const [questionAgg, threadAgg] = await Promise.all([
       SharpQuestion.aggregate([
-        { $match: { themeId: { $in: themeIds } } },
+        {
+          // 下書きの論点（issue #272）は、管理者にだけ数える
+          $match: {
+            themeId: { $in: themeIds },
+            ...(isAdmin ? {} : participantVisibleQuestionCondition),
+          },
+        },
         { $group: { _id: "$themeId", count: { $sum: 1 } } },
       ]),
       ChatThread.aggregate([
@@ -353,7 +363,10 @@ export const getThemeDetail = async (req: Request, res: Response) => {
     const hidesOpinions = hidesIndividualOpinions(theme);
 
     // キークエスチョンを取得（関連数でJSソートするためDBソートは行わない）
-    const allKeyQuestions = await SharpQuestion.find({ themeId });
+    // 下書きの論点（issue #272）は参加者に見せない（管理者が参加者の画面を見る場合も同じ）
+    const allKeyQuestions = (await SharpQuestion.find({ themeId })).filter(
+      isParticipantVisibleQuestion
+    );
     const { visibleQuestions: keyQuestions, hiddenCount } = hidesOpinions
       ? await selectVisibleQuestions(allKeyQuestions)
       : { visibleQuestions: allKeyQuestions, hiddenCount: 0 };

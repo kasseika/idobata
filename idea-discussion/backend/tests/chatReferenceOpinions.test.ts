@@ -327,3 +327,40 @@ describe("重要論点の文脈のチャットで AI に渡す指示", () => {
     expect(prompt).not.toContain(QUESTION_CHAT_INSTRUCTION);
   });
 });
+
+describe("下書きの重要論点（issue #272）", () => {
+  /** 管理者が公開していない論点。参加者との対話で AI に渡してはならない */
+  const draftQuestion = {
+    _id: ids.hiddenQuestionId,
+    themeId: ids.themeId,
+    questionText: "評価面談を廃止するべきだろうか？",
+    status: "draft",
+  };
+
+  test("テーマ全体の文脈のチャットでは、公開中の論点の文だけを渡し、下書きの論点の文は渡さないこと", async () => {
+    // 前提: k が無効なテーマに、公開中の論点と下書きの論点がある
+    mockTheme(null);
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockReturnValue({
+      lean: vi.fn().mockResolvedValue([visibleQuestion, draftQuestion]),
+    });
+
+    const prompt = await sendMessage({});
+
+    expect(prompt).toContain(visibleQuestion.questionText);
+    expect(prompt).not.toContain(draftQuestion.questionText);
+  });
+
+  test("下書きの論点を指定された論点の文脈のチャットでは、論点の文を渡さないこと", async () => {
+    mockTheme(null);
+    (SharpQuestion.findById as ReturnType<typeof vi.fn>).mockReturnValue({
+      lean: vi.fn().mockResolvedValue(draftQuestion),
+    });
+
+    const prompt = await sendMessage({
+      context: "question",
+      questionId: ids.hiddenQuestionId,
+    });
+
+    expect(prompt).not.toContain(draftQuestion.questionText);
+  });
+});
