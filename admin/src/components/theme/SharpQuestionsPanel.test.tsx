@@ -652,3 +652,69 @@ describe("SharpQuestionsPanel の論点の状態と公開（issue #272）", () =
     ).toBeInTheDocument();
   });
 });
+
+describe("SharpQuestionsPanel で別のテーマから戻ったとき（issue #272）", () => {
+  const benefitsThemeId = "650000000000000000000002";
+
+  test("前に始めた削除の応答が後から届いても、戻った後に開いた確認ダイアログを上書きしない", async () => {
+    // 前提: 働き方のテーマで削除を始め、応答が届く前に別のテーマへ移ってから戻る
+    vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(ok({}));
+    vi.mocked(apiClient.getQuestionsByTheme).mockImplementation(
+      async (themeId) =>
+        ok(themeId === benefitsThemeId ? [] : [workStyleQuestion])
+    );
+    let failDeletion: () => void = () => {};
+    vi.mocked(apiClient.deleteQuestion).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          failDeletion = () =>
+            resolve(
+              err(
+                new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500)
+              )
+            );
+        })
+    );
+    const user = userEvent.setup();
+    const { rerender } = renderPanel();
+    const row = await findQuestionRow("在宅と出社の両立");
+    await user.click(
+      within(row).getByRole("button", {
+        name: "「在宅と出社の両立」を削除する",
+      })
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "削除する",
+      })
+    );
+    rerender(
+      <MemoryRouter>
+        <SharpQuestionsPanel themeId={benefitsThemeId} />
+      </MemoryRouter>
+    );
+    await screen.findByText("まだ重要論点が生成されていません");
+    rerender(
+      <MemoryRouter>
+        <SharpQuestionsPanel themeId={theme._id} />
+      </MemoryRouter>
+    );
+
+    // 戻った後に、同じ論点の公開の確認ダイアログを開く
+    await user.click(
+      within(await findQuestionRow("在宅と出社の両立")).getByRole("button", {
+        name: "「在宅と出社の両立」を公開する",
+      })
+    );
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      failDeletion();
+    });
+
+    // 検証: 開いている公開の確認ダイアログは、前の削除の失敗で書き換わらない
+    expect(within(dialog).getByText("重要論点を公開")).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText("重要論点の削除に失敗しました。")
+    ).not.toBeInTheDocument();
+  });
+});

@@ -75,6 +75,8 @@ export interface ISharpQuestion extends BaseDocument {
    * 状態を持たない既存の論点は公開中として扱う（constants/questionStatuses.ts）
    */
   status?: "draft" | "published";
+  /** 下書きの削除を始めた日時（issue #272）。この印がある論点は公開できない */
+  deletionStartedAt?: Date;
   tagLine?: string;
   tags: string[];
   sourceProblemIds: Types.ObjectId[];

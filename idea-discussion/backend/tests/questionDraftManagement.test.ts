@@ -7,6 +7,7 @@
  *       - 公開済みの論点（状態を持たない既存の論点を含む）は、参加者が見た可能性があるため削除できない
  *       - 下書きの論点では、レポート類（論点まとめ・イラストまとめ・市民意見レポート等）を生成できない
  *       - 管理者でなければ操作できず、URL のテーマに属さない論点は操作できない
+ *       - 削除の途中で公開の操作が届いても、公開した論点のデータを消さない（公開と削除は同時に成り立たない）
  * 対象: POST /api/themes/:themeId/questions/:questionId/publish
  *       DELETE /api/themes/:themeId/questions/:questionId
  *       POST /api/themes/:themeId/questions/:questionId/generate-*
@@ -37,6 +38,7 @@ type StoredQuestion = {
   themeId: string;
   questionText: string;
   status?: "draft" | "published";
+  deletionStartedAt?: Date;
 };
 const store = vi.hoisted(() => ({ questions: [] as StoredQuestion[] }));
 
@@ -55,7 +57,7 @@ const queryResolvingTo = vi.hoisted(() => (value: unknown) => {
 });
 
 /**
- * 検索条件に論点が当てはまるかを判定する（このテストで使う、値の一致と $ne だけに対応）
+ * 検索条件に論点が当てはまるかを判定する（このテストで使う、値の一致・$ne・$exists だけに対応）
  */
 const matches = vi.hoisted(
   () =>
@@ -68,6 +70,16 @@ const matches = vi.hoisted(
           "$ne" in expected
         ) {
           return actual !== (expected as { $ne: unknown }).$ne;
+        }
+        if (
+          typeof expected === "object" &&
+          expected !== null &&
+          "$exists" in expected
+        ) {
+          return (
+            (actual !== undefined) ===
+            (expected as { $exists: boolean }).$exists
+          );
         }
         return String(actual) === String(expected);
       })
@@ -384,5 +396,66 @@ describe("下書きの論点でのレポート類の生成", () => {
 
     expect(response.status).toBe(202);
     expect(triggerReportGeneration).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("公開と削除が重なった場合", () => {
+  /** 公開の API を呼ぶ */
+  const publish = () =>
+    request(app)
+      .post(
+        questionPath(fixtures.themeId, fixtures.draftQuestionId, "/publish")
+      )
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+  /** 削除の API を呼ぶ */
+  const remove = () =>
+    request(app)
+      .delete(questionPath(fixtures.themeId, fixtures.draftQuestionId))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+  test("関連データを削除している途中に公開の操作が届いたら、公開せずに 409 を返し、削除をやりきる", async () => {
+    // 前提: 削除は、政策ドラフトの削除で待たされている
+    let finishPolicyDeletion: () => void = () => {};
+    vi.mocked(PolicyDraft.deleteMany).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishPolicyDeletion = () => resolve({ deletedCount: 0 } as never);
+        }) as never
+    );
+    const deletion = remove().then((response) => response);
+    await vi.waitFor(() => expect(PolicyDraft.deleteMany).toHaveBeenCalled());
+
+    // 削除の途中に公開の操作が届く
+    const publishResponse = await publish();
+    finishPolicyDeletion();
+    const deleteResponse = await deletion;
+
+    // 検証: 公開は拒否され、論点は削除される（公開した論点のデータを消すことはない）
+    expect(publishResponse.status).toBe(409);
+    expect(deleteResponse.status).toBe(200);
+    expect(storedQuestion(fixtures.draftQuestionId)).toBeUndefined();
+  });
+
+  test("削除が途中で失敗した論点は、公開できず、削除の再実行で削除しきれる", async () => {
+    vi.mocked(PolicyDraft.deleteMany).mockRejectedValueOnce(
+      new Error("MongoDB への接続が切れました")
+    );
+    expect((await remove()).status).toBe(500);
+
+    // 検証: 一部のデータを消した論点を、参加者に公開しない
+    expect((await publish()).status).toBe(409);
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("draft");
+
+    // 検証: 削除を再実行すると削除しきれる
+    expect((await remove()).status).toBe(200);
+    expect(storedQuestion(fixtures.draftQuestionId)).toBeUndefined();
+  });
+
+  test("公開した論点の削除は 409 を返し、ひもづくデータを1件も消さない", async () => {
+    expect((await publish()).status).toBe(200);
+
+    expect((await remove()).status).toBe(409);
+    expect(QuestionLink.deleteMany).not.toHaveBeenCalled();
+    expect(Like.deleteMany).not.toHaveBeenCalled();
   });
 });

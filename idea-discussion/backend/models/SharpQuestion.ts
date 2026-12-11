@@ -25,6 +25,12 @@ const sharpQuestionSchema = new mongoose.Schema<ISharpQuestion>(
       enum: QUESTION_STATUSES,
       required: false,
     },
+    deletionStartedAt: {
+      // 下書きの削除を始めた日時（issue #272）。削除の途中の論点を公開させないための印。
+      // 削除が途中で失敗した場合も残り、削除の再実行で論点ごと消える
+      type: Date,
+      required: false,
+    },
     tagLine: {
       type: String,
       required: false,

@@ -584,6 +584,11 @@ const respondToDraftOperation = (
             ? "この重要論点はすでに公開されています。"
             : "公開済みの重要論点は削除できません。",
       });
+    case "beingDeleted":
+      // 一部のデータを消した論点を参加者に見せないため、削除の途中の論点は公開させない
+      return res.status(409).json({
+        message: "この重要論点は削除の途中です。削除をやり直してください。",
+      });
     default: {
       const exhaustive: never = result;
       return exhaustive;

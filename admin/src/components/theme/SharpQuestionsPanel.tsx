@@ -121,13 +121,17 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const latestLoadRequestRef = useRef(0);
   // 表示中のテーマ。生成の応答が届いた時点で、別のテーマに切り替わっていないかを確かめるために使う
   const currentThemeIdRef = useRef(themeId);
+  // 最新の公開・削除の操作の番号。テーマを切り替えたら進め、古い操作の応答を画面に反映しないために使う
+  const latestActionRequestRef = useRef(0);
   // 生成後の再読み込みのタイマー。テーマを切り替えたら取り消す
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     currentThemeIdRef.current = themeId;
-    // 前のテーマの論点を、切り替え後のテーマで公開・削除できる状態を残さない
+    // 前のテーマの論点を、切り替え後のテーマで公開・削除できる状態を残さない。
+    // 前のテーマで始めた操作の応答も、切り替え後（同じテーマに戻った後を含む）には反映しない
     setPendingAction(null);
+    latestActionRequestRef.current += 1;
     fetchQuestions(themeId);
     return () => {
       // 前のテーマの再読み込みが、切り替え後に走らないようにする
@@ -307,10 +311,12 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
    * 確認ダイアログで確認した下書きの論点を公開または削除し、一覧を読み直す（issue #272）
    *
    * 注意: 失敗したときはダイアログを開いたままエラーを表示し、再実行できるようにする。
-   *       テーマを切り替えるとダイアログは閉じ、前のテーマの操作の応答は無視する。
+   *       テーマを切り替えるとダイアログは閉じ、切り替える前に始めた操作の応答は、
+   *       同じテーマに戻った後に届いても無視する。
    */
   const handleConfirmAction = async () => {
     if (pendingAction === null) return;
+    const requestId = ++latestActionRequestRef.current;
     setPendingAction({ ...pendingAction, running: true, error: null });
     const { action, question } = pendingAction;
 
@@ -318,8 +324,8 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       themeId,
       question._id
     );
-    // 応答を待つ間に別のテーマへ切り替わった場合は、切り替え後の画面に結果を出さず、前のテーマも読み直さない
-    if (currentThemeIdRef.current !== themeId) {
+    // 応答を待つ間にテーマを切り替えた場合は、切り替え後の画面に結果を出さず、前のテーマも読み直さない
+    if (requestId !== latestActionRequestRef.current) {
       return;
     }
     if (result.isErr()) {
