@@ -3,6 +3,7 @@
  *
  * 目的: テーマの課題一覧から LLM を使用して HMW 形式の重要論点を生成し、DB に保存する。
  * 注意: 生成後、各論点に対して linkQuestionToAllItems を非同期でトリガーする。
+ *       新しい論点は下書き（status: draft）として保存し、管理者が公開するまで参加者に見せない（issue #272）。
  */
 
 import Problem from "../models/Problem.js";
@@ -98,6 +99,9 @@ async function generateSharpQuestions(themeId: string): Promise<void> {
               tagLine: tagLine,
               tags: tags,
               themeId,
+              // 新しい論点は下書きにし、管理者が公開するまで参加者に見せない（issue #272）。
+              // 同じ文の論点がすでにある場合は、その状態（公開中など）を変えない
+              status: "draft",
               createdAt: new Date(),
             },
           }, // Add themeId and createdAt on insert

@@ -5,6 +5,7 @@ import {
   getQuestionLikeCounts,
   getQuestionsByTheme,
   getVisualReport,
+  publishQuestion,
   triggerDebateAnalysisGeneration,
   triggerDigestGeneration,
   triggerPolicyGeneration,
@@ -20,6 +21,7 @@ import {
   hideOutputsOfHiddenQuestion,
   rejectGenerationForHiddenQuestion,
 } from "../middleware/minContributorsGuard.js";
+import { rejectGenerationForDraftQuestion } from "../middleware/questionStatusGuard.js";
 import { rateLimiters } from "../middleware/rateLimiters.js";
 import {
   hideUnpublishedTheme,
@@ -34,7 +36,9 @@ router.get("/", optionalProtect, hideUnpublishedTheme, getQuestionsByTheme);
 // 論点ごとの「気になる」の数は、管理者だけが取得できる（issue #178）
 router.get("/like-counts", protect, admin, getQuestionLikeCounts);
 
-// 論点の削除は管理者だけに許可する（issue #272）。紐付くレポート類・「気になる」も物理削除する
+// 下書きの論点の公開・削除は管理者だけに許可する（issue #272）。
+// 公開済みの論点は参加者が見た可能性があるため、削除できない（409）
+router.post("/:questionId/publish", protect, admin, publishQuestion);
 router.delete("/:questionId", protect, admin, deleteQuestion);
 
 // 論点を個別に返す API では、URL のテーマに属さない論点も返さない（issue #151）
@@ -47,13 +51,14 @@ router.get(
 );
 
 // 生成系は LLM の費用がかかり、結果が公開されるため管理者だけに許可する。
-// 最小寄与人数 k が有効なテーマで k 未満の論点では、生成させない（issue #146）。
+// 最小寄与人数 k が有効なテーマで k 未満の論点と、下書きの論点では、生成させない（issue #146, #272）。
 // 未認証のリクエストでボディを読まないよう、パーサーより先に認可する
 router.post(
   "/:questionId/generate-policy",
   protect,
   admin,
   rejectGenerationForHiddenQuestion,
+  rejectGenerationForDraftQuestion,
   rateLimiters.generation,
   express.json(),
   triggerPolicyGeneration
@@ -64,6 +69,7 @@ router.post(
   protect,
   admin,
   rejectGenerationForHiddenQuestion,
+  rejectGenerationForDraftQuestion,
   rateLimiters.generation,
   express.json(),
   triggerDigestGeneration
@@ -74,6 +80,7 @@ router.post(
   protect,
   admin,
   rejectGenerationForHiddenQuestion,
+  rejectGenerationForDraftQuestion,
   rateLimiters.generation,
   express.json(),
   triggerVisualReportGeneration
@@ -83,6 +90,7 @@ router.post(
   protect,
   admin,
   rejectGenerationForHiddenQuestion,
+  rejectGenerationForDraftQuestion,
   rateLimiters.generation,
   express.json(),
   triggerReportGeneration
@@ -92,6 +100,7 @@ router.post(
   protect,
   admin,
   rejectGenerationForHiddenQuestion,
+  rejectGenerationForDraftQuestion,
   rateLimiters.generation,
   express.json(),
   triggerDebateAnalysisGeneration

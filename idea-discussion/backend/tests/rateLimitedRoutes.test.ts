@@ -79,6 +79,7 @@ vi.mock("../controllers/questionController.js", () => ({
   getQuestionDetails: respondOk(),
   getQuestionLikeCounts: respondOk(),
   deleteQuestion: respondOk(),
+  publishQuestion: respondOk(),
   getQuestionsByTheme: respondOk(),
   getVisualReport: respondOk(),
   triggerDebateAnalysisGeneration: respondOk(),

@@ -70,6 +70,11 @@ export interface ITheme extends BaseDocument {
 /** 重要論点モデル */
 export interface ISharpQuestion extends BaseDocument {
   questionText: string;
+  /**
+   * 公開の状態（issue #272）。draft は参加者に見せない。
+   * 状態を持たない既存の論点は公開中として扱う（constants/questionStatuses.ts）
+   */
+  status?: "draft" | "published";
   tagLine?: string;
   tags: string[];
   sourceProblemIds: Types.ObjectId[];

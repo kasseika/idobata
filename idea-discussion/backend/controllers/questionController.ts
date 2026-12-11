@@ -1,7 +1,7 @@
 /**
  * 質問コントローラー
  *
- * 目的: 重要論点の詳細取得・削除（issue #272）および各種レポート生成トリガーAPIを提供する。
+ * 目的: 重要論点の詳細取得・下書きの公開と削除（issue #272）および各種レポート生成トリガーAPIを提供する。
  * 注意: 最小寄与人数 k が有効なテーマでは、k 人未満しか寄与していない重要論点を返さず、
  *       個々の課題文・解決策文も返さない（issue #146）。
  *       関連する課題・解決策には、リクエストした参加者（クエリの userId）自身の意見かどうかを isMine で付ける（issue #177）。
@@ -25,7 +25,11 @@ import {
   selectVisibleQuestions,
 } from "../services/minContributorsService.js";
 import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
-import { deleteQuestionWithRelatedData } from "../services/questionDeletionService.js";
+import {
+  type DraftQuestionOperationResult,
+  deleteDraftQuestionWithRelatedData,
+  publishDraftQuestion,
+} from "../services/questionDraftService.js";
 import { getVisualReport as getQuestionVisualReport } from "../services/questionVisualReportGenerator.js";
 import { generateDebateAnalysisTask } from "../workers/debateAnalysisGenerator.js";
 import { generateDigestDraft } from "../workers/digestGenerator.js";
@@ -546,39 +550,104 @@ export const getQuestionLikeCounts = async (req: Request, res: Response) => {
 };
 
 /**
- * DELETE /api/themes/:themeId/questions/:questionId - 重要論点を削除する（管理者用、issue #272）
+ * 下書きの論点への操作の結果を、HTTP の応答に変える（issue #272）
  *
- * 目的: 「さらに生成する」で増えすぎた論点を、管理者が整理できるようにする。
- * 内容: 論点と、論点にひもづくレポート類・「気になる」を物理削除する（deleteQuestionWithRelatedData）。
- *       URL のテーマに属さない論点は削除せず 404 を返す。
- * 注意: 元に戻せない。確認ダイアログは管理画面で表示する。
+ * @param action - ログと応答の文言に使う操作名（publish / delete）
  */
-export const deleteQuestion = async (req: Request, res: Response) => {
-  const { themeId, questionId } = req.params;
-
-  if (!mongoose.Types.ObjectId.isValid(themeId)) {
-    return res.status(400).json({ message: "Invalid theme ID format" });
-  }
-  if (!mongoose.Types.ObjectId.isValid(questionId)) {
-    return res.status(400).json({ message: "Invalid question ID format" });
-  }
-
-  try {
-    const deleted = await deleteQuestionWithRelatedData(themeId, questionId);
-    if (!deleted) {
+const respondToDraftOperation = (
+  res: Response,
+  result: DraftQuestionOperationResult,
+  action: "publish" | "delete"
+) => {
+  switch (result) {
+    case "done":
+      return res.status(200).json({
+        message:
+          action === "publish"
+            ? "Question published successfully"
+            : "Question deleted successfully",
+      });
+    case "notFound":
       return res.status(404).json({ message: "Question not found" });
+    case "notDraft":
+      // 公開済みの論点は参加者が見た・会話した可能性があるため、公開し直しも削除もさせない
+      return res.status(409).json({
+        message:
+          action === "publish"
+            ? "この重要論点はすでに公開されています。"
+            : "公開済みの重要論点は削除できません。",
+      });
+    default: {
+      const exhaustive: never = result;
+      return exhaustive;
     }
-    return res.status(200).json({ message: "Question deleted successfully" });
-  } catch (error) {
-    console.error(
-      "Error deleting question %s of theme %s:",
-      questionId,
-      themeId,
-      error
-    );
-    return res.status(500).json({
-      message: "Error deleting question",
-      error: (error as Error).message,
-    });
   }
 };
+
+/**
+ * 下書きの論点を操作する管理者用 API のハンドラーを作る（issue #272）
+ *
+ * 注意: テーマ ID・論点 ID の形式を検証してから操作する。URL のテーマに属さない論点は 404 を返す。
+ */
+const handleDraftOperation =
+  (
+    action: "publish" | "delete",
+    operate: (
+      themeId: string,
+      questionId: string
+    ) => Promise<DraftQuestionOperationResult>
+  ) =>
+  async (req: Request, res: Response) => {
+    const { themeId, questionId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(themeId)) {
+      return res.status(400).json({ message: "Invalid theme ID format" });
+    }
+    if (!mongoose.Types.ObjectId.isValid(questionId)) {
+      return res.status(400).json({ message: "Invalid question ID format" });
+    }
+
+    try {
+      return respondToDraftOperation(
+        res,
+        await operate(themeId, questionId),
+        action
+      );
+    } catch (error) {
+      console.error(
+        "Error during %s of question %s of theme %s:",
+        action,
+        questionId,
+        themeId,
+        error
+      );
+      return res.status(500).json({
+        message: `Error during ${action} of question`,
+        error: (error as Error).message,
+      });
+    }
+  };
+
+/**
+ * POST /api/themes/:themeId/questions/:questionId/publish - 下書きの重要論点を公開する（管理者用、issue #272）
+ *
+ * 目的: 生成した論点を管理者が確認してから、参加者に見せられるようにする。
+ * 注意: 公開済みの論点は 409 を返す。公開すると削除できなくなる。
+ */
+export const publishQuestion = handleDraftOperation(
+  "publish",
+  publishDraftQuestion
+);
+
+/**
+ * DELETE /api/themes/:themeId/questions/:questionId - 下書きの重要論点を削除する（管理者用、issue #272）
+ *
+ * 目的: 公開前の論点を、管理者が自由に整理できるようにする。
+ * 内容: 論点と、論点にひもづくレポート類・「気になる」を物理削除する（deleteDraftQuestionWithRelatedData）。
+ * 注意: 公開済みの論点（状態を持たない既存の論点を含む）は、参加者が見た可能性があるため 409 を返す。
+ *       元に戻せない。確認ダイアログは管理画面で表示する。
+ */
+export const deleteQuestion = handleDraftOperation(
+  "delete",
+  deleteDraftQuestionWithRelatedData
+);

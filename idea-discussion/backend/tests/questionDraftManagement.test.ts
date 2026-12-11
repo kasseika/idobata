@@ -1,0 +1,388 @@
+/**
+ * 下書きの重要論点の公開・削除 API と、下書きでの生成の制限のテスト（issue #272）
+ *
+ * 目的: 生成した論点を管理者が確認してから公開する流れを検証する。
+ *       - 下書きの論点は公開でき、公開すると参加者に見える状態（published）になる
+ *       - 下書きの論点は、ひもづくレポート類・「気になる」とともに物理削除できる
+ *       - 公開済みの論点（状態を持たない既存の論点を含む）は、参加者が見た可能性があるため削除できない
+ *       - 下書きの論点では、レポート類（論点まとめ・イラストまとめ・市民意見レポート等）を生成できない
+ *       - 管理者でなければ操作できず、URL のテーマに属さない論点は操作できない
+ * 対象: POST /api/themes/:themeId/questions/:questionId/publish
+ *       DELETE /api/themes/:themeId/questions/:questionId
+ *       POST /api/themes/:themeId/questions/:questionId/generate-*
+ * 前提: 実際の Express ルーター（themeQuestionRoutes）を server.ts と同じパスにマウントする。
+ *       重要論点のモデルは、メモリ上の論点を検索・更新・削除する簡易版に置き換える。
+ *       ほかの Mongoose モデル・JWT の検証はモックする。
+ *       レポート類の生成を始めるコントローラーはモックし、到達したかどうかだけを見る。
+ *       論点にひもづくチャットスレッド（参加者の会話）は、そこから抽出された課題・解決策の
+ *       出どころであるため削除しない。
+ */
+import express from "express";
+import request from "supertest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+const fixtures = vi.hoisted(() => ({
+  themeId: "650000000000000000000001",
+  otherThemeId: "650000000000000000000002",
+  draftQuestionId: "650000000000000000000011",
+  publishedQuestionId: "650000000000000000000012",
+  legacyQuestionId: "650000000000000000000013",
+  adminToken: "admin-token-of-hr-manager",
+  adminUserId: "650000000000000000000100",
+}));
+
+/** メモリ上の重要論点（テストごとに作り直す） */
+type StoredQuestion = {
+  _id: string;
+  themeId: string;
+  questionText: string;
+  status?: "draft" | "published";
+};
+const store = vi.hoisted(() => ({ questions: [] as StoredQuestion[] }));
+
+/**
+ * Mongoose のクエリを模したオブジェクトを返す。
+ * そのまま await しても、select().lean() を連鎖させても、同じ値が得られる。
+ */
+const queryResolvingTo = vi.hoisted(() => (value: unknown) => {
+  const query = {
+    select: () => query,
+    lean: () => query,
+    // biome-ignore lint/suspicious/noThenProperty: Mongoose のクエリは thenable なので再現する
+    then: (resolve: (value: unknown) => unknown) => resolve(value),
+  };
+  return query;
+});
+
+/**
+ * 検索条件に論点が当てはまるかを判定する（このテストで使う、値の一致と $ne だけに対応）
+ */
+const matches = vi.hoisted(
+  () =>
+    (question: Record<string, unknown>, condition: Record<string, unknown>) =>
+      Object.entries(condition).every(([key, expected]) => {
+        const actual = question[key];
+        if (
+          typeof expected === "object" &&
+          expected !== null &&
+          "$ne" in expected
+        ) {
+          return actual !== (expected as { $ne: unknown }).$ne;
+        }
+        return String(actual) === String(expected);
+      })
+);
+
+vi.mock("../models/SharpQuestion.js", () => ({
+  default: {
+    findOne: vi.fn((condition: Record<string, unknown>) =>
+      queryResolvingTo(
+        store.questions.find((question) => matches(question, condition)) ?? null
+      )
+    ),
+    findById: vi.fn((id: string) =>
+      queryResolvingTo(
+        store.questions.find((question) => question._id === id) ?? null
+      )
+    ),
+    updateOne: vi.fn(
+      async (
+        condition: Record<string, unknown>,
+        update: { $set: Partial<StoredQuestion> }
+      ) => {
+        const question = store.questions.find((q) => matches(q, condition));
+        if (question) Object.assign(question, update.$set);
+        return { matchedCount: question ? 1 : 0 };
+      }
+    ),
+    deleteOne: vi.fn(async (condition: Record<string, unknown>) => {
+      const before = store.questions.length;
+      store.questions = store.questions.filter((q) => !matches(q, condition));
+      return { deletedCount: before - store.questions.length };
+    }),
+  },
+}));
+
+/** deleteMany を持つモデルのモックを作る */
+const deletableModelMock = vi.hoisted(() => () => ({
+  deleteMany: vi.fn().mockResolvedValue({ deletedCount: 1 }),
+}));
+vi.mock("../models/QuestionLink.js", () => ({ default: deletableModelMock() }));
+vi.mock("../models/ReportExample.js", () => ({
+  default: deletableModelMock(),
+}));
+vi.mock("../models/DebateAnalysis.js", () => ({
+  default: deletableModelMock(),
+}));
+vi.mock("../models/DigestDraft.js", () => ({ default: deletableModelMock() }));
+vi.mock("../models/PolicyDraft.js", () => ({ default: deletableModelMock() }));
+vi.mock("../models/QuestionVisualReport.js", () => ({
+  default: deletableModelMock(),
+}));
+vi.mock("../models/Like.js", () => ({ default: deletableModelMock() }));
+vi.mock("../models/ChatThread.js", () => ({ default: deletableModelMock() }));
+
+// 最小寄与人数 k による生成の制限は、k が無効なテーマとして素通りさせる
+vi.mock("../services/minContributorsService.js", () => ({
+  selectVisibleQuestions: vi.fn(async (questions: unknown[]) => ({
+    visibleQuestions: questions,
+    hiddenCount: 0,
+  })),
+}));
+
+// レポート類の生成を始めるコントローラーは、到達したことだけを返すモックにする
+const respondAccepted = vi.hoisted(
+  () => () =>
+    vi.fn((_req, res) => {
+      res.status(202).json({ message: "生成を開始しました" });
+    })
+);
+vi.mock("../controllers/questionController.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../controllers/questionController.js")
+  >()),
+  triggerPolicyGeneration: respondAccepted(),
+  triggerDigestGeneration: respondAccepted(),
+  triggerVisualReportGeneration: respondAccepted(),
+  triggerReportGeneration: respondAccepted(),
+  triggerDebateAnalysisGeneration: respondAccepted(),
+}));
+
+vi.mock("../services/auth/authService.js", () => ({
+  default: {
+    verifyToken: vi.fn((token: string) => {
+      if (token === fixtures.adminToken) return { id: fixtures.adminUserId };
+      throw new Error("トークンが無効です");
+    }),
+  },
+}));
+vi.mock("../models/AdminUser.js", () => ({
+  default: {
+    findById: vi.fn(async () => ({
+      _id: fixtures.adminUserId,
+      email: "admin@example.com",
+      role: "admin",
+    })),
+  },
+}));
+
+import { triggerReportGeneration } from "../controllers/questionController.js";
+import ChatThread from "../models/ChatThread.js";
+import DebateAnalysis from "../models/DebateAnalysis.js";
+import DigestDraft from "../models/DigestDraft.js";
+import Like from "../models/Like.js";
+import PolicyDraft from "../models/PolicyDraft.js";
+import QuestionLink from "../models/QuestionLink.js";
+import QuestionVisualReport from "../models/QuestionVisualReport.js";
+import ReportExample from "../models/ReportExample.js";
+import themeQuestionRoutes from "../routes/themeQuestionRoutes.js";
+
+const app = express();
+app.use("/api/themes/:themeId/questions", themeQuestionRoutes);
+
+/** 論点の API のパスを返す */
+const questionPath = (themeId: string, questionId: string, suffix = "") =>
+  `/api/themes/${themeId}/questions/${questionId}${suffix}`;
+
+/** メモリ上の論点を ID で探す */
+const storedQuestion = (questionId: string) =>
+  store.questions.find((question) => question._id === questionId);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  // 前提: テーマには、下書き・公開中・状態を持たない既存の論点が1件ずつある
+  store.questions = [
+    {
+      _id: fixtures.draftQuestionId,
+      themeId: fixtures.themeId,
+      questionText: "在宅勤務と出社をどう両立させればよいだろうか？",
+      status: "draft",
+    },
+    {
+      _id: fixtures.publishedQuestionId,
+      themeId: fixtures.themeId,
+      questionText: "評価への納得感を高めるにはどうすればよいだろうか？",
+      status: "published",
+    },
+    {
+      _id: fixtures.legacyQuestionId,
+      themeId: fixtures.themeId,
+      questionText:
+        "部署をまたいだ相談をしやすくするにはどうすればよいだろうか？",
+    },
+  ];
+});
+
+describe("POST /api/themes/:themeId/questions/:questionId/publish", () => {
+  test("管理者が下書きの論点を公開すると、公開中になる", async () => {
+    const response = await request(app)
+      .post(
+        questionPath(fixtures.themeId, fixtures.draftQuestionId, "/publish")
+      )
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(200);
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("published");
+  });
+
+  test.each([
+    ["公開中の論点", fixtures.publishedQuestionId],
+    ["状態を持たない既存の論点", fixtures.legacyQuestionId],
+  ])("%s は公開済みのため 409 を返す", async (_label, questionId) => {
+    const response = await request(app)
+      .post(questionPath(fixtures.themeId, questionId, "/publish"))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(409);
+  });
+
+  test("URL のテーマに属さない論点は 404 を返し、公開しない", async () => {
+    const response = await request(app)
+      .post(
+        questionPath(
+          fixtures.otherThemeId,
+          fixtures.draftQuestionId,
+          "/publish"
+        )
+      )
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(404);
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("draft");
+  });
+
+  test("ログインしていない利用者には 401 を返し、公開しない", async () => {
+    const response = await request(app).post(
+      questionPath(fixtures.themeId, fixtures.draftQuestionId, "/publish")
+    );
+
+    expect(response.status).toBe(401);
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("draft");
+  });
+});
+
+describe("DELETE /api/themes/:themeId/questions/:questionId", () => {
+  test("管理者が下書きの論点を削除すると、論点と、ひもづくレポート類・「気になる」が削除される", async () => {
+    const response = await request(app)
+      .delete(questionPath(fixtures.themeId, fixtures.draftQuestionId))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(200);
+    expect(storedQuestion(fixtures.draftQuestionId)).toBeUndefined();
+    // 論点にひもづくデータ
+    const byQuestion = { questionId: fixtures.draftQuestionId };
+    expect(QuestionLink.deleteMany).toHaveBeenCalledWith(byQuestion);
+    expect(ReportExample.deleteMany).toHaveBeenCalledWith(byQuestion);
+    expect(DebateAnalysis.deleteMany).toHaveBeenCalledWith(byQuestion);
+    expect(DigestDraft.deleteMany).toHaveBeenCalledWith(byQuestion);
+    expect(PolicyDraft.deleteMany).toHaveBeenCalledWith(byQuestion);
+    expect(QuestionVisualReport.deleteMany).toHaveBeenCalledWith(byQuestion);
+    // 論点への「気になる」だけを消し、課題・解決策への「気になる」は消さない
+    expect(Like.deleteMany).toHaveBeenCalledWith({
+      targetType: "question",
+      targetId: fixtures.draftQuestionId,
+    });
+  });
+
+  test("論点にひもづくチャットスレッド（参加者の会話）は削除しない", async () => {
+    await request(app)
+      .delete(questionPath(fixtures.themeId, fixtures.draftQuestionId))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(ChatThread.deleteMany).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["公開中の論点", fixtures.publishedQuestionId],
+    ["状態を持たない既存の論点", fixtures.legacyQuestionId],
+  ])(
+    "%s は参加者が見た可能性があるため 409 を返し、何も削除しない",
+    async (_label, questionId) => {
+      const response = await request(app)
+        .delete(questionPath(fixtures.themeId, questionId))
+        .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+      expect(response.status).toBe(409);
+      expect(storedQuestion(questionId)).toBeDefined();
+      expect(QuestionLink.deleteMany).not.toHaveBeenCalled();
+      expect(Like.deleteMany).not.toHaveBeenCalled();
+    }
+  );
+
+  test("ログインしていない利用者には 401 を返し、何も削除しない", async () => {
+    const response = await request(app).delete(
+      questionPath(fixtures.themeId, fixtures.draftQuestionId)
+    );
+
+    expect(response.status).toBe(401);
+    expect(storedQuestion(fixtures.draftQuestionId)).toBeDefined();
+    expect(QuestionLink.deleteMany).not.toHaveBeenCalled();
+  });
+
+  test("URL のテーマに属さない論点は 404 を返し、何も削除しない", async () => {
+    const response = await request(app)
+      .delete(questionPath(fixtures.otherThemeId, fixtures.draftQuestionId))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(404);
+    expect(storedQuestion(fixtures.draftQuestionId)).toBeDefined();
+    expect(Like.deleteMany).not.toHaveBeenCalled();
+  });
+
+  test("関連データの削除に失敗したら 500 を返し、論点本体は残す（再実行で削除しきれるようにする）", async () => {
+    vi.mocked(PolicyDraft.deleteMany).mockRejectedValueOnce(
+      new Error("MongoDB への接続が切れました")
+    );
+
+    const response = await request(app)
+      .delete(questionPath(fixtures.themeId, fixtures.draftQuestionId))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(500);
+    expect(storedQuestion(fixtures.draftQuestionId)).toBeDefined();
+  });
+
+  test.each([
+    ["テーマ ID", "not-an-object-id", fixtures.draftQuestionId],
+    ["論点 ID", fixtures.themeId, "not-an-object-id"],
+  ])("%s の形式が不正なら 400 を返す", async (_label, themeId, questionId) => {
+    const response = await request(app)
+      .delete(questionPath(themeId, questionId))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(400);
+    expect(store.questions).toHaveLength(3);
+  });
+});
+
+describe("下書きの論点でのレポート類の生成", () => {
+  test.each([
+    "/generate-policy",
+    "/generate-digest",
+    "/generate-visual-report",
+    "/generate-report",
+    "/generate-debate-analysis",
+  ])("下書きの論点では %s を 409 で断り、生成を始めない", async (suffix) => {
+    const response = await request(app)
+      .post(questionPath(fixtures.themeId, fixtures.draftQuestionId, suffix))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(409);
+  });
+
+  test("公開中の論点では、これまでどおり生成を始める", async () => {
+    // 生成を断る仕組みが、公開中の論点を通すことの確認（上のテストが生成の到達を検知できることを示す）
+    const response = await request(app)
+      .post(
+        questionPath(
+          fixtures.themeId,
+          fixtures.publishedQuestionId,
+          "/generate-report"
+        )
+      )
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(202);
+    expect(triggerReportGeneration).toHaveBeenCalledTimes(1);
+  });
+});
