@@ -8,6 +8,10 @@
  *   論点ごとの生成ボタン（issue #227）: 押したボタンの論点について生成することを検証する。
  *       - 「イラストまとめ」は、選択中の行に関係なく、押した行の論点について生成すること
  *       - 行の中のボタンは、キーボード（Enter）でも押せること
+ *   論点の削除（issue #272）: 増えすぎた論点を、管理者が確認したうえで削除できることを検証する。
+ *       - 削除の前に確認ダイアログを出し、確認したときだけ削除して一覧を読み直すこと
+ *       - 意見募集中のテーマでは、参加者がその論点で会話できなくなることを確認ダイアログで警告すること
+ *       - 削除に失敗したときは、ダイアログにエラーを表示すること
  *   テーマの切り替え: 前のテーマの応答や再読み込みで、新しいテーマの一覧を上書きしないことを検証する。
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
@@ -19,7 +23,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { apiClient } from "../../services/api/apiClient";
 import { ApiError, ApiErrorType } from "../../services/api/apiError";
-import type { Question, Theme } from "../../services/api/types";
+import type { Question, Theme, ThemeStatus } from "../../services/api/types";
 import SharpQuestionsPanel from "./SharpQuestionsPanel";
 
 vi.mock("../../services/api/apiClient", () => ({
@@ -29,6 +33,7 @@ vi.mock("../../services/api/apiClient", () => ({
     generateQuestions: vi.fn(),
     generateVisualReport: vi.fn(),
     generateDebateAnalysis: vi.fn(),
+    deleteQuestion: vi.fn(),
   },
 }));
 
@@ -56,10 +61,11 @@ const evaluationQuestion: Question = {
   updatedAt: "2026-11-11T09:00:00.000Z",
 };
 
-const renderPanel = () =>
+/** パネルを表示する。テーマのステータスは、指定がなければ意見募集中（active）とする */
+const renderPanel = (themeStatus: ThemeStatus = theme.status) =>
   render(
     <MemoryRouter>
-      <SharpQuestionsPanel themeId={theme._id} />
+      <SharpQuestionsPanel themeId={theme._id} themeStatus={themeStatus} />
     </MemoryRouter>
   );
 
@@ -139,7 +145,7 @@ describe("SharpQuestionsPanel の重要論点一覧の「気になる」", () =>
     await screen.findByText("在宅と出社の両立");
     rerender(
       <MemoryRouter>
-        <SharpQuestionsPanel themeId={benefitsTheme._id} />
+        <SharpQuestionsPanel themeId={benefitsTheme._id} themeStatus="active" />
       </MemoryRouter>
     );
     const lunchRow = await findQuestionRow("社員食堂");
@@ -275,7 +281,7 @@ describe("SharpQuestionsPanel のテーマの切り替え", () => {
     const { rerender } = renderPanel();
     rerender(
       <MemoryRouter>
-        <SharpQuestionsPanel themeId={benefitsThemeId} />
+        <SharpQuestionsPanel themeId={benefitsThemeId} themeStatus="active" />
       </MemoryRouter>
     );
     expect(await screen.findByText("社員食堂")).toBeInTheDocument();
@@ -317,7 +323,7 @@ describe("SharpQuestionsPanel のテーマの切り替え", () => {
     await user.click(screen.getByRole("button", { name: "さらに生成する" }));
     rerender(
       <MemoryRouter>
-        <SharpQuestionsPanel themeId={benefitsThemeId} />
+        <SharpQuestionsPanel themeId={benefitsThemeId} themeStatus="active" />
       </MemoryRouter>
     );
     await screen.findByText("社員食堂");
@@ -329,5 +335,105 @@ describe("SharpQuestionsPanel のテーマの切り替え", () => {
     expect(countWorkStyleFetches()).toBe(2);
     expect(screen.getByText("社員食堂")).toBeInTheDocument();
     unmount();
+  });
+});
+
+describe("SharpQuestionsPanel の論点の削除", () => {
+  beforeEach(() => {
+    vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(ok({}));
+    vi.mocked(apiClient.deleteQuestion).mockReset();
+  });
+
+  /** 論点の行の削除ボタンを押し、開いた確認ダイアログを返す */
+  const openDeleteDialog = async (
+    user: ReturnType<typeof userEvent.setup>,
+    tagLine: string
+  ) => {
+    const row = await findQuestionRow(tagLine);
+    await user.click(
+      within(row).getByRole("button", { name: `「${tagLine}」を削除する` })
+    );
+    return screen.findByRole("dialog");
+  };
+
+  test("確認ダイアログで「削除する」を押すと、その論点を削除して一覧を読み直す", async () => {
+    // 前提: 削除後の一覧には、評価の論点だけが残る
+    vi.mocked(apiClient.deleteQuestion).mockResolvedValue(
+      ok({ message: "Question deleted successfully" })
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openDeleteDialog(user, "在宅と出社の両立");
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([evaluationQuestion])
+    );
+
+    // 検証: ダイアログに削除する論点の文が出る
+    expect(
+      within(dialog).getByText(/在宅勤務と出社をどう両立させればよいだろうか？/)
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "削除する" }));
+
+    // 検証: 押した論点を削除し、ダイアログを閉じて、読み直した一覧から論点が消える
+    expect(apiClient.deleteQuestion).toHaveBeenCalledWith(
+      theme._id,
+      workStyleQuestion._id
+    );
+    expect(await screen.findByText("評価への納得感")).toBeInTheDocument();
+    expect(screen.queryByText("在宅と出社の両立")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("確認ダイアログで「キャンセル」を押すと、削除しない", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openDeleteDialog(user, "在宅と出社の両立");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "キャンセル" })
+    );
+
+    // 検証: 削除 API を呼ばず、論点は一覧に残る
+    expect(apiClient.deleteQuestion).not.toHaveBeenCalled();
+    expect(screen.getByText("在宅と出社の両立")).toBeInTheDocument();
+  });
+
+  test("意見募集中のテーマでは、参加者がその論点で会話できなくなることを警告する", async () => {
+    const user = userEvent.setup();
+    renderPanel("active");
+    const dialog = await openDeleteDialog(user, "在宅と出社の両立");
+
+    expect(
+      within(dialog).getByText(/参加者はこの論点で会話できなくなります/)
+    ).toBeInTheDocument();
+  });
+
+  test("下書きのテーマでは、参加者についての警告を出さない", async () => {
+    const user = userEvent.setup();
+    renderPanel("draft");
+    const dialog = await openDeleteDialog(user, "在宅と出社の両立");
+
+    expect(
+      within(dialog).queryByText(/参加者はこの論点で会話できなくなります/)
+    ).not.toBeInTheDocument();
+    // 元に戻せないことは、ステータスに関係なく伝える
+    expect(within(dialog).getByText(/元に戻せません/)).toBeInTheDocument();
+  });
+
+  test("削除に失敗したときは、ダイアログにエラーを表示し、論点は一覧に残す", async () => {
+    vi.mocked(apiClient.deleteQuestion).mockResolvedValue(
+      err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openDeleteDialog(user, "在宅と出社の両立");
+
+    await user.click(within(dialog).getByRole("button", { name: "削除する" }));
+
+    expect(
+      await within(dialog).findByText("重要論点の削除に失敗しました。")
+    ).toBeInTheDocument();
+    expect(screen.getByText("在宅と出社の両立")).toBeInTheDocument();
   });
 });

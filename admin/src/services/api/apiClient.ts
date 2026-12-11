@@ -335,6 +335,21 @@ export class ApiClient {
     return result.map((response) => response.likeCounts);
   }
 
+  /**
+   * 重要論点を削除する（issue #272）
+   *
+   * 注意: 論点にひもづくレポート類・「気になる」も削除され、元に戻せない。
+   */
+  async deleteQuestion(
+    themeId: string,
+    questionId: string
+  ): Promise<ApiResult<{ message: string }>> {
+    return this.request<{ message: string }>(
+      `/themes/${themeId}/questions/${questionId}`,
+      { method: "DELETE" }
+    );
+  }
+
   async generateQuestions(themeId: string): Promise<ApiResult<void>> {
     return this.request<void>(`/themes/${themeId}/generate-questions`, {
       method: "POST",

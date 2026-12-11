@@ -1,5 +1,6 @@
 import express from "express";
 import {
+  deleteQuestion,
   getQuestionDetails,
   getQuestionLikeCounts,
   getQuestionsByTheme,
@@ -32,6 +33,9 @@ router.get("/", optionalProtect, hideUnpublishedTheme, getQuestionsByTheme);
 
 // 論点ごとの「気になる」の数は、管理者だけが取得できる（issue #178）
 router.get("/like-counts", protect, admin, getQuestionLikeCounts);
+
+// 論点の削除は管理者だけに許可する（issue #272）。紐付くレポート類・「気になる」も物理削除する
+router.delete("/:questionId", protect, admin, deleteQuestion);
 
 // 論点を個別に返す API では、URL のテーマに属さない論点も返さない（issue #151）
 router.get(

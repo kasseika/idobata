@@ -1,7 +1,7 @@
 /**
  * 質問コントローラー
  *
- * 目的: 重要論点の詳細取得および各種レポート生成トリガーAPIを提供する。
+ * 目的: 重要論点の詳細取得・削除（issue #272）および各種レポート生成トリガーAPIを提供する。
  * 注意: 最小寄与人数 k が有効なテーマでは、k 人未満しか寄与していない重要論点を返さず、
  *       個々の課題文・解決策文も返さない（issue #146）。
  *       関連する課題・解決策には、リクエストした参加者（クエリの userId）自身の意見かどうかを isMine で付ける（issue #177）。
@@ -25,6 +25,7 @@ import {
   selectVisibleQuestions,
 } from "../services/minContributorsService.js";
 import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
+import { deleteQuestionWithRelatedData } from "../services/questionDeletionService.js";
 import { getVisualReport as getQuestionVisualReport } from "../services/questionVisualReportGenerator.js";
 import { generateDebateAnalysisTask } from "../workers/debateAnalysisGenerator.js";
 import { generateDigestDraft } from "../workers/digestGenerator.js";
@@ -539,6 +540,44 @@ export const getQuestionLikeCounts = async (req: Request, res: Response) => {
     );
     return res.status(500).json({
       message: "Error fetching question like counts",
+      error: (error as Error).message,
+    });
+  }
+};
+
+/**
+ * DELETE /api/themes/:themeId/questions/:questionId - 重要論点を削除する（管理者用、issue #272）
+ *
+ * 目的: 「さらに生成する」で増えすぎた論点を、管理者が整理できるようにする。
+ * 内容: 論点と、論点にひもづくレポート類・「気になる」を物理削除する（deleteQuestionWithRelatedData）。
+ *       URL のテーマに属さない論点は削除せず 404 を返す。
+ * 注意: 元に戻せない。確認ダイアログは管理画面で表示する。
+ */
+export const deleteQuestion = async (req: Request, res: Response) => {
+  const { themeId, questionId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(themeId)) {
+    return res.status(400).json({ message: "Invalid theme ID format" });
+  }
+  if (!mongoose.Types.ObjectId.isValid(questionId)) {
+    return res.status(400).json({ message: "Invalid question ID format" });
+  }
+
+  try {
+    const deleted = await deleteQuestionWithRelatedData(themeId, questionId);
+    if (!deleted) {
+      return res.status(404).json({ message: "Question not found" });
+    }
+    return res.status(200).json({ message: "Question deleted successfully" });
+  } catch (error) {
+    console.error(
+      "Error deleting question %s of theme %s:",
+      questionId,
+      themeId,
+      error
+    );
+    return res.status(500).json({
+      message: "Error deleting question",
       error: (error as Error).message,
     });
   }

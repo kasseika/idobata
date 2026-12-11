@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-11",
+    category: "feature",
+    description:
+      "テーマ編集の「重要論点」タブで、重要論点を削除できるようになりました。削除した論点は参加者の画面やレポートに表示されなくなります。論点まとめ・イラストまとめ・市民意見レポートなどと「気になる」も一緒に削除され、元に戻せません。これまでの会話と、そこから集めた意見はテーマに残ります。",
+  },
+  {
     date: "2026-12-10",
     category: "fix",
     description:

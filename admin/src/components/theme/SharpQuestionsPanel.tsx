@@ -4,13 +4,24 @@
  * テーマ編集ページの「重要論点」タブに表示する。重要論点の生成と一覧表示、
  * 論点ごとのイラストまとめ・論点まとめ・市民意見レポートの生成を行う。
  * 一覧には論点ごとの「気になる」の数（issue #178）も表示する。
+ * 論点は、確認ダイアログを経て削除できる（issue #272）。意見募集中のテーマでは、
+ * 参加者がその論点で会話できなくなることをダイアログで警告する。
  *
  * 注意: ここでの操作は API をすぐに呼び出す。テーマ設定のフォームの保存とは関係しない。
  */
 import React, { useEffect, useRef, useState } from "react";
 import type { FC } from "react";
 import { apiClient } from "../../services/api/apiClient";
-import type { Question } from "../../services/api/types";
+import type { Question, ThemeStatus } from "../../services/api/types";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 
 /** 重要論点の生成を始めてから、一覧を読み直すまでの待ち時間（ミリ秒） */
 const QUESTIONS_REFRESH_DELAY_MS = 5000;
@@ -18,9 +29,21 @@ const QUESTIONS_REFRESH_DELAY_MS = 5000;
 interface SharpQuestionsPanelProps {
   /** 重要論点を扱うテーマの ID */
   themeId: string;
+  /** テーマの保存済みのステータス。削除の確認で、参加者への影響を警告するかどうかに使う */
+  themeStatus: ThemeStatus;
 }
 
-const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
+/** 論点の削除の確認ダイアログの状態（null は閉じている） */
+interface DeleteState {
+  question: Question;
+  deleting: boolean;
+  error: string | null;
+}
+
+const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
+  themeId,
+  themeStatus,
+}) => {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(
     null
@@ -38,6 +61,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   >({});
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [questionsError, setQuestionsError] = useState<string | null>(null);
+  const [deleteState, setDeleteState] = useState<DeleteState | null>(null);
   // 重要論点ごとの「気になる」の数（issue #178）。未取得・取得失敗のときは null
   const [likeCounts, setLikeCounts] = useState<Record<string, number> | null>(
     null
@@ -225,6 +249,40 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       ...prev,
       [questionId]: false,
     }));
+  };
+
+  /**
+   * 確認ダイアログで確認した論点を削除し、一覧を読み直す（issue #272）
+   *
+   * 注意: 失敗したときはダイアログを開いたままエラーを表示し、再実行できるようにする。
+   */
+  const handleDeleteQuestion = async () => {
+    if (deleteState === null) return;
+    setDeleteState({ ...deleteState, deleting: true, error: null });
+
+    const result = await apiClient.deleteQuestion(
+      themeId,
+      deleteState.question._id
+    );
+    if (result.isErr()) {
+      console.error(
+        "Failed to delete question %s:",
+        deleteState.question._id,
+        result.error
+      );
+      setDeleteState({
+        ...deleteState,
+        deleting: false,
+        error: "重要論点の削除に失敗しました。",
+      });
+      return;
+    }
+
+    setDeleteState(null);
+    if (selectedQuestionId === deleteState.question._id) {
+      setSelectedQuestionId(null);
+    }
+    await fetchQuestions(themeId);
   };
 
   const formatDate = (dateString: string) => {
@@ -421,6 +479,12 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                   >
                     市民意見レポート
                   </th>
+                  <th
+                    scope="col"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                  >
+                    削除
+                  </th>
                 </tr>
               </thead>
               <tbody className="bg-background divide-y divide-border">
@@ -612,6 +676,23 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                         )}
                       </button>
                     </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteState({
+                            question,
+                            deleting: false,
+                            error: null,
+                          });
+                        }}
+                        aria-label={`「${question.tagLine}」を削除する`}
+                        className="px-3 py-1 bg-destructive text-destructive-foreground rounded-full text-sm font-medium hover:bg-destructive/90"
+                        type="button"
+                      >
+                        削除
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -626,6 +707,55 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
           </div>
         )}
       </div>
+
+      {/* 論点の削除の確認ダイアログ（issue #272） */}
+      <Dialog
+        open={deleteState !== null}
+        onOpenChange={(open) => {
+          // 削除の処理中は閉じない（完了時に、閉じた後の別の論点の確認を上書きしないため）
+          if (!open && !deleteState?.deleting) setDeleteState(null);
+        }}
+      >
+        {deleteState && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>重要論点を削除</DialogTitle>
+              <DialogDescription>
+                「{deleteState.question.questionText}
+                」を削除します。この論点の論点まとめ・イラストまとめ・市民意見レポートなどと「気になる」も削除され、元に戻せません。
+              </DialogDescription>
+            </DialogHeader>
+            {themeStatus === "active" && (
+              <p className="text-sm text-destructive">
+                このテーマは意見募集中です。参加者はこの論点で会話できなくなります。これまでの会話と、そこから集めた意見はテーマに残ります。
+              </p>
+            )}
+            {deleteState.error && (
+              <p className="text-destructive text-sm" role="alert">
+                {deleteState.error}
+              </p>
+            )}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setDeleteState(null)}
+                disabled={deleteState.deleting}
+              >
+                キャンセル
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={handleDeleteQuestion}
+                disabled={deleteState.deleting}
+              >
+                {deleteState.deleting ? "削除中..." : "削除する"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 };
