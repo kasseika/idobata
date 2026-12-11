@@ -46,6 +46,11 @@ const fixtures = vi.hoisted(() => {
       "650000000000000000000015": { themeId: missingThemeId },
       // 公開中のテーマの、まだ公開していない下書きの論点（issue #272）
       "650000000000000000000016": { themeId: activeThemeId, status: "draft" },
+      // 公開中のテーマの、管理者が取り下げた論点（issue #272）
+      "650000000000000000000017": {
+        themeId: activeThemeId,
+        status: "withdrawn",
+      },
     } as Record<string, { themeId: string; status?: string }>,
   };
 });
@@ -222,6 +227,12 @@ describe("POST /api/likes/:targetType/:targetId（いいね）", () => {
 
   test("下書きの論点（issue #272）へのいいねは、存在しない対象と同じく 404 で拒否される", async () => {
     expect((await post("question", "650000000000000000000016")).status).toBe(
+      404
+    );
+  });
+
+  test("取り下げた論点（issue #272）へのいいねは拒否される（論点のページは読むだけ）", async () => {
+    expect((await post("question", "650000000000000000000017")).status).toBe(
       404
     );
   });

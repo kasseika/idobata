@@ -321,6 +321,8 @@ const ThemeDetail = () => {
             })) ?? [],
           issues: opinions.issues,
           solutions: opinions.solutions,
+          // 管理者が取り下げた論点（issue #272）。テーマが見せない設定なら空配列が届く
+          withdrawnQuestions: themeDetail?.withdrawnQuestions ?? [],
         };
 
     return (

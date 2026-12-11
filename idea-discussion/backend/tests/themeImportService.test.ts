@@ -825,3 +825,66 @@ describe("importThemeData: 重要論点の公開状態（issue #272）", () => {
     ]);
   });
 });
+
+describe("importThemeData: 取り下げ（issue #272）", () => {
+  test("取り下げた論点の表示の設定と、論点の取り下げの記録を引き継ぐ（取り下げた管理者は記録しない）", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+    const exportData: ThemeExportData = {
+      ...createMinimalExportData(),
+      theme: {
+        ...createMinimalExportData().theme,
+        showWithdrawnQuestions: false,
+      },
+      sharpQuestions: [
+        {
+          _exportId: "q_1",
+          _originalId: "650000000000000000000301",
+          questionText: "バスの本数を増やすべきだろうか？",
+          tags: [],
+          sourceProblemIds: [],
+          status: "withdrawn",
+          withdrawal: {
+            reason: "ほかの論点と内容が重なっているため",
+            withdrawnAt: "2026-12-01T01:00:00.000Z",
+            withdrawnBy: null,
+          },
+          createdAt: "2026-01-02T00:00:00.000Z",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        },
+      ],
+    };
+
+    const result = await importThemeData(exportData);
+
+    expect(result.isOk()).toBe(true);
+    const createdTheme = (Theme.create as ReturnType<typeof vi.fn>).mock
+      .calls[0][0][0];
+    expect(createdTheme.showWithdrawnQuestions).toBe(false);
+    const [inserted] = (SharpQuestion.insertMany as ReturnType<typeof vi.fn>)
+      .mock.calls[0][0];
+    expect(inserted.status).toBe("withdrawn");
+    expect(inserted.withdrawal).toEqual({
+      reason: "ほかの論点と内容が重なっているため",
+      withdrawnAt: new Date("2026-12-01T01:00:00.000Z"),
+    });
+  });
+
+  test("設定を持たない古いファイルのテーマは、取り下げた論点を表示する設定で作る", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+
+    const result = await importThemeData(createMinimalExportData());
+
+    expect(result.isOk()).toBe(true);
+    const createdTheme = (Theme.create as ReturnType<typeof vi.fn>).mock
+      .calls[0][0][0];
+    expect(createdTheme.showWithdrawnQuestions).toBe(true);
+  });
+});

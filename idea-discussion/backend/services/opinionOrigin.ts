@@ -17,7 +17,7 @@
 
 import mongoose from "mongoose";
 import { OPINION_ORIGIN_INSTRUCTIONS } from "../constants/defaultPrompts.js";
-import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
+import { isActiveQuestion } from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import OtherOpinions from "../models/OtherOpinions.js";
 import Problem from "../models/Problem.js";
@@ -133,7 +133,7 @@ export const findOriginStatement = async (
       if (
         !question ||
         String(question.themeId) !== themeId ||
-        !isParticipantVisibleQuestion(question)
+        !isActiveQuestion(question)
       ) {
         return null;
       }

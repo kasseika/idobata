@@ -13,6 +13,9 @@
  *       - 下書きの論点だけを、確認ダイアログを経て公開・削除できること（公開中の論点は削除できない）
  *       - 下書きの論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できないこと
  *       - 公開・削除に失敗したときは、ダイアログにエラーを表示すること
+ *   公開中の論点の取り下げ（issue #272）: 公開した論点は削除せず、理由を書いて取り下げられることを検証する。
+ *       - 公開中の論点だけに「取り下げる」を出し、理由を書かないと取り下げられないこと
+ *       - 取り下げた論点は「取り下げ済み」と、取り下げの理由・日付を表示し、生成ボタンを押せないこと
  *   テーマの切り替え: 前のテーマの応答や再読み込みで、新しいテーマの一覧を上書きしないことを検証する。
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
@@ -36,6 +39,7 @@ vi.mock("../../services/api/apiClient", () => ({
     generateDebateAnalysis: vi.fn(),
     deleteQuestion: vi.fn(),
     publishQuestion: vi.fn(),
+    withdrawQuestion: vi.fn(),
   },
 }));
 
@@ -608,6 +612,10 @@ describe("SharpQuestionsPanel の論点の状態と公開（issue #272）", () =
     expect(
       within(dialog).getByText(/削除できなくなります/)
     ).toBeInTheDocument();
+    // 検証: 生成済みの「その他の意見」は自動では作り直されないことを伝える
+    expect(
+      within(dialog).getByText(/「その他の意見」を作り直す/)
+    ).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "公開する" }));
 
@@ -649,6 +657,30 @@ describe("SharpQuestionsPanel の論点の状態と公開（issue #272）", () =
     ).toBeInTheDocument();
     expect(
       within(await findQuestionRow("在宅と出社の両立")).getByText("下書き")
+    ).toBeInTheDocument();
+  });
+
+  test("公開がサーバーの決まりで断られたとき（409）は、サーバーが返した理由を表示する", async () => {
+    // 前提: 以前の削除が途中で止まった論点を、公開しようとした
+    vi.mocked(apiClient.publishQuestion).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "この重要論点は削除の途中です。削除をやり直してください。",
+          409
+        )
+      )
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openPublishDialog(user, "在宅と出社の両立");
+
+    await user.click(within(dialog).getByRole("button", { name: "公開する" }));
+
+    expect(
+      await within(dialog).findByText(
+        "この重要論点は削除の途中です。削除をやり直してください。"
+      )
     ).toBeInTheDocument();
   });
 });
@@ -716,5 +748,185 @@ describe("SharpQuestionsPanel で別のテーマから戻ったとき（issue #2
     expect(
       within(dialog).queryByText("重要論点の削除に失敗しました。")
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("SharpQuestionsPanel の論点の取り下げ（issue #272）", () => {
+  /** 管理者が取り下げた論点 */
+  const withdrawnQuestion: Question = {
+    _id: "650000000000000000000013",
+    themeId: theme._id,
+    tagLine: "評価面談の廃止",
+    questionText: "評価面談を廃止するべきだろうか？",
+    status: "withdrawn",
+    withdrawal: {
+      reason: "ほかの論点と内容が重なっているため",
+      // 日本時間の 2026年12月1日 10時
+      withdrawnAt: "2026-12-01T01:00:00.000Z",
+    },
+    createdAt: "2026-11-12T09:00:00.000Z",
+    updatedAt: "2026-12-01T01:00:00.000Z",
+  };
+
+  beforeEach(() => {
+    vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(ok({}));
+    vi.mocked(apiClient.withdrawQuestion).mockReset();
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([workStyleQuestion, evaluationQuestion, withdrawnQuestion])
+    );
+  });
+
+  /** 論点の行の取り下げボタンを押し、開いた確認ダイアログを返す */
+  const openWithdrawDialog = async (
+    user: ReturnType<typeof userEvent.setup>,
+    tagLine: string
+  ) => {
+    const row = await findQuestionRow(tagLine);
+    await user.click(
+      within(row).getByRole("button", { name: `「${tagLine}」を取り下げる` })
+    );
+    return screen.findByRole("dialog");
+  };
+
+  test("公開中の論点だけに「取り下げる」を出す", async () => {
+    renderPanel();
+
+    expect(
+      within(await findQuestionRow("評価への納得感")).getByRole("button", {
+        name: "「評価への納得感」を取り下げる",
+      })
+    ).toBeInTheDocument();
+    expect(
+      within(await findQuestionRow("在宅と出社の両立")).queryByRole("button", {
+        name: /を取り下げる$/,
+      })
+    ).toBeNull();
+    expect(
+      within(await findQuestionRow("評価面談の廃止")).queryByRole("button", {
+        name: /を取り下げる$/,
+      })
+    ).toBeNull();
+  });
+
+  test("理由を書いて「取り下げる」を押すと、その理由で取り下げて一覧を読み直す", async () => {
+    vi.mocked(apiClient.withdrawQuestion).mockResolvedValue(
+      ok({ message: "Question withdrawn successfully" })
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openWithdrawDialog(user, "評価への納得感");
+
+    // 検証: 取り下げても論点と記録が残り、参加者に理由が表示されることを伝える
+    expect(
+      within(dialog).getByText(
+        /評価への納得感を高めるにはどうすればよいだろうか？/
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/参加者に表示されます/)
+    ).toBeInTheDocument();
+    // 検証: 生成済みの「その他の意見」は自動では作り直されないことを伝える
+    expect(
+      within(dialog).getByText(/「その他の意見」を作り直す/)
+    ).toBeInTheDocument();
+
+    await user.type(
+      within(dialog).getByLabelText("取り下げの理由"),
+      "ほかの論点と内容が重なっているため"
+    );
+    vi.mocked(apiClient.getQuestionsByTheme).mockClear();
+    await user.click(
+      within(dialog).getByRole("button", { name: "取り下げる" })
+    );
+
+    expect(apiClient.withdrawQuestion).toHaveBeenCalledWith(
+      theme._id,
+      evaluationQuestion._id,
+      "ほかの論点と内容が重なっているため"
+    );
+    expect(apiClient.getQuestionsByTheme).toHaveBeenCalledWith(theme._id);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("理由が空白だけのときは、「取り下げる」を押せない", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openWithdrawDialog(user, "評価への納得感");
+
+    await user.type(within(dialog).getByLabelText("取り下げの理由"), "   ");
+
+    expect(
+      within(dialog).getByRole("button", { name: "取り下げる" })
+    ).toBeDisabled();
+  });
+
+  test("取り下げに失敗したときは、ダイアログにエラーを表示し、書いた理由を残す", async () => {
+    vi.mocked(apiClient.withdrawQuestion).mockResolvedValue(
+      err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openWithdrawDialog(user, "評価への納得感");
+    await user.type(
+      within(dialog).getByLabelText("取り下げの理由"),
+      "ほかの論点と内容が重なっているため"
+    );
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "取り下げる" })
+    );
+
+    expect(
+      await within(dialog).findByText("重要論点の取り下げに失敗しました。")
+    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("取り下げの理由")).toHaveValue(
+      "ほかの論点と内容が重なっているため"
+    );
+  });
+
+  test("取り下げがサーバーの決まりで断られたとき（409）は、サーバーが返した理由を表示する", async () => {
+    // 前提: 別の管理者が、同じ論点を先に取り下げていた
+    vi.mocked(apiClient.withdrawQuestion).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "この重要論点はすでに取り下げられています。",
+          409
+        )
+      )
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openWithdrawDialog(user, "評価への納得感");
+    await user.type(
+      within(dialog).getByLabelText("取り下げの理由"),
+      "ほかの論点と内容が重なっているため"
+    );
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "取り下げる" })
+    );
+
+    expect(
+      await within(dialog).findByText(
+        "この重要論点はすでに取り下げられています。"
+      )
+    ).toBeInTheDocument();
+  });
+
+  test("取り下げた論点は「取り下げ済み」と、取り下げの理由・日付を表示し、生成ボタンを押せない", async () => {
+    renderPanel();
+    const row = await findQuestionRow("評価面談の廃止");
+
+    expect(within(row).getByText("取り下げ済み")).toBeInTheDocument();
+    expect(
+      within(row).getByText(/ほかの論点と内容が重なっているため/)
+    ).toBeInTheDocument();
+    expect(within(row).getByText(/2026年12月1日/)).toBeInTheDocument();
+    expect(
+      within(row).getByRole("button", {
+        name: "「評価面談の廃止」の論点まとめを更新する",
+      })
+    ).toBeDisabled();
   });
 });

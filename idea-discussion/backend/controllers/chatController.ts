@@ -24,7 +24,7 @@ import {
 } from "../constants/defaultPrompts.js";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
-import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
+import { isActiveQuestion } from "../constants/questionStatuses.js";
 import { MAX_REFERENCE_TOOL_ROUNDS } from "../constants/themeDocuments.js";
 import ChatThread from "../models/ChatThread.js";
 import QuestionLink from "../models/QuestionLink.js";
@@ -76,11 +76,32 @@ const resolveThreadQuestionId = async (
   if (
     !question ||
     String(question.themeId) !== themeId ||
-    !isParticipantVisibleQuestion(question)
+    !isActiveQuestion(question)
   ) {
     return undefined;
   }
   return questionId;
+};
+
+/** 取り下げた論点への送信を断るときの応答（issue #272） */
+const WITHDRAWN_QUESTION_CHAT_ERROR =
+  "This question has been withdrawn and no longer accepts new messages.";
+
+/**
+ * 指定した ID の論点が、取り下げた論点かを確かめる（issue #272）
+ *
+ * 目的: 取り下げた論点のページは読むだけにするため、その論点での新しい会話を断る。
+ * @returns 取り下げた論点なら true。ID の形式が不正・論点が無い場合は false（後続の処理に任せる）
+ */
+const isWithdrawnQuestionId = async (questionId: unknown): Promise<boolean> => {
+  if (
+    typeof questionId !== "string" ||
+    !mongoose.Types.ObjectId.isValid(questionId)
+  ) {
+    return false;
+  }
+  const question = await SharpQuestion.findById(questionId).lean();
+  return question?.status === "withdrawn";
 };
 
 /**
@@ -241,7 +262,18 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
           .json({ error: "You are not allowed to access this thread." });
       }
       console.log(`Found existing chat thread with ID: ${threadId}`);
+      // 取り下げた論点のスレッドには、取り下げる前の会話があっても追記させない（issue #272）
+      if (
+        chatThread.questionId &&
+        (await isWithdrawnQuestionId(String(chatThread.questionId)))
+      ) {
+        return res.status(409).json({ error: WITHDRAWN_QUESTION_CHAT_ERROR });
+      }
     } else {
+      // 取り下げた論点での新しい会話は、テーマ全体のスレッドにも回さずに断る（issue #272）
+      if (context === "question" && (await isWithdrawnQuestionId(questionId))) {
+        return res.status(409).json({ error: WITHDRAWN_QUESTION_CHAT_ERROR });
+      }
       // threadId がない場合は、同じユーザー・同じ論点（またはテーマ）の既存スレッドを探し、
       // 無ければ新規作成する。論点チャットで、論点が同じテーマのものであれば questionId を入れる
       const threadQuestionId = await resolveThreadQuestionId(
@@ -313,7 +345,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
         const isQuestionVisible =
           question !== null &&
           String(question.themeId) === themeId &&
-          isParticipantVisibleQuestion(question) &&
+          isActiveQuestion(question) &&
           (!hidesOpinions ||
             (await selectVisibleQuestions([question])).visibleQuestions.length >
               0);
@@ -457,7 +489,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
         // 下書きの論点（issue #272）は参加者に見せていないため、AI にも渡さない
         const allThemeQuestions = (
           await SharpQuestion.find({ themeId }).lean()
-        ).filter(isParticipantVisibleQuestion);
+        ).filter(isActiveQuestion);
         // k が有効なテーマでは、k を満たす論点だけを渡す
         const themeQuestions = hidesOpinions
           ? (await selectVisibleQuestions(allThemeQuestions)).visibleQuestions
@@ -878,7 +910,7 @@ const getThreadByUserAndQuestion = async (req: Request, res: Response) => {
     // First, get the question to find the themeId
     const question = await SharpQuestion.findById(questionId);
     // 下書きの論点（issue #272）は参加者に見せていないため、存在しない論点と同じく扱う
-    if (!question || !isParticipantVisibleQuestion(question)) {
+    if (!question || !isActiveQuestion(question)) {
       return res.status(404).json({ error: "Question not found" });
     }
 

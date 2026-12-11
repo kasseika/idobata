@@ -124,6 +124,29 @@ export interface Question {
   solutionCount?: number; // 追加: 関連する解決策の数
   likeCount?: number;
   themeId?: string;
+  /**
+   * 公開の状態（issue #272）。参加者向けの API は、受け付け中の論点と取り下げた論点だけを返す。
+   * 状態を持たない以前の論点は公開中として扱う
+   */
+  status?: "published" | "withdrawn";
+  /** 取り下げの記録（取り下げた論点だけが持つ） */
+  withdrawal?: QuestionWithdrawal;
+}
+
+/** 重要論点の取り下げの記録のうち、参加者に見せる部分（issue #272） */
+interface QuestionWithdrawal {
+  /** 管理者が書いた取り下げの理由 */
+  reason: string;
+  /** 取り下げた日時（ISO 8601 形式） */
+  withdrawnAt: string;
+}
+
+/** テーマ詳細の API が返す、管理者が取り下げた重要論点（issue #272） */
+export interface WithdrawnQuestion {
+  _id: string;
+  tagLine?: string;
+  questionText: string;
+  withdrawal: QuestionWithdrawal;
 }
 
 export interface PolicyDraft {

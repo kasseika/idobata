@@ -51,6 +51,8 @@ export interface ITheme extends BaseDocument {
   customPrompt?: string;
   /** 透明性表示フラグ。null の場合は SiteConfig の設定に従う */
   showTransparency: boolean | null;
+  /** 取り下げた重要論点を、参加者に読むだけの形で見せるか（issue #272）。既定は true */
+  showWithdrawnQuestions: boolean;
   /** クラスタリング結果 Map<stageId, Object> */
   clusteringResults: Map<string, object>;
   /** 最小寄与人数 k。null は無効。k 人以上が寄与した重要論点だけを表示する（draft のときだけ変更可） */
@@ -68,15 +70,30 @@ export interface ITheme extends BaseDocument {
 // =====================
 
 /** 重要論点モデル */
+/** 重要論点の取り下げの記録（issue #272） */
+export interface IQuestionWithdrawal {
+  /** 管理者が書いた取り下げの理由（参加者にも表示する） */
+  reason: string;
+  /** 取り下げた日時 */
+  withdrawnAt: Date;
+  /**
+   * 取り下げた管理者（AdminUser の ID）。参加者には表示しない。
+   * 注意: テーマのインポートで取り込んだ論点では、インポート先で再現できないため持たない
+   */
+  withdrawnBy?: Types.ObjectId;
+}
+
 export interface ISharpQuestion extends BaseDocument {
   questionText: string;
   /**
    * 公開の状態（issue #272）。draft は参加者に見せない。
    * 状態を持たない既存の論点は公開中として扱う（constants/questionStatuses.ts）
    */
-  status?: "draft" | "published";
+  status?: "draft" | "published" | "withdrawn";
   /** 下書きの削除を始めた日時（issue #272）。この印がある論点は公開できない */
   deletionStartedAt?: Date;
+  /** 取り下げの記録（issue #272）。status が withdrawn の論点だけが持つ */
+  withdrawal?: IQuestionWithdrawal;
   tagLine?: string;
   tags: string[];
   sourceProblemIds: Types.ObjectId[];

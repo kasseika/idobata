@@ -239,6 +239,67 @@ describe("validateExportData", () => {
     });
   });
 
+  describe("異常系: 重要論点の状態（issue #272）", () => {
+    /** 状態と取り下げの記録を指定した重要論点を1件持つデータ */
+    const createDataWithQuestion = (
+      question: Record<string, unknown>
+    ): unknown => ({
+      ...createMinimalExportData(),
+      sharpQuestions: [
+        {
+          _exportId: "q_001",
+          _originalId: "507f1f77bcf86cd799439014",
+          questionText: "どのようにすれば高齢者の移動手段を確保できるか？",
+          tagLine: "移動手段の確保",
+          tags: [],
+          sourceProblemIds: [],
+          createdAt: "2026-01-02T00:00:00.000Z",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          ...question,
+        },
+      ],
+    });
+
+    test("知らない状態の重要論点があれば、書き込む前に err を返す", () => {
+      const result = validateExportData(
+        createDataWithQuestion({ status: "非公開" })
+      );
+
+      expect(result.isErr()).toBe(true);
+      if (result.isErr()) {
+        expect(result.error.message).toContain("q_001");
+      }
+    });
+
+    test("取り下げた重要論点に取り下げの記録が無ければ err を返す", () => {
+      const result = validateExportData(
+        createDataWithQuestion({ status: "withdrawn" })
+      );
+
+      expect(result.isErr()).toBe(true);
+      if (result.isErr()) {
+        expect(result.error.message).toContain("q_001");
+      }
+    });
+
+    test("取り下げの記録がそろった取り下げた重要論点と、状態の無い以前の論点は ok を返す", () => {
+      const withdrawn = validateExportData(
+        createDataWithQuestion({
+          status: "withdrawn",
+          withdrawal: {
+            reason: "ほかの論点と内容が重なっているため",
+            withdrawnAt: "2026-12-01T01:00:00.000Z",
+            withdrawnBy: null,
+          },
+        })
+      );
+      const legacy = validateExportData(createDataWithQuestion({}));
+
+      expect(withdrawn.isOk()).toBe(true);
+      expect(legacy.isOk()).toBe(true);
+    });
+  });
+
   describe("異常系: 参照整合性エラー", () => {
     test("chatThread の extractedProblemIds に存在しない _exportId が含まれる場合は err を返す", () => {
       // 準備: p_999 は problems に存在しない

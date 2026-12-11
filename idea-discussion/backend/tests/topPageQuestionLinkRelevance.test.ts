@@ -4,6 +4,8 @@
  * 目的: issue #263 のうち、トップページ（getTopPageData）について次の仕様を検証する。
  *       - 重要論点の課題数・解決策数に、関連度 0.8 未満の紐付けと関連度のない紐付けを数えない
  *       - 最新の意見に添える重要論点は、関連度 0.8 以上の紐付けの論点から選ぶ
+ *       - 意見が取り下げた論点（issue #272）にも紐付いていて、その紐付けが先に見つかっても、
+ *         参加者に見せる論点（公開中）を添える
  * 前提: Mongoose モデル・寄与人数の判定・userController の getUser はモックする。
  *       QuestionLink は、クエリの条件を MongoDB と同じ規則で当てはめるメモリ上の実装に置き換える。
  */
@@ -17,6 +19,8 @@ const ids = vi.hoisted(() => ({
   relatedQuestionId: "650000000000000000000101",
   // 意見と同じテーマだが、意見とは関連の薄い論点
   looselyRelatedQuestionId: "650000000000000000000102",
+  // 管理者が取り下げた論点（issue #272）
+  withdrawnQuestionId: "650000000000000000000103",
   latestProblemId: "650000000000000000000201",
   otherProblemId: "650000000000000000000202",
   unscoredProblemId: "650000000000000000000203",
@@ -35,6 +39,12 @@ const questions = vi.hoisted(() => ({
     questionText: "在宅勤務の日の孤立感をどう減らせるだろうか？",
     tagLine: "在宅勤務の孤立感",
   },
+  [ids.withdrawnQuestionId]: {
+    _id: ids.withdrawnQuestionId,
+    questionText: "在宅勤務の手当を廃止するべきだろうか？",
+    tagLine: "在宅勤務の手当",
+    status: "withdrawn",
+  },
 }));
 
 const links = vi.hoisted<FakeQuestionLink[]>(() => [
@@ -45,6 +55,14 @@ const links = vi.hoisted<FakeQuestionLink[]>(() => [
     linkedItemType: "problem",
     linkType: "prompts_question",
     relevanceScore: 0.5,
+  },
+  // 最新の意見は、取り下げた論点にも強く紐付いている（公開中の論点より先に見つかる位置に置く）
+  {
+    questionId: ids.withdrawnQuestionId,
+    linkedItemId: ids.latestProblemId,
+    linkedItemType: "problem",
+    linkType: "prompts_question",
+    relevanceScore: 0.95,
   },
   {
     questionId: ids.relatedQuestionId,
@@ -167,6 +185,15 @@ vi.mock("../models/QuestionLink.js", async () => {
             : null;
         }),
       })),
+      // 条件に一致するすべての紐付けを、論点を populate した形で（登録順に）返す
+      find: vi.fn((filter: Record<string, unknown>) => ({
+        populate: vi.fn(async () =>
+          matching(filter).map((link) => ({
+            ...link,
+            questionId: questions[link.questionId],
+          }))
+        ),
+      })),
       countDocuments: vi.fn(
         async (filter: Record<string, unknown>) => matching(filter).length
       ),
@@ -220,5 +247,13 @@ describe("getTopPageData の紐付けの関連度", () => {
     expect(opinion.questionTitle).toBe(
       "在宅勤務の通信費を自己負担にするのは望ましいだろうか？"
     );
+  });
+
+  test("取り下げた論点との紐付けが先に見つかっても、公開中の論点を添えること", async () => {
+    const body = await fetchTopPage();
+
+    // 前提: 最新の意見は、取り下げた論点（0.95）と公開中の論点（0.9）の両方に紐付いている
+    const [opinion] = body.latestOpinions;
+    expect(opinion.questionId).toBe(ids.relatedQuestionId);
   });
 });

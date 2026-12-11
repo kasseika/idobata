@@ -7,6 +7,8 @@
  *       - 「AIで下書きを作る」で、入力中のタイトル・説明・タグ、参考資料、「参加者に聞きたいこと」から、
  *         タイトル・説明・タグの下書きを AI に作らせられる（issue #201, #241）。どのステータスでも使える。
  *         今の内容と並べて確認してから反映し、反映してもテーマは保存しない
+ *       - 「取り下げた論点を参加者に見せる」（issue #272）を、どのステータスでも切り替えて保存できる。
+ *         設定の無い以前のテーマでは、見せる（チェックあり）として表示する
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -293,5 +295,43 @@ describe("ThemeForm の「AIで下書きを作る」（issue #201, #241）", () 
     expect(await screen.findByRole("dialog")).not.toHaveTextContent(
       "意見募集中のテーマです。"
     );
+  });
+});
+
+describe("ThemeForm の取り下げた論点の表示設定（issue #272）", () => {
+  /** 公開中で、取り下げた論点を参加者に見せる設定のテーマ */
+  const activeTheme: Theme = {
+    ...draftTheme,
+    status: "active",
+    showWithdrawnQuestions: true,
+  };
+
+  test("公開中のテーマでも、チェックを外して保存すると「見せない」を送る", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.updateTheme).mockResolvedValue(ok(activeTheme));
+    renderForm({ theme: activeTheme });
+
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "取り下げた論点を参加者に見せる",
+    });
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toBeEnabled();
+
+    await user.click(checkbox);
+    await user.click(screen.getByRole("button", { name: "更新" }));
+
+    const [, payload] = vi.mocked(apiClient.updateTheme).mock.calls[0];
+    expect(payload.showWithdrawnQuestions).toBe(false);
+  });
+
+  test("設定の無い以前のテーマでは、見せる（チェックあり）として表示する", async () => {
+    const { showWithdrawnQuestions: _omitted, ...legacyTheme } = activeTheme;
+    renderForm({ theme: legacyTheme });
+
+    expect(
+      await screen.findByRole("checkbox", {
+        name: "取り下げた論点を参加者に見せる",
+      })
+    ).toBeChecked();
   });
 });
