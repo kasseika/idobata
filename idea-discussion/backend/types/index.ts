@@ -440,6 +440,11 @@ export interface IThemeDocument extends BaseDocument {
    * 生成の結果・編集・取り消しは、読んだ（書いた）版のままの資料にだけ書き込む（同時の操作で上書きしないため）
    */
   sourceGuideRevision: number;
+  /**
+   * 本文の版（issue #273）。本文が変わるたび（編集と、変更履歴の保存に失敗したときの取り消し）に1つ進める。
+   * AI が引用した箇所（段落番号）が、どの本文に対するものかを見分けるために使う
+   */
+  textRevision: number;
   createdBy?: Types.ObjectId;
 }
 

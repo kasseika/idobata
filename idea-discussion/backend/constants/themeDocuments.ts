@@ -42,6 +42,26 @@ export const MAX_THEME_DOCUMENT_FILE_SIZE = 5 * 1024 * 1024;
 export const MAX_THEME_DOCUMENT_TOTAL_CHARS = 100_000;
 
 /**
+ * 参考資料の1段落の最大文字数（issue #273）
+ *
+ * 注意: 段落は、検索結果・読み取り・引用で箇所を指す単位になる。
+ *       改行のない長い資料でも箇所を細かく指せるよう、これより長い行は分ける
+ */
+export const MAX_PARAGRAPH_CHARS = 500;
+
+/** 目次に載せる見出しの最大文字数。これより長い見出しは末尾を省く（issue #273） */
+export const MAX_HEADING_CHARS = 24;
+
+/** 資料の検索で、一度に受け付けるキーワードの最大件数（issue #273） */
+export const MAX_SEARCH_KEYWORDS = 5;
+
+/** 資料の検索で、1つのキーワードの最大文字数（issue #273） */
+export const MAX_SEARCH_KEYWORD_CHARS = 50;
+
+/** 資料の検索で、既定で返す一致の最大件数（issue #273） */
+export const DEFAULT_MAX_SEARCH_HITS = 8;
+
+/**
  * 型ガード: 値が対応している参考資料の形式かを判定する
  */
 export const isThemeDocumentFileType = (

@@ -420,12 +420,13 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
     }
 
     // 読み込んだときのテキストのままの場合だけ更新する（他の操作の変更を黙って上書きしないため）
-    // テキストが変わると古いソースガイドは本文と食い違うため外し、新しいテキストで生成し直す
+    // テキストが変わると古いソースガイドは本文と食い違うため外し、新しいテキストで生成し直す。
+    // 本文の版（textRevision）も進め、古い本文の段落番号を指す引用と区別できるようにする（issue #273）
     const updated = await ThemeDocument.findOneAndUpdate(
       { _id: normalizedDocumentId, themeId, text: target.text },
       {
         $set: { text, sourceGuide: null, sourceGuideStatus: "generating" },
-        $inc: { sourceGuideRevision: 1 },
+        $inc: { sourceGuideRevision: 1, textRevision: 1 },
       },
       { new: true }
     ).lean();
@@ -461,6 +462,8 @@ export const updateThemeDocument = async (req: Request, res: Response) => {
                 sourceGuide: target.sourceGuide ?? null,
                 sourceGuideStatus: target.sourceGuideStatus ?? "none",
               },
+              // 本文を戻すことも本文の変更なので、版を進める（編集後の版を指す引用を、戻した本文に当てはめないため）
+              $inc: { textRevision: 1 },
             }
           ).lean()
       );
