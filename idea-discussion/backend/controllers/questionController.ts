@@ -11,7 +11,12 @@ import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
-import { isParticipantVisibleQuestion } from "../constants/questionStatuses.js";
+import {
+  MAX_WITHDRAWAL_REASON_LENGTH,
+  isActiveQuestion,
+  isQuestionShownToParticipants,
+  toParticipantWithdrawal,
+} from "../constants/questionStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
 import Problem from "../models/Problem.js";
@@ -32,6 +37,7 @@ import {
   publishDraftQuestion,
 } from "../services/questionDraftService.js";
 import { getVisualReport as getQuestionVisualReport } from "../services/questionVisualReportGenerator.js";
+import { withdrawPublishedQuestion } from "../services/questionWithdrawalService.js";
 import { generateDebateAnalysisTask } from "../workers/debateAnalysisGenerator.js";
 import { generateDigestDraft } from "../workers/digestGenerator.js";
 import { generatePolicyDraft } from "../workers/policyGenerator.js";
@@ -48,15 +54,20 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
 
   try {
     const question = await SharpQuestion.findById(questionId);
-    // 下書きの論点（issue #272）は参加者に見せていないため、存在しない論点と同じく扱う
-    if (!question || !isParticipantVisibleQuestion(question)) {
+    if (!question) {
+      return res.status(404).json({ message: "Question not found" });
+    }
+
+    const theme = await Theme.findById(question.themeId)
+      .select("minContributors showWithdrawnQuestions")
+      .lean();
+    // 下書きの論点と、テーマが見せない設定の取り下げた論点（issue #272）は、存在しない論点と同じく扱う。
+    // テーマが見せる設定の取り下げた論点は、読むだけのページのために返す
+    if (theme === null || !isQuestionShownToParticipants(question, theme)) {
       return res.status(404).json({ message: "Question not found" });
     }
 
     // k が有効なテーマでは、k 人未満しか寄与していない論点を存在しないものとして扱う
-    const theme = await Theme.findById(question.themeId)
-      .select("minContributors")
-      .lean();
     const hidesOpinions = theme !== null && hidesIndividualOpinions(theme);
     if (hidesOpinions) {
       const { visibleQuestions } = await selectVisibleQuestions([question]);
@@ -181,11 +192,16 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
     // 5. 対話数（オピニオンの数）= 関連するProblemとSolutionの総数
     const dialogueCount = relatedProblems.length + relatedSolutions.length;
 
+    const questionObject = question.toObject();
     res.status(200).json({
       question: {
         ...(hidesOpinions
-          ? omitProblemReferences(question.toObject())
-          : question.toObject()),
+          ? omitProblemReferences(questionObject)
+          : questionObject),
+        // 取り下げの記録は、参加者に見せてよい部分（理由・日時）だけを返す
+        ...(questionObject.withdrawal
+          ? { withdrawal: toParticipantWithdrawal(questionObject.withdrawal) }
+          : {}),
         voteCount,
       },
       // k が有効なテーマでは、個々の課題文・解決策文を返さない（件数は dialogueCount で返す）
@@ -472,7 +488,7 @@ export const getQuestionsByTheme = async (req: Request, res: Response) => {
     const questions =
       req.user?.role === "admin"
         ? allQuestions
-        : allQuestions.filter(isParticipantVisibleQuestion);
+        : allQuestions.filter(isActiveQuestion);
 
     // k が有効なテーマでは、k 人以上が寄与した論点だけを返し、
     // 課題 ID を持つフィールド（クラスタリング結果など）も返さない（issue #146）
@@ -663,3 +679,75 @@ export const deleteQuestion = handleDraftOperation(
   "delete",
   deleteDraftQuestionWithRelatedData
 );
+
+/**
+ * POST /api/themes/:themeId/questions/:questionId/withdraw - 公開中の重要論点を取り下げる（管理者用、issue #272）
+ *
+ * 目的: 公開後の論点は削除させず、理由を書いて取り下げさせる。取り下げの記録（理由・日時・管理者）を残す。
+ * 入力: ボディの reason（必須。前後の空白を除いて1〜MAX_WITHDRAWAL_REASON_LENGTH 文字）
+ * 応答: 200 取り下げた / 400 入力が不正 / 404 URL のテーマに属する論点がない /
+ *       409 下書き（削除で整理する）またはすでに取り下げ済み
+ */
+export const withdrawQuestion = async (req: Request, res: Response) => {
+  const { themeId, questionId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(themeId)) {
+    return res.status(400).json({ message: "Invalid theme ID format" });
+  }
+  if (!mongoose.Types.ObjectId.isValid(questionId)) {
+    return res.status(400).json({ message: "Invalid question ID format" });
+  }
+  const rawReason: unknown = req.body?.reason;
+  const reason = typeof rawReason === "string" ? rawReason.trim() : "";
+  if (reason.length === 0 || reason.length > MAX_WITHDRAWAL_REASON_LENGTH) {
+    return res.status(400).json({
+      message: `取り下げの理由を1〜${MAX_WITHDRAWAL_REASON_LENGTH}文字で入力してください。`,
+    });
+  }
+  // protect・admin を通った後のため、管理者の ID は必ずある
+  const adminId = req.user?.id;
+  if (!adminId) {
+    return res.status(401).json({ message: "Not authorized" });
+  }
+
+  try {
+    const result = await withdrawPublishedQuestion(
+      themeId,
+      questionId,
+      reason,
+      new mongoose.Types.ObjectId(String(adminId))
+    );
+    switch (result) {
+      case "done":
+        return res
+          .status(200)
+          .json({ message: "Question withdrawn successfully" });
+      case "notFound":
+        return res.status(404).json({ message: "Question not found" });
+      case "draft":
+        return res.status(409).json({
+          message:
+            "下書きの重要論点は取り下げられません。不要な下書きは削除してください。",
+        });
+      case "alreadyWithdrawn":
+        return res
+          .status(409)
+          .json({ message: "この重要論点はすでに取り下げられています。" });
+      default: {
+        const exhaustive: never = result;
+        return exhaustive;
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Error during withdrawal of question %s of theme %s:",
+      questionId,
+      themeId,
+      error
+    );
+    return res.status(500).json({
+      message: "Error during withdrawal of question",
+      error: (error as Error).message,
+    });
+  }
+};

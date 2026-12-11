@@ -216,22 +216,28 @@ describe("getAllThemes コントローラー", () => {
       (SharpQuestion.aggregate as ReturnType<typeof vi.fn>).mock.calls[0][0][0]
         .$match;
 
-    test("参加者向けには、下書きの論点を数えない条件で集計すること", async () => {
+    test("参加者向けには、下書き・取り下げた論点を数えない条件で集計すること", async () => {
       mockThemeFindSorted([]);
 
       const { req, res } = createMockReqRes();
       await getAllThemes(req as unknown as Request, res as unknown as Response);
 
-      expect(questionCountMatch()).toMatchObject({ status: { $ne: "draft" } });
+      expect(questionCountMatch().status.$nin).toEqual(
+        expect.arrayContaining(["draft", "withdrawn"])
+      );
     });
 
-    test("管理者向けには、下書きの論点も数えること", async () => {
+    test("管理者が参加者の画面を開いても、テーマのページと同じく下書き・取り下げた論点を数えないこと", async () => {
+      // 前提: 論点の数は参加者の画面だけが表示する。管理者がログインしたまま参加者の画面を開くと、
+      //       管理者として呼ばれる。テーマのページは下書き・取り下げた論点を出さないため、数もそろえる
       mockThemeFindSorted([]);
 
       const { req, res } = createMockReqRes({}, { role: "admin" });
       await getAllThemes(req as unknown as Request, res as unknown as Response);
 
-      expect(questionCountMatch()).not.toHaveProperty("status");
+      expect(questionCountMatch().status.$nin).toEqual(
+        expect.arrayContaining(["draft", "withdrawn"])
+      );
     });
   });
 
@@ -372,6 +378,49 @@ const createMockThemeDoc = (overrides: Record<string, unknown> = {}) => ({
   pipelineConfig: new Map(),
   tags: [],
   ...overrides,
+});
+
+describe("updateTheme コントローラー - 取り下げた論点の表示（issue #272）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test.each(["draft", "active", "closed"] as const)(
+    "status=%s のテーマでも、取り下げた論点を表示するかを変えられること",
+    async (status) => {
+      // 前提: 意見募集中・終了後にも、取り下げた論点の見せ方を変えたい場合がある
+      const mockTheme = createMockThemeDoc({ status });
+      (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockTheme);
+      (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(
+        mockTheme
+      );
+
+      const { req, res } = createUpdateMockReqRes({
+        showWithdrawnQuestions: false,
+      });
+      await updateTheme(req as unknown as Request, res as unknown as Response);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const updateObject = (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>)
+        .mock.calls[0][1];
+      expect(updateObject).toMatchObject({ showWithdrawnQuestions: false });
+    }
+  );
+
+  test("送られていなければ、取り下げた論点の表示の設定を変えないこと", async () => {
+    const mockTheme = createMockThemeDoc({ status: "active" });
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockTheme);
+    (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(
+      mockTheme
+    );
+
+    const { req, res } = createUpdateMockReqRes({ title: "タイトル更新" });
+    await updateTheme(req as unknown as Request, res as unknown as Response);
+
+    const updateObject = (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>)
+      .mock.calls[0][1];
+    expect(updateObject).not.toHaveProperty("showWithdrawnQuestions");
+  });
 });
 
 describe("updateTheme コントローラー - ステータスベースプロンプトロック制御", () => {

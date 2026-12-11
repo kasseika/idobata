@@ -7,6 +7,8 @@
  * 生成した論点は下書きになり、参加者には表示されない（issue #272）。管理者は下書きの論点を、
  * 確認ダイアログを経て公開・削除できる。公開した論点は参加者が見ているため削除できない。
  * 下書きの論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できない（公開してから生成する）。
+ * 公開中の論点は、理由を書いて取り下げられる。取り下げた論点と記録は残り、テーマの設定に従って
+ * 参加者に理由とともに表示される。取り下げた論点でも生成はできない。
  *
  * 注意: ここでの操作は API をすぐに呼び出す。テーマ設定のフォームの保存とは関係しない。
  */
@@ -55,7 +57,7 @@ const DRAFT_QUESTION_ACTIONS: Record<
   publish: {
     title: "重要論点を公開",
     consequence:
-      "を公開します。公開すると参加者に表示され、削除できなくなります。",
+      "を公開します。公開すると参加者に表示され、削除できなくなります。「その他の意見」を生成済みの場合、この論点で扱われる意見が残って見えることがあるため、公開した後に「その他の意見」を作り直すと反映されます。",
     confirmLabel: "公開する",
     runningLabel: "公開しています...",
     errorMessage: "重要論点の公開に失敗しました。",
@@ -91,6 +93,58 @@ interface PendingAction {
 const isDraftQuestion = (question: Question): boolean =>
   question.status === "draft";
 
+/**
+ * 取り下げた論点かを判定する（issue #272）
+ */
+const isWithdrawnQuestion = (question: Question): boolean =>
+  question.status === "withdrawn";
+
+/**
+ * イラストまとめ・論点まとめ・市民意見レポートを生成できない論点かを判定する
+ *
+ * 下書き（公開前）と取り下げた論点では生成できない。バックエンドも 409 で拒否する。
+ */
+const isGenerationBlocked = (question: Question): boolean =>
+  isDraftQuestion(question) || isWithdrawnQuestion(question);
+
+/** サーバーが業務上の決まりで操作を断ったときの HTTP ステータス */
+const HTTP_STATUS_CONFLICT = 409;
+
+/**
+ * 公開・削除・取り下げの失敗を、ダイアログに出す文にする
+ *
+ * サーバーが決まりで断った場合（409。削除の途中・公開済み・取り下げ済みなど）は、
+ * 管理者向けに書かれた理由をそのまま出す。それ以外（通信の失敗・サーバーの不具合）は、操作ごとの決まった文を出す。
+ */
+const describeActionError = (
+  error: { status?: number; message: string },
+  fallbackMessage: string
+): string =>
+  error.status === HTTP_STATUS_CONFLICT ? error.message : fallbackMessage;
+
+/** 取り下げの理由の上限の文字数。バックエンドの上限（MAX_WITHDRAWAL_REASON_LENGTH）と同じ値にする */
+const MAX_WITHDRAWAL_REASON_LENGTH = 500;
+
+/** 公開中の論点の取り下げの確認ダイアログの状態（null は閉じている） */
+interface PendingWithdrawal {
+  question: Question;
+  /** 入力中の取り下げの理由 */
+  reason: string;
+  running: boolean;
+  error: string | null;
+}
+
+/**
+ * 取り下げた日時を「2026年12月1日」の形の日本時間の日付にする
+ */
+const formatWithdrawalDate = (withdrawnAt: string): string =>
+  new Date(withdrawnAt).toLocaleDateString("ja-JP", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    timeZone: "Asia/Tokyo",
+  });
+
 const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(
@@ -112,6 +166,8 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(
     null
   );
+  const [pendingWithdrawal, setPendingWithdrawal] =
+    useState<PendingWithdrawal | null>(null);
   // 重要論点ごとの「気になる」の数（issue #178）。未取得・取得失敗のときは null
   const [likeCounts, setLikeCounts] = useState<Record<string, number> | null>(
     null
@@ -131,6 +187,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     // 前のテーマの論点を、切り替え後のテーマで公開・削除できる状態を残さない。
     // 前のテーマで始めた操作の応答も、切り替え後（同じテーマに戻った後を含む）には反映しない
     setPendingAction(null);
+    setPendingWithdrawal(null);
     latestActionRequestRef.current += 1;
     fetchQuestions(themeId);
     return () => {
@@ -338,7 +395,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       setPendingAction({
         ...pendingAction,
         running: false,
-        error: DRAFT_QUESTION_ACTIONS[action].errorMessage,
+        error: describeActionError(
+          result.error,
+          DRAFT_QUESTION_ACTIONS[action].errorMessage
+        ),
       });
       return;
     }
@@ -347,6 +407,48 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     if (action === "delete" && selectedQuestionId === question._id) {
       setSelectedQuestionId(null);
     }
+    await fetchQuestions(themeId);
+  };
+
+  /**
+   * 確認ダイアログで書いた理由で公開中の論点を取り下げ、一覧を読み直す（issue #272）
+   *
+   * 注意: 失敗したときはダイアログを開いたまま、書いた理由を残してエラーを表示する。
+   *       テーマを切り替えた後に届いた応答は、公開・削除と同じく無視する。
+   */
+  const handleConfirmWithdrawal = async () => {
+    if (pendingWithdrawal === null) return;
+    const reason = pendingWithdrawal.reason.trim();
+    if (reason.length === 0) return;
+    const requestId = ++latestActionRequestRef.current;
+    setPendingWithdrawal({ ...pendingWithdrawal, running: true, error: null });
+
+    const result = await apiClient.withdrawQuestion(
+      themeId,
+      pendingWithdrawal.question._id,
+      reason
+    );
+    if (requestId !== latestActionRequestRef.current) {
+      return;
+    }
+    if (result.isErr()) {
+      console.error(
+        "Failed to withdraw question %s:",
+        pendingWithdrawal.question._id,
+        result.error
+      );
+      setPendingWithdrawal({
+        ...pendingWithdrawal,
+        running: false,
+        error: describeActionError(
+          result.error,
+          "重要論点の取り下げに失敗しました。"
+        ),
+      });
+      return;
+    }
+
+    setPendingWithdrawal(null);
     await fetchQuestions(themeId);
   };
 
@@ -621,10 +723,43 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                             公開する
                           </button>
                         </div>
+                      ) : isWithdrawnQuestion(question) ? (
+                        <div className="flex flex-col items-start gap-1 whitespace-normal">
+                          <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium">
+                            取り下げ済み
+                          </span>
+                          {question.withdrawal && (
+                            <p className="text-xs text-muted-foreground max-w-xs">
+                              {formatWithdrawalDate(
+                                question.withdrawal.withdrawnAt
+                              )}
+                              ・理由: {question.withdrawal.reason}
+                            </p>
+                          )}
+                        </div>
                       ) : (
-                        <span className="px-3 py-1 bg-success/20 text-success-foreground rounded-full text-sm font-medium">
-                          公開中
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="px-3 py-1 bg-success/20 text-success-foreground rounded-full text-sm font-medium">
+                            公開中
+                          </span>
+                          {/* 公開中の論点は削除できないため、理由を書いて取り下げる */}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPendingWithdrawal({
+                                question,
+                                reason: "",
+                                running: false,
+                                error: null,
+                              });
+                            }}
+                            aria-label={`「${question.tagLine}」を取り下げる`}
+                            className="px-3 py-1 border border-input rounded-full text-sm font-medium hover:bg-muted"
+                            type="button"
+                          >
+                            取り下げる
+                          </button>
+                        </div>
                       )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
@@ -635,7 +770,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           handleGenerateVisualReport(question._id);
                         }}
                         disabled={
-                          isDraftQuestion(question) ||
+                          isGenerationBlocked(question) ||
                           isGeneratingVisualReport[question._id]
                         }
                         aria-label={`「${question.tagLine}」のイラストまとめを更新する`}
@@ -681,7 +816,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           handleGenerateDebateAnalysis(question._id, e);
                         }}
                         disabled={
-                          isDraftQuestion(question) ||
+                          isGenerationBlocked(question) ||
                           isGeneratingDebateAnalysis[question._id]
                         }
                         aria-label={`「${question.tagLine}」の論点まとめを更新する`}
@@ -727,7 +862,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           handleGenerateReport(question._id, e);
                         }}
                         disabled={
-                          isDraftQuestion(question) ||
+                          isGenerationBlocked(question) ||
                           isGeneratingReports[question._id]
                         }
                         aria-label={`「${question.tagLine}」の市民意見レポートを更新する`}
@@ -844,6 +979,83 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                 {pendingAction.running
                   ? DRAFT_QUESTION_ACTIONS[pendingAction.action].runningLabel
                   : DRAFT_QUESTION_ACTIONS[pendingAction.action].confirmLabel}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* 公開中の論点の取り下げの確認ダイアログ（issue #272） */}
+      <Dialog
+        open={pendingWithdrawal !== null}
+        onOpenChange={(open) => {
+          // 処理中は閉じない（完了時に、閉じた後の別の論点の確認を上書きしないため）
+          if (!open && !pendingWithdrawal?.running) setPendingWithdrawal(null);
+        }}
+      >
+        {pendingWithdrawal && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>重要論点を取り下げ</DialogTitle>
+              <DialogDescription>
+                「{pendingWithdrawal.question.questionText}
+                」を取り下げます。新しい会話やレポートの対象から外れますが、論点とこれまでの意見は残ります。
+                取り下げの理由と日付は、テーマの設定に従って参加者に表示されます。元に戻せません。
+                「その他の意見」を生成済みの場合、取り下げた後に「その他の意見」を作り直すと、この論点で扱っていた意見が加わります。
+              </DialogDescription>
+            </DialogHeader>
+            <div>
+              <label
+                htmlFor="withdrawalReason"
+                className="block text-sm font-medium mb-1"
+              >
+                取り下げの理由
+              </label>
+              <textarea
+                id="withdrawalReason"
+                value={pendingWithdrawal.reason}
+                onChange={(e) =>
+                  setPendingWithdrawal({
+                    ...pendingWithdrawal,
+                    reason: e.target.value,
+                  })
+                }
+                readOnly={pendingWithdrawal.running}
+                maxLength={MAX_WITHDRAWAL_REASON_LENGTH}
+                rows={4}
+                className="w-full px-3 py-2 border border-input rounded focus:outline-none focus:ring-2 focus:ring-ring text-sm"
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                {pendingWithdrawal.reason.length}/{MAX_WITHDRAWAL_REASON_LENGTH}
+                字
+              </p>
+            </div>
+            {pendingWithdrawal.error && (
+              <p className="text-destructive text-sm" role="alert">
+                {pendingWithdrawal.error}
+              </p>
+            )}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setPendingWithdrawal(null)}
+                disabled={pendingWithdrawal.running}
+              >
+                キャンセル
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={handleConfirmWithdrawal}
+                disabled={
+                  pendingWithdrawal.running ||
+                  pendingWithdrawal.reason.trim().length === 0
+                }
+              >
+                {pendingWithdrawal.running
+                  ? "取り下げています..."
+                  : "取り下げる"}
               </Button>
             </DialogFooter>
           </DialogContent>

@@ -248,6 +248,8 @@ export async function importThemeData(
         pipelineConfig: pipelineConfigMap,
         embeddingModel: exportData.theme.embeddingModel ?? undefined,
         showTransparency: exportData.theme.showTransparency,
+        // 設定を持たない古いファイルは、既定値（取り下げた論点を見せる）にする
+        showWithdrawnQuestions: exportData.theme.showWithdrawnQuestions ?? true,
         createdAt: new Date(exportData.theme.createdAt),
         updatedAt: new Date(exportData.theme.updatedAt),
       },
@@ -391,6 +393,15 @@ export async function importThemeData(
           sourceProblemIds: resolveIdArray(q.sourceProblemIds),
           // 状態の無い古いファイルの論点は、書き出した時点で参加者に見えていたため公開中にする
           status: resolveQuestionStatus(q.status),
+          // 取り下げた管理者はインポート先で再現不可能なため記録しない
+          ...(q.withdrawal
+            ? {
+                withdrawal: {
+                  reason: q.withdrawal.reason,
+                  withdrawnAt: new Date(q.withdrawal.withdrawnAt),
+                },
+              }
+            : {}),
           createdAt: new Date(q.createdAt),
           updatedAt: new Date(q.updatedAt),
         }))

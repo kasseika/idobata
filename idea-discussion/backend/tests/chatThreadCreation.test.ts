@@ -6,6 +6,7 @@
  *       - 送信 API（POST）が threadId なしで呼ばれたとき、論点チャットなら questionId 付きで作る
  *       - 同じユーザー・同じ論点（テーマ）のスレッドが既にあれば、新しく作らずそれに追記する
  *       - 二重送信などで一意インデックス違反（E11000）が起きても、既存スレッドに追記して成功させる
+ *       - 取り下げた論点（issue #272）では、新しい会話を受け付けない（論点のページは読むだけ）
  * 前提: 実際の Express ルーターをマウントし、Mongoose モデルと LLM 呼び出しはモックする。
  */
 import express from "express";
@@ -96,7 +97,7 @@ const basePath = `/api/themes/${fixtures.themeId}/chat`;
 /** findById(...).lean() / await のどちらでも値が得られる論点クエリ */
 const questionQuery = (
   themeId: string,
-  status: "draft" | "published" = "published"
+  status: "draft" | "published" | "withdrawn" = "published"
 ) => {
   const doc = {
     _id: fixtures.questionId,
@@ -344,5 +345,72 @@ describe("下書きの重要論点（issue #272）", () => {
 
     expect(res.status).toBe(200);
     expect(chatThreadMock.constructed[0].questionId).toBeUndefined();
+  });
+});
+
+describe("取り下げた重要論点（issue #272）", () => {
+  // 送信のレート制限は参加者ごとに数えるため、ほかのテストと別の参加者にする
+  const userId = "uuid-人事部の田中さんの端末";
+
+  test("取り下げた論点を指定した送信は 409 で断り、スレッドを作らず AI も呼ばない", async () => {
+    vi.mocked(SharpQuestion.findById).mockReturnValue(
+      questionQuery(fixtures.themeId, "withdrawn") as never
+    );
+    vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
+
+    const res = await request(createApp()).post(`${basePath}/messages`).send({
+      userId,
+      message: "面談の時間が短いです",
+      context: "question",
+      questionId: fixtures.questionId,
+    });
+
+    expect(res.status).toBe(409);
+    expect(chatThreadMock.constructed).toHaveLength(0);
+    expect(callLLM).not.toHaveBeenCalled();
+  });
+
+  test("取り下げた論点の既存のスレッドへの追記も 409 で断り、AI を呼ばない", async () => {
+    // 前提: 田中さんは、論点を取り下げる前にその論点のスレッドで会話していた
+    const thread = {
+      ...createExistingThread(),
+      userId,
+      questionId: fixtures.questionId,
+    };
+    vi.mocked(ChatThread.findById).mockResolvedValue(thread as never);
+    vi.mocked(SharpQuestion.findById).mockReturnValue(
+      questionQuery(fixtures.themeId, "withdrawn") as never
+    );
+
+    const res = await request(createApp()).post(`${basePath}/messages`).send({
+      userId,
+      threadId: fixtures.threadId,
+      message: "もう少し話したいです",
+    });
+
+    expect(res.status).toBe(409);
+    expect(thread.save).not.toHaveBeenCalled();
+    expect(callLLM).not.toHaveBeenCalled();
+  });
+
+  test("公開中の論点の既存のスレッドへの追記は、これまでどおり受け付ける", async () => {
+    const thread = {
+      ...createExistingThread(),
+      userId,
+      questionId: fixtures.questionId,
+    };
+    vi.mocked(ChatThread.findById).mockResolvedValue(thread as never);
+    vi.mocked(SharpQuestion.findById).mockReturnValue(
+      questionQuery(fixtures.themeId, "published") as never
+    );
+
+    const res = await request(createApp()).post(`${basePath}/messages`).send({
+      userId,
+      threadId: fixtures.threadId,
+      message: "もう少し話したいです",
+    });
+
+    expect(res.status).toBe(200);
+    expect(callLLM).toHaveBeenCalled();
   });
 });

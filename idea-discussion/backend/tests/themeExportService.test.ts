@@ -422,6 +422,45 @@ describe("buildExportData", () => {
     }
   });
 
+  test("取り下げた論点の表示の設定と、論点の取り下げの記録（issue #272）をエクスポートし、取り下げた管理者は出さない", async () => {
+    // 準備: 取り下げた論点を参加者に見せない設定のテーマに、取り下げた論点が1件ある
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockTheme({ showWithdrawnQuestions: false })
+    );
+    mockAllEmpty();
+    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        _id: { toString: () => makeId(301) },
+        questionText: "バスの本数を増やすべきだろうか？",
+        tagLine: null,
+        tags: [],
+        sourceProblemIds: [],
+        status: "withdrawn",
+        withdrawal: {
+          reason: "ほかの論点と内容が重なっているため",
+          withdrawnAt: new Date("2026-12-01T01:00:00.000Z"),
+          withdrawnBy: { toString: () => makeId(900) },
+        },
+        createdAt: new Date("2026-01-02T00:00:00.000Z"),
+        updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+      },
+    ]);
+
+    // 実行
+    const result = await buildExportData(makeId(1));
+
+    // 検証: 管理者の ID はインポート先で意味を持たないため null にする
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.theme.showWithdrawnQuestions).toBe(false);
+      expect(result.value.sharpQuestions[0].withdrawal).toEqual({
+        reason: "ほかの論点と内容が重なっているため",
+        withdrawnAt: "2026-12-01T01:00:00.000Z",
+        withdrawnBy: null,
+      });
+    }
+  });
+
   describe("正常系: includeLikes オプション", () => {
     test("includeLikes が false（デフォルト）の場合、いいねデータが空配列になる", async () => {
       // 準備

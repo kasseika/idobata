@@ -14,8 +14,10 @@ import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { PIPELINE_STAGES } from "../constants/pipelineStages.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import {
-  isParticipantVisibleQuestion,
-  participantVisibleQuestionCondition,
+  activeQuestionCondition,
+  isActiveQuestion,
+  isShownWithdrawnQuestion,
+  toParticipantWithdrawal,
 } from "../constants/questionStatuses.js";
 import { isHiddenFromParticipants } from "../constants/themeStatuses.js";
 import ChatThread from "../models/ChatThread.js";
@@ -95,10 +97,11 @@ export const getAllThemes = async (req: Request, res: Response) => {
     const [questionAgg, threadAgg] = await Promise.all([
       SharpQuestion.aggregate([
         {
-          // 下書きの論点（issue #272）は、管理者にだけ数える
+          // 論点の数は参加者の画面だけが表示するため、テーマのページと同じく
+          // 下書き・取り下げた論点（issue #272）を数えない（管理者が参加者の画面を開いた場合も同じ）
           $match: {
             themeId: { $in: themeIds },
-            ...(isAdmin ? {} : participantVisibleQuestionCondition),
+            ...activeQuestionCondition,
           },
         },
         { $group: { _id: "$themeId", count: { $sum: 1 } } },
@@ -238,6 +241,7 @@ export const updateTheme = async (req: Request, res: Response) => {
     tags,
     pipelineConfig,
     minContributors,
+    showWithdrawnQuestions,
   } = parsedInput.value;
 
   try {
@@ -268,6 +272,11 @@ export const updateTheme = async (req: Request, res: Response) => {
       status: status !== undefined ? status : theme.status,
       tags: tags !== undefined ? tags : theme.tags,
     };
+    // 取り下げた論点の表示（issue #272）は、意見募集中・終了後にも変えられる。
+    // 取り下げの記録は設定に関係なく残るため、表示を切り替えても失われるものはない
+    if (showWithdrawnQuestions !== undefined) {
+      updateFields.showWithdrawnQuestions = showWithdrawnQuestions;
+    }
 
     // ロック中（draft 以外）は pipelineConfig/customPrompt/minContributors を更新対象から除外する
     if (!isDraftOnlySettingLocked) {
@@ -363,13 +372,33 @@ export const getThemeDetail = async (req: Request, res: Response) => {
     const hidesOpinions = hidesIndividualOpinions(theme);
 
     // キークエスチョンを取得（関連数でJSソートするためDBソートは行わない）
-    // 下書きの論点（issue #272）は参加者に見せない（管理者が参加者の画面を見る場合も同じ）
-    const allKeyQuestions = (await SharpQuestion.find({ themeId })).filter(
-      isParticipantVisibleQuestion
-    );
+    // 下書き・取り下げた論点（issue #272）は重要論点に含めない（管理者が参加者の画面を見る場合も同じ）
+    const themeQuestions = await SharpQuestion.find({ themeId });
+    const allKeyQuestions = themeQuestions.filter(isActiveQuestion);
     const { visibleQuestions: keyQuestions, hiddenCount } = hidesOpinions
       ? await selectVisibleQuestions(allKeyQuestions)
       : { visibleQuestions: allKeyQuestions, hiddenCount: 0 };
+
+    // 取り下げた論点は、テーマが見せる設定なら、論点の文・理由・日時だけを別に返す（issue #272）。
+    // k が有効なテーマでは、k 人未満の論点の文を見せないため、重要論点と同じく絞り込む
+    const shownWithdrawnQuestions = themeQuestions.filter((question) =>
+      isShownWithdrawnQuestion(question, theme)
+    );
+    const { visibleQuestions: visibleWithdrawnQuestions } = hidesOpinions
+      ? await selectVisibleQuestions(shownWithdrawnQuestions)
+      : { visibleQuestions: shownWithdrawnQuestions };
+    const withdrawnQuestions = visibleWithdrawnQuestions.flatMap((question) =>
+      question.withdrawal
+        ? [
+            {
+              _id: question._id,
+              tagLine: question.tagLine,
+              questionText: question.questionText,
+              withdrawal: toParticipantWithdrawal(question.withdrawal),
+            },
+          ]
+        : []
+    );
 
     // リクエストした参加者自身の意見に isMine を付けるため、参加者のスレッドを集める（issue #177）
     // .lean() のプレーンオブジェクトはモデルの toJSON を通らないため、toPublicOpinion で抽出元のスレッドIDを取り除く
@@ -439,6 +468,7 @@ export const getThemeDetail = async (req: Request, res: Response) => {
     res.status(200).json({
       theme,
       keyQuestions: sortedKeyQuestions,
+      withdrawnQuestions,
       issues,
       solutions,
       otherOpinions,

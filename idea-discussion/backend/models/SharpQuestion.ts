@@ -10,6 +10,21 @@ import mongoose from "mongoose";
 import { QUESTION_STATUSES } from "../constants/questionStatuses.js";
 import type { ISharpQuestion } from "../types/index.js";
 
+/** 重要論点の取り下げの記録（issue #272）。論点の中に埋め込む */
+const withdrawalSchema = new mongoose.Schema(
+  {
+    reason: { type: String, required: true },
+    withdrawnAt: { type: Date, required: true },
+    // 取り下げた管理者。テーマのインポートで取り込んだ論点では、インポート先で再現できないため持たない
+    withdrawnBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AdminUser",
+      required: false,
+    },
+  },
+  { _id: false }
+);
+
 const sharpQuestionSchema = new mongoose.Schema<ISharpQuestion>(
   {
     questionText: {
@@ -29,6 +44,11 @@ const sharpQuestionSchema = new mongoose.Schema<ISharpQuestion>(
       // 下書きの削除を始めた日時（issue #272）。削除の途中の論点を公開させないための印。
       // 削除が途中で失敗した場合も残り、削除の再実行で論点ごと消える
       type: Date,
+      required: false,
+    },
+    withdrawal: {
+      // 取り下げの記録（issue #272）。status が withdrawn の論点だけが持つ。取り下げ後も書き換えない
+      type: withdrawalSchema,
       required: false,
     },
     tagLine: {

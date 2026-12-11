@@ -57,6 +57,15 @@ describe("parseThemeInput - 正常な入力", () => {
     expect(result._unsafeUnwrap()).toEqual({ minContributors: null });
   });
 
+  test.each([true, false])(
+    "showWithdrawnQuestions（取り下げた論点の表示、issue #272）が %s の場合は受け付けること",
+    (showWithdrawnQuestions) => {
+      const result = parseThemeInput({ showWithdrawnQuestions });
+
+      expect(result._unsafeUnwrap()).toEqual({ showWithdrawnQuestions });
+    }
+  );
+
   test("ボディが undefined（空のリクエスト）の場合は、何も変更しない入力として扱うこと", () => {
     const result = parseThemeInput(undefined);
 
@@ -94,6 +103,8 @@ describe("parseThemeInput - 不正な入力", () => {
       { pipelineConfig: { chat: "openai/gpt-5.4" } },
     ],
     ["minContributors が 1", { minContributors: 1 }],
+    ["showWithdrawnQuestions が文字列", { showWithdrawnQuestions: "true" }],
+    ["showWithdrawnQuestions が null", { showWithdrawnQuestions: null }],
     ["minContributors が数値文字列", { minContributors: "5" }],
     ["ボディが配列", []],
   ])("%s の場合はエラーを返すこと", (_label, body) => {

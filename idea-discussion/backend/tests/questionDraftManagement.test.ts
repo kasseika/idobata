@@ -8,6 +8,9 @@
  *       - 下書きの論点では、レポート類（論点まとめ・イラストまとめ・市民意見レポート等）を生成できない
  *       - 管理者でなければ操作できず、URL のテーマに属さない論点は操作できない
  *       - 削除の途中で公開の操作が届いても、公開した論点のデータを消さない（公開と削除は同時に成り立たない）
+ *       - 公開中の論点は、理由を書いて取り下げられる。取り下げた論点は記録（理由・日時・管理者）とともに残り、
+ *         レポート類を生成できない
+ *       POST /api/themes/:themeId/questions/:questionId/withdraw
  * 対象: POST /api/themes/:themeId/questions/:questionId/publish
  *       DELETE /api/themes/:themeId/questions/:questionId
  *       POST /api/themes/:themeId/questions/:questionId/generate-*
@@ -28,6 +31,7 @@ const fixtures = vi.hoisted(() => ({
   draftQuestionId: "650000000000000000000011",
   publishedQuestionId: "650000000000000000000012",
   legacyQuestionId: "650000000000000000000013",
+  withdrawnQuestionId: "650000000000000000000014",
   adminToken: "admin-token-of-hr-manager",
   adminUserId: "650000000000000000000100",
 }));
@@ -37,8 +41,9 @@ type StoredQuestion = {
   _id: string;
   themeId: string;
   questionText: string;
-  status?: "draft" | "published";
+  status?: "draft" | "published" | "withdrawn";
   deletionStartedAt?: Date;
+  withdrawal?: { reason: string; withdrawnAt: Date; withdrawnBy: string };
 };
 const store = vi.hoisted(() => ({ questions: [] as StoredQuestion[] }));
 
@@ -57,7 +62,7 @@ const queryResolvingTo = vi.hoisted(() => (value: unknown) => {
 });
 
 /**
- * 検索条件に論点が当てはまるかを判定する（このテストで使う、値の一致・$ne・$exists だけに対応）
+ * 検索条件に論点が当てはまるかを判定する（このテストで使う、値の一致・$ne・$nin・$exists だけに対応）
  */
 const matches = vi.hoisted(
   () =>
@@ -70,6 +75,13 @@ const matches = vi.hoisted(
           "$ne" in expected
         ) {
           return actual !== (expected as { $ne: unknown }).$ne;
+        }
+        if (
+          typeof expected === "object" &&
+          expected !== null &&
+          "$nin" in expected
+        ) {
+          return !(expected as { $nin: unknown[] }).$nin.includes(actual);
         }
         if (
           typeof expected === "object" &&
@@ -222,6 +234,17 @@ beforeEach(() => {
       questionText:
         "部署をまたいだ相談をしやすくするにはどうすればよいだろうか？",
     },
+    {
+      _id: fixtures.withdrawnQuestionId,
+      themeId: fixtures.themeId,
+      questionText: "評価面談を廃止するべきだろうか？",
+      status: "withdrawn",
+      withdrawal: {
+        reason: "同じ内容の論点が別にあるため",
+        withdrawnAt: new Date("2026-12-01T10:00:00+09:00"),
+        withdrawnBy: fixtures.adminUserId,
+      },
+    },
   ];
 });
 
@@ -363,7 +386,7 @@ describe("DELETE /api/themes/:themeId/questions/:questionId", () => {
       .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
     expect(response.status).toBe(400);
-    expect(store.questions).toHaveLength(3);
+    expect(store.questions).toHaveLength(4);
   });
 });
 
@@ -457,5 +480,156 @@ describe("公開と削除が重なった場合", () => {
     expect((await remove()).status).toBe(409);
     expect(QuestionLink.deleteMany).not.toHaveBeenCalled();
     expect(Like.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/themes/:themeId/questions/:questionId/withdraw（issue #272）", () => {
+  /** 取り下げの API を呼ぶ */
+  const withdraw = (
+    questionId: string,
+    body: unknown,
+    themeId = fixtures.themeId
+  ) =>
+    request(app)
+      .post(questionPath(themeId, questionId, "/withdraw"))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`)
+      .send(body as object);
+
+  test.each([
+    ["公開中の論点", fixtures.publishedQuestionId],
+    ["状態を持たない既存の論点", fixtures.legacyQuestionId],
+  ])(
+    "%sを取り下げると、理由・日時・取り下げた管理者を記録して残す",
+    async (_label, questionId) => {
+      const before = new Date();
+
+      const response = await withdraw(questionId, {
+        reason: "  ほかの論点と内容が重なっているため  ",
+      });
+
+      // 検証: 論点は削除されずに残り、取り下げの記録が付く（理由は前後の空白を除く）
+      expect(response.status).toBe(200);
+      const question = storedQuestion(questionId);
+      expect(question?.status).toBe("withdrawn");
+      expect(question?.withdrawal?.reason).toBe(
+        "ほかの論点と内容が重なっているため"
+      );
+      expect(String(question?.withdrawal?.withdrawnBy)).toBe(
+        fixtures.adminUserId
+      );
+      expect(
+        question?.withdrawal?.withdrawnAt.getTime()
+      ).toBeGreaterThanOrEqual(before.getTime());
+    }
+  );
+
+  test("取り下げても、論点にひもづくデータは消さない", async () => {
+    await withdraw(fixtures.publishedQuestionId, {
+      reason: "ほかの論点と内容が重なっているため",
+    });
+
+    expect(QuestionLink.deleteMany).not.toHaveBeenCalled();
+    expect(Like.deleteMany).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["理由がない", {}],
+    ["理由が空白だけの", { reason: "   " }],
+    ["理由が文字列でない", { reason: 123 }],
+    ["理由が長すぎる", { reason: "あ".repeat(501) }],
+  ])("%s場合は 400 を返し、取り下げない", async (_label, body) => {
+    const response = await withdraw(fixtures.publishedQuestionId, body);
+
+    expect(response.status).toBe(400);
+    expect(storedQuestion(fixtures.publishedQuestionId)?.status).toBe(
+      "published"
+    );
+  });
+
+  test("下書きの論点は取り下げられず、409 を返す（下書きは削除で整理する）", async () => {
+    const response = await withdraw(fixtures.draftQuestionId, {
+      reason: "不要になったため",
+    });
+
+    expect(response.status).toBe(409);
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("draft");
+  });
+
+  test("取り下げ済みの論点は 409 を返し、最初の記録を書き換えない", async () => {
+    const response = await withdraw(fixtures.withdrawnQuestionId, {
+      reason: "別の理由で取り下げ直す",
+    });
+
+    expect(response.status).toBe(409);
+    expect(
+      storedQuestion(fixtures.withdrawnQuestionId)?.withdrawal?.reason
+    ).toBe("同じ内容の論点が別にあるため");
+  });
+
+  test("URL のテーマに属さない論点は 404 を返し、取り下げない", async () => {
+    const response = await withdraw(
+      fixtures.publishedQuestionId,
+      { reason: "不要になったため" },
+      fixtures.otherThemeId
+    );
+
+    expect(response.status).toBe(404);
+    expect(storedQuestion(fixtures.publishedQuestionId)?.status).toBe(
+      "published"
+    );
+  });
+
+  test("ログインしていない利用者には 401 を返し、取り下げない", async () => {
+    const response = await request(app)
+      .post(
+        questionPath(
+          fixtures.themeId,
+          fixtures.publishedQuestionId,
+          "/withdraw"
+        )
+      )
+      .send({ reason: "不要になったため" });
+
+    expect(response.status).toBe(401);
+    expect(storedQuestion(fixtures.publishedQuestionId)?.status).toBe(
+      "published"
+    );
+  });
+
+  test("取り下げた論点は、公開も削除もできない", async () => {
+    const publishResponse = await request(app)
+      .post(
+        questionPath(fixtures.themeId, fixtures.withdrawnQuestionId, "/publish")
+      )
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+    const deleteResponse = await request(app)
+      .delete(questionPath(fixtures.themeId, fixtures.withdrawnQuestionId))
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(publishResponse.status).toBe(409);
+    expect(deleteResponse.status).toBe(409);
+    expect(storedQuestion(fixtures.withdrawnQuestionId)?.status).toBe(
+      "withdrawn"
+    );
+  });
+
+  test.each([
+    "generate-policy",
+    "generate-digest",
+    "generate-visual-report",
+    "generate-report",
+    "generate-debate-analysis",
+  ])("取り下げた論点では %s を始めず、409 を返す", async (route) => {
+    const response = await request(app)
+      .post(
+        questionPath(
+          fixtures.themeId,
+          fixtures.withdrawnQuestionId,
+          `/${route}`
+        )
+      )
+      .set("Authorization", `Bearer ${fixtures.adminToken}`);
+
+    expect(response.status).toBe(409);
   });
 });
