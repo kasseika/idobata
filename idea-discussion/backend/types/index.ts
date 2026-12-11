@@ -178,6 +178,21 @@ export interface IChatMessageOrigin extends IOpinionOriginRef {
   reaction: OpinionReaction;
 }
 
+/**
+ * AI の発言が根拠にした参考資料の段落（引用、issue #273）
+ *
+ * 注意: 段落番号は、textRevision の版の本文を段落に分けたときの番号である。
+ *       資料の本文が編集されて版が変わったら、この段落番号を新しい本文に当てはめないこと
+ */
+export interface IChatMessageReferenceCitation {
+  /** 発言の中のラベル（角括弧を除いたもの。例: 資料1-段落12） */
+  label: string;
+  documentId: string;
+  fileName: string;
+  textRevision: number;
+  paragraphIndex: number;
+}
+
 /** チャットメッセージのサブドキュメント型 */
 export interface IChatMessage {
   role: "user" | "assistant";
@@ -185,6 +200,8 @@ export interface IChatMessage {
   timestamp: Date;
   /** 他の人の意見を起点に始めた発言の場合だけ設定する（issue #177） */
   origin?: IChatMessageOrigin;
+  /** 検索方式の参考資料を使ったターンの、AI の発言の引用。それ以外の発言では設定しない（issue #273） */
+  referenceCitations?: IChatMessageReferenceCitation[];
 }
 
 /** チャットスレッドモデル */

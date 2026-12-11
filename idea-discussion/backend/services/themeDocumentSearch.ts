@@ -55,8 +55,8 @@ export interface DocumentSearchHit {
   paragraphIndex: number;
   /** 一致したキーワード（呼び出し元が渡した表記のまま） */
   matchedKeywords: string[];
-  /** 一致した段落と、その前後の段落を改行でつないだ抜粋 */
-  excerpt: string;
+  /** 一致した段落と、その前後1段落ずつの抜粋（段落の順） */
+  excerpt: DocumentParagraph[];
 }
 
 /** 検索の結果 */
@@ -71,13 +71,10 @@ export interface DocumentSearchResult {
 export interface DocumentReadResult {
   documentId: string;
   fileName: string;
-  fromParagraphIndex: number;
-  /** 読んだ最後の段落の番号 */
-  toParagraphIndex: number;
   /** 資料の段落の総数（続きを読むかの判断に使う） */
   totalParagraphs: number;
-  /** 読んだ段落を改行でつないだ本文 */
-  text: string;
+  /** 読んだ段落（段落の順。1つ以上） */
+  paragraphs: DocumentParagraph[];
 }
 
 /**
@@ -320,10 +317,10 @@ export const searchDocuments = (
       if (matched.length === 0) {
         return [];
       }
-      const excerpt = document.paragraphs
-        .slice(Math.max(0, paragraph.index - 1), paragraph.index + 2)
-        .map((neighbor) => neighbor.text)
-        .join("\n");
+      const excerpt = document.paragraphs.slice(
+        Math.max(0, paragraph.index - 1),
+        paragraph.index + 2
+      );
       return [
         {
           documentId: document.documentId,
@@ -352,7 +349,7 @@ export const searchDocuments = (
  * @param document - 読む資料
  * @param fromParagraphIndex - 読み始める段落の番号
  * @param maxChars - 読む文字数の上限（段落の本文の文字数の合計。区切りの改行は数えない）
- * @returns 読んだ範囲と本文
+ * @returns 読んだ段落と、資料の段落の総数
  * @throws ThemeDocumentSearchInputError 段落の番号が整数でない・範囲外の場合
  */
 export const readDocumentParagraphs = (
@@ -385,9 +382,7 @@ export const readDocumentParagraphs = (
   return {
     documentId: document.documentId,
     fileName: document.fileName,
-    fromParagraphIndex,
-    toParagraphIndex: read[read.length - 1].index,
     totalParagraphs: paragraphs.length,
-    text: read.map((paragraph) => paragraph.text).join("\n"),
+    paragraphs: read,
   };
 };
