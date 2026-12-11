@@ -28,6 +28,7 @@ interface ThemeInput {
   tags?: string[];
   pipelineConfig?: Record<string, IPipelineStageConfig>;
   minContributors?: number | null;
+  showWithdrawnQuestions?: boolean;
 }
 
 /** 値がプレーンなオブジェクト（配列・null でない）かを判定する */
@@ -193,6 +194,15 @@ export const parseThemeInput = (body: unknown): Result<ThemeInput, string> => {
       );
     }
     input.minContributors = body.minContributors;
+  }
+
+  if (body.showWithdrawnQuestions !== undefined) {
+    if (typeof body.showWithdrawnQuestions !== "boolean") {
+      return err(
+        "showWithdrawnQuestions は true か false を指定してください。"
+      );
+    }
+    input.showWithdrawnQuestions = body.showWithdrawnQuestions;
   }
 
   return ok(input);

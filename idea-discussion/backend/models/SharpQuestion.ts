@@ -15,10 +15,11 @@ const withdrawalSchema = new mongoose.Schema(
   {
     reason: { type: String, required: true },
     withdrawnAt: { type: Date, required: true },
+    // 取り下げた管理者。テーマのインポートで取り込んだ論点では、インポート先で再現できないため持たない
     withdrawnBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "AdminUser",
-      required: true,
+      required: false,
     },
   },
   { _id: false }

@@ -377,6 +377,16 @@ export async function buildExportData(
           tags: q.tags,
           sourceProblemIds: toExportIdArray(q.sourceProblemIds),
           status: resolveQuestionStatus(q.status),
+          ...(q.withdrawal
+            ? {
+                withdrawal: {
+                  reason: q.withdrawal.reason,
+                  withdrawnAt: q.withdrawal.withdrawnAt.toISOString(),
+                  // 取り下げた管理者（AdminUser ObjectID）はインポート先で再現不可能なため null
+                  withdrawnBy: null,
+                },
+              }
+            : {}),
           createdAt: q.createdAt.toISOString(),
           updatedAt: q.updatedAt.toISOString(),
           // clusteringResults は除外（再生成可能なため）
@@ -603,6 +613,7 @@ export async function buildExportData(
         pipelineConfig: pipelineConfigObj,
         embeddingModel: theme.embeddingModel ?? null,
         showTransparency: theme.showTransparency,
+        showWithdrawnQuestions: theme.showWithdrawnQuestions,
         createdAt: theme.createdAt.toISOString(),
         updatedAt: theme.updatedAt.toISOString(),
         // clusteringResults, availableEmbeddingCollections は除外（再生成可能なため）

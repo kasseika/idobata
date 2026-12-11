@@ -45,6 +45,11 @@ export interface ExportTheme {
   pipelineConfig: Record<string, { model?: string; prompt?: string }>;
   embeddingModel?: string | null;
   showTransparency: boolean | null;
+  /**
+   * 取り下げた論点を参加者に見せるか（issue #272）。
+   * 注意: この項目より前に書き出したファイルには無い。無い場合は見せる（既定値）として扱う
+   */
+  showWithdrawnQuestions?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -153,8 +158,17 @@ export interface ExportSharpQuestion {
    * 注意: この項目より前に書き出したファイルには無い。無い場合は公開中として扱う
    */
   status?: QuestionStatus;
+  /** 取り下げの記録（issue #272）。取り下げた論点だけが持つ */
+  withdrawal?: ExportQuestionWithdrawal;
   createdAt: string;
   updatedAt: string;
+}
+
+/** エクスポートされた取り下げの記録（withdrawnBy は、インポート先で再現できないため null に変換） */
+export interface ExportQuestionWithdrawal {
+  reason: string;
+  withdrawnAt: string;
+  withdrawnBy: null;
 }
 
 /** エクスポートされたパイプライン設定変更ログ（changedBy は null に変換） */

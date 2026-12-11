@@ -67,6 +67,12 @@ const themeSchema = new mongoose.Schema<ITheme>(
       type: Boolean,
       default: null,
     },
+    // 取り下げた重要論点を、参加者に読むだけの形で見せるか（issue #272）。
+    // 見せない設定でも、取り下げの記録は論点に残る
+    showWithdrawnQuestions: {
+      type: Boolean,
+      default: true,
+    },
     clusteringResults: {
       type: Map,
       of: Object,

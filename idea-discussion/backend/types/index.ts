@@ -51,6 +51,8 @@ export interface ITheme extends BaseDocument {
   customPrompt?: string;
   /** 透明性表示フラグ。null の場合は SiteConfig の設定に従う */
   showTransparency: boolean | null;
+  /** 取り下げた重要論点を、参加者に読むだけの形で見せるか（issue #272）。既定は true */
+  showWithdrawnQuestions: boolean;
   /** クラスタリング結果 Map<stageId, Object> */
   clusteringResults: Map<string, object>;
   /** 最小寄与人数 k。null は無効。k 人以上が寄与した重要論点だけを表示する（draft のときだけ変更可） */
@@ -74,8 +76,11 @@ export interface IQuestionWithdrawal {
   reason: string;
   /** 取り下げた日時 */
   withdrawnAt: Date;
-  /** 取り下げた管理者（AdminUser の ID）。参加者には表示しない */
-  withdrawnBy: Types.ObjectId;
+  /**
+   * 取り下げた管理者（AdminUser の ID）。参加者には表示しない。
+   * 注意: テーマのインポートで取り込んだ論点では、インポート先で再現できないため持たない
+   */
+  withdrawnBy?: Types.ObjectId;
 }
 
 export interface ISharpQuestion extends BaseDocument {

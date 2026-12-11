@@ -238,6 +238,7 @@ export const updateTheme = async (req: Request, res: Response) => {
     tags,
     pipelineConfig,
     minContributors,
+    showWithdrawnQuestions,
   } = parsedInput.value;
 
   try {
@@ -268,6 +269,11 @@ export const updateTheme = async (req: Request, res: Response) => {
       status: status !== undefined ? status : theme.status,
       tags: tags !== undefined ? tags : theme.tags,
     };
+    // 取り下げた論点の表示（issue #272）は、意見募集中・終了後にも変えられる。
+    // 取り下げの記録は設定に関係なく残るため、表示を切り替えても失われるものはない
+    if (showWithdrawnQuestions !== undefined) {
+      updateFields.showWithdrawnQuestions = showWithdrawnQuestions;
+    }
 
     // ロック中（draft 以外）は pipelineConfig/customPrompt/minContributors を更新対象から除外する
     if (!isDraftOnlySettingLocked) {
