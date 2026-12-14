@@ -14,7 +14,13 @@
   pip install -r question_clustering/requirements-experiment.txt
   python -m question_clustering.run prepare <export.json> <出力ディレクトリ> [--text full|first] [--scope all|problems]
   python -m question_clustering.run evaluate <export.json> <出力ディレクトリ> [--text full|first] [--scope all|problems]
-  結果は <出力ディレクトリ>/<scope>-<text>/ に書き出す。
+  python -m question_clustering.run agreement <データセット.json> <出力ディレクトリ> [--text ...] [--scope ...]
+  結果は <出力ディレクトリ>/<scope>-<text>-<embedder>/ に書き出す。
+埋め込みモデル（--embedder）:
+  - ruri（既定）: 手元のモデル。参加者の意見を外部に送らない
+  - openrouter: 本番の既定（openai/text-embedding-3-small）。環境変数 OPENROUTER_API_KEY が要る。
+    意見を外部に送るため、架空のデータにだけ使う
+agreement: ruri と openrouter の分け方の一致度と、データセットの expectedTopics（正解の話題）との一致度を書き出す
 クラスタに分ける対象（--scope）:
   - all: 課題と解決策をまとめてクラスタに分ける
   - problems: 課題だけでクラスタに分けて論点を作り、解決策は evaluate で最も近い論点に割り当てる。
@@ -27,12 +33,14 @@ import argparse
 import json
 from pathlib import Path
 
+from question_clustering.agreement import label_agreement
 from question_clustering.clustering import recommended_cluster_count
 from question_clustering.embedder import (
     CLUSTERING_PREFIX,
     DOCUMENT_PREFIX,
     QUERY_PREFIX,
     LocalEmbedder,
+    OpenRouterEmbedder,
 )
 from question_clustering.metrics import QuestionSupport, assign_by_similarity, summarize
 from question_clustering.opinions import (
@@ -76,15 +84,34 @@ def _label(opinion: Opinion) -> str:
     return "課題" if opinion.type == "problem" else "解決策"
 
 
+# 埋め込みモデルの選択肢。openrouter は本番の既定（python-service と同じモデル）で、架空のデータにだけ使う
+EMBEDDER_NAMES = ("ruri", "openrouter")
+
+# openrouter を選んだときのモデル（本番の DEFAULT_EMBEDDING_MODEL と同じ）
+OPENROUTER_EMBEDDING_MODEL = "openai/text-embedding-3-small"
+
+
+def _build_embedder(name: str):
+    """埋め込みモデルの名前から、埋め込みを作るオブジェクトを返す"""
+    if name == "openrouter":
+        return OpenRouterEmbedder(OPENROUTER_EMBEDDING_MODEL)
+    return LocalEmbedder()
+
+
 def prepare(
-    export_path: Path, out_dir: Path, text_mode: str, scope: str, min_writers: int
+    export_path: Path,
+    out_dir: Path,
+    text_mode: str,
+    scope: str,
+    min_writers: int,
+    embedder_name: str,
 ) -> None:
-    """意見を埋め込み、3方式でクラスタに分け、論点の候補と揺れを書き出す"""
+    """意見を埋め込み、3方式でクラスタに分け、論点の候補・揺れ・意見ごとのクラスタ番号を書き出す"""
     export = json.loads(export_path.read_text(encoding="utf-8"))
     opinions = load_opinions(export)
     if scope == "problems":
         opinions = [o for o in opinions if o.type == "problem"]
-    embedder = LocalEmbedder()
+    embedder = _build_embedder(embedder_name)
     embeddings = embedder.encode(_texts(opinions, text_mode), CLUSTERING_PREFIX)
     n_clusters = recommended_cluster_count(len(opinions))
 
@@ -100,6 +127,18 @@ def prepare(
         }
         # 論点文は最初の種の結果から作る（揺れは stability.json で別に示す）
         first_run = result.runs[0]
+        # 埋め込みモデル違いの一致度を測るため、意見ごとのクラスタ番号も書き出す
+        (out_dir / f"labels_{method}.json").write_text(
+            json.dumps(
+                {
+                    o.id: int(label)
+                    for o, label in zip(opinions, first_run.labels, strict=True)
+                },
+                ensure_ascii=False,
+                indent=1,
+            ),
+            encoding="utf-8",
+        )
         candidates = [
             {
                 "label": c.label,
@@ -132,6 +171,9 @@ def prepare(
 
 
 def _format_spread(spread: dict) -> str:
+    """最小・中央値・最大を「a / b / c」にする。論点が無い方式は「-」にする"""
+    if spread["median"] is None:
+        return "-"
     return f"{spread['min']} / {spread['median']:g} / {spread['max']}"
 
 
@@ -158,11 +200,13 @@ TABLE_HEADER = (
 )
 
 
-def evaluate(export_path: Path, out_dir: Path, scope: str, min_writers: int) -> None:
+def evaluate(
+    export_path: Path, out_dir: Path, scope: str, min_writers: int, embedder_name: str
+) -> None:
     """既存方式と、論点文を作った各方式を比べて report.md に書き出す"""
     export = json.loads(export_path.read_text(encoding="utf-8"))
     opinions = load_opinions(export)
-    embedder = LocalEmbedder()
+    embedder = _build_embedder(embedder_name)
     # 共通の物差しでは、論点を問い（検索クエリ）、意見を答えの候補（検索文書）として近さを測る
     opinion_embeddings = embedder.encode([o.text for o in opinions], DOCUMENT_PREFIX)
 
@@ -265,9 +309,51 @@ def evaluate(export_path: Path, out_dir: Path, scope: str, min_writers: int) -> 
     (out_dir / "report.md").write_text(report, encoding="utf-8")
 
 
+def agreement(export_path: Path, out_root: Path, scope: str, text_mode: str) -> None:
+    """
+    埋め込みモデル（ruri と openrouter）の分け方の一致度と、正解の話題との一致度を agreement.md に書き出す
+
+    正解の話題は、データセットの expectedTopics（意見の ID → 話題の名前）から読む。架空のデータセットだけが持つ。
+    """
+    export = json.loads(export_path.read_text(encoding="utf-8"))
+    topic_ids: dict[str, int] = {}
+    truth = {
+        opinion_id: topic_ids.setdefault(topic, len(topic_ids))
+        for opinion_id, topic in export["expectedTopics"].items()
+    }
+    rows = []
+    for method in METHOD_IDS:
+        labels = {
+            name: json.loads(
+                (
+                    out_root / f"{scope}-{text_mode}-{name}" / f"labels_{method}.json"
+                ).read_text(encoding="utf-8")
+            )
+            for name in EMBEDDER_NAMES
+        }
+        rows.append(
+            f"| {METHOD_NAMES[method]} "
+            f"| {label_agreement(labels['ruri'], labels['openrouter']):.2f} "
+            f"| {label_agreement(labels['ruri'], truth):.2f} "
+            f"| {label_agreement(labels['openrouter'], truth):.2f} |"
+        )
+    report = "\n".join(
+        [
+            f"# 埋め込みモデルによる分け方の違い（{scope}-{text_mode}、正解の話題 {len(topic_ids)} 個）",
+            "",
+            "| 方式 | ruri と openrouter の一致度（ARI） | ruri と正解の話題 | openrouter と正解の話題 |",
+            "|---|---|---|---|",
+            *rows,
+        ]
+    )
+    (out_root / f"agreement-{scope}-{text_mode}.md").write_text(
+        report, encoding="utf-8"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
-    parser.add_argument("command", choices=["prepare", "evaluate"])
+    parser.add_argument("command", choices=["prepare", "evaluate", "agreement"])
     parser.add_argument("export", type=Path, help="テーマのエクスポート JSON")
     parser.add_argument("out_dir", type=Path, help="出力ディレクトリ（リポジトリの外）")
     parser.add_argument(
@@ -283,13 +369,24 @@ def main() -> None:
         help="クラスタに分ける対象（課題と解決策か、課題だけか）",
     )
     parser.add_argument("--min-writers", type=int, default=DEFAULT_MIN_WRITERS)
+    parser.add_argument(
+        "--embedder",
+        choices=EMBEDDER_NAMES,
+        default="ruri",
+        help="埋め込みモデル（ruri: 手元、openrouter: 本番の既定。参加者の意見を外部に送るため架空のデータにだけ使う）",
+    )
     args = parser.parse_args()
 
-    out_dir = args.out_dir / f"{args.scope}-{args.text}"
+    if args.command == "agreement":
+        agreement(args.export, args.out_dir, args.scope, args.text)
+        return
+    out_dir = args.out_dir / f"{args.scope}-{args.text}-{args.embedder}"
     if args.command == "prepare":
-        prepare(args.export, out_dir, args.text, args.scope, args.min_writers)
+        prepare(
+            args.export, out_dir, args.text, args.scope, args.min_writers, args.embedder
+        )
     else:
-        evaluate(args.export, out_dir, args.scope, args.min_writers)
+        evaluate(args.export, out_dir, args.scope, args.min_writers, args.embedder)
 
 
 if __name__ == "__main__":

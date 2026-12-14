@@ -114,3 +114,19 @@ class TestAssignBySimilarity:
             ("q-1", ["p-1", "p-2"]),
             ("q-2", ["s-1"]),
         ]
+
+    def test_returns_empty_when_there_are_no_questions(self):
+        """論点が1つも無い方式（クラスタがすべて書き手 k 人未満）では、何も割り当てずに空を返す"""
+        opinions = build_opinions()
+        opinion_embeddings = np.array([[1.0, 0.0], [0.9, 0.1], [0.0, 1.0], [-1.0, 0.0]])
+
+        questions = assign_by_similarity(
+            opinions,
+            opinion_embeddings,
+            [],
+            # 埋め込む文が無いと、埋め込みモデルは1次元の空配列を返す
+            np.array([]),
+            min_similarity=0.5,
+        )
+
+        assert questions == []

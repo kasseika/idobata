@@ -89,7 +89,10 @@ def assign_by_similarity(
     各意見を、埋め込みのコサイン類似度が最も高い論点に割り当てる（共通の物差し）。
 
     最も高い類似度でも min_similarity 未満の意見は、どの論点にも割り当てない。
+    論点が1つも無い場合は、空のリストを返す（埋め込みの配列の形を問わない）。
     """
+    if not question_ids:
+        return []
     similarities = _normalize(opinion_embeddings) @ _normalize(question_embeddings).T
     best = similarities.argmax(axis=1)
     supports = {qid: [] for qid in question_ids}
