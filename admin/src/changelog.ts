@@ -48,6 +48,12 @@ export const changelogEntries: readonly ChangelogEntry[] = [
     date: "2026-12-14",
     category: "improvement",
     description:
+      "参加者のテーマページで、管理者が取り下げた論点を最初は折りたたんで表示するようにしました。件数を書いた見出しを押すと開きます。今の論点と取り下げた論点を見分けやすくするためです。",
+  },
+  {
+    date: "2026-12-14",
+    category: "improvement",
+    description:
       "重要論点一覧の見出しに、公開中・下書き・取り下げ済みの論点の数を分けて表示するようにしました。また、論点の見出しと文を1つの列にまとめ、長い文は2行までにして表を見やすくしました（行を選ぶと全文を表示します）。",
   },
   {
