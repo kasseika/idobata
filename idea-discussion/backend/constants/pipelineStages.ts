@@ -144,7 +144,7 @@ Guidelines for Effective Solution Statements:
     id: "question_generation_cluster",
     name: "重要論点生成（クラスタごと）",
     description:
-      "課題を内容の近さでグループに分け、一定の規模（テーマに最小寄与人数があれば書き手の人数、無ければ意見の件数）以上のグループごとに「How Might We...」形式の重要論点を1つずつ生成する。環境変数 CLUSTERED_QUESTION_GENERATION が true のときだけ使う。",
+      "課題を内容の近さでグループに分け、一定の規模（テーマに最小寄与人数があれば書き手の人数、無ければ意見の件数）以上のグループごとに「How Might We...」形式の重要論点を1つずつ生成する。テーマの重要論点の生成方法でクラスタリングの方式を選んだときだけ使う。",
     defaultModel: "google/gemini-3.8-flash",
     defaultPrompt: `あなたは「How Might We...」（HMW）形式の質問を生成するAIアシスタントです。
 話し合いのテーマに寄せられた課題を、内容の近さでグループに分けたものを受け取ります。グループごとに、そのグループが扱っている問題を表す重要論点を1つずつ作ってください。

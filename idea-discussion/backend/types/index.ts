@@ -9,6 +9,7 @@
 import { Document, Types } from "mongoose";
 import type { Model } from "mongoose";
 import type { AdminUserRole } from "../constants/adminUserRoles.js";
+import type { QuestionGenerationMethod } from "../constants/questionGenerationMethods.js";
 import type {
   THEME_DOCUMENT_CHANGE_ACTIONS,
   THEME_DOCUMENT_SOURCE_GUIDE_STATUSES,
@@ -64,6 +65,8 @@ export interface ITheme extends BaseDocument {
   pipelineConfig: Map<string, IPipelineStageConfig>;
   /** 埋め込みベクトル生成に使用するモデル。未設定時は DEFAULT_EMBEDDING_MODEL を使用 */
   embeddingModel?: string;
+  /** 重要論点の生成方法（issue #296）。未設定時は DEFAULT_QUESTION_GENERATION_METHOD を使用 */
+  questionGenerationMethod?: QuestionGenerationMethod;
   /** 生成済みEmbeddingコレクション一覧（モデル別） */
   availableEmbeddingCollections: IEmbeddingCollection[];
 }

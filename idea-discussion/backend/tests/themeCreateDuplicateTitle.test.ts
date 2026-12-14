@@ -102,3 +102,20 @@ describe("createTheme - 埋め込みモデル（issue #291）", () => {
     );
   });
 });
+
+describe("createTheme - 重要論点の生成方法（issue #296）", () => {
+  test("送られた生成方法をテーマに保存すること", async () => {
+    const { req, res } = createReqRes({
+      title: "まちの暮らしを考える",
+      questionGenerationMethod: "clustering",
+    });
+
+    await createTheme(req as unknown as Request, res as unknown as Response);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    // 保存したテーマ（モックの save は受け取った値をそのまま返す）
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ questionGenerationMethod: "clustering" })
+    );
+  });
+});

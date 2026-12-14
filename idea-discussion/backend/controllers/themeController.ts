@@ -232,6 +232,7 @@ export const createTheme = async (req: Request, res: Response) => {
     pipelineConfig,
     minContributors = null,
     embeddingModel,
+    questionGenerationMethod,
   } = parsedInput.value;
 
   if (!title) {
@@ -248,6 +249,7 @@ export const createTheme = async (req: Request, res: Response) => {
       pipelineConfig: pipelineConfig || {},
       minContributors,
       embeddingModel,
+      questionGenerationMethod,
     });
 
     const savedTheme = await theme.save();
@@ -290,6 +292,7 @@ export const updateTheme = async (req: Request, res: Response) => {
     minContributors,
     showWithdrawnQuestions,
     embeddingModel,
+    questionGenerationMethod,
   } = parsedInput.value;
 
   try {
@@ -336,6 +339,11 @@ export const updateTheme = async (req: Request, res: Response) => {
     // 効くのは管理者向けの検索・クラスタ表示と重要論点の生成だけで、参加者の画面や投稿には影響しないため
     if (embeddingModel !== undefined) {
       updateFields.embeddingModel = embeddingModel;
+    }
+    // 重要論点の生成方法（issue #296）も、意見募集中・終了後に変えられる。
+    // 効くのは管理者が重要論点を作り直すときだけで、公開中の論点や参加者の画面には影響しないため
+    if (questionGenerationMethod !== undefined) {
+      updateFields.questionGenerationMethod = questionGenerationMethod;
     }
 
     // ロック中（draft 以外）は pipelineConfig/customPrompt/minContributors を更新対象から除外する

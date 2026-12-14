@@ -13,8 +13,12 @@ import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import Problem from "../models/Problem.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import { QuestionGenerationError } from "../services/questionGenerationErrors.js";
 import { regenerateQuestions } from "../services/questionSetService.js";
 import { generateSharpQuestions } from "../workers/questionGenerator.js";
+
+/** 管理者が対処できる理由で重要論点を作れなかったときの HTTP ステータス（issue #296） */
+const HTTP_STATUS_UNPROCESSABLE_ENTITY = 422;
 
 // Controller to trigger the sharp question generation process
 const triggerQuestionGeneration = async (req: Request, res: Response) => {
@@ -106,6 +110,7 @@ const getSolutionsByTheme = async (req: Request, res: Response) => {
  * 目的: 論点を生成し、テーマの古い下書きを置き換える。公開中・取り下げた論点には触れない。
  * 応答: 200 作り直した（savedCount: 保存した論点の数、replacedDraftCount: 置き換えた古い下書きの数）/
  *       400 テーマ ID の形式が不正 / 404 テーマが無い / 409 同じテーマの生成が進行中 /
+ *       422 管理者が対処できる理由で論点を作れなかった（message に理由。issue #296）/
  *       500 生成または古い下書きの削除に失敗した（生成に失敗したときは、古い下書きは残る）
  * 注意: 生成が終わってから応答する。
  */
@@ -149,6 +154,12 @@ const triggerQuestionGenerationByTheme = async (
       themeId,
       error
     );
+    // 管理者が対処できる理由（課題が少ない・クラスタリングのサービスに接続できない等）は、画面に出せる理由を返す
+    if (error instanceof QuestionGenerationError) {
+      return res
+        .status(HTTP_STATUS_UNPROCESSABLE_ENTITY)
+        .json({ message: error.message });
+    }
     return res.status(500).json({
       message: "Failed to generate sharp questions for theme",
       error: (error as Error).message,

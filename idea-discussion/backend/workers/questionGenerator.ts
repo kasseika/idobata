@@ -2,9 +2,10 @@
  * 重要論点生成ワーカー
  *
  * 目的: テーマの課題から LLM を使用して HMW 形式の重要論点を生成し、DB に保存する。
- * 方式: 環境変数 CLUSTERED_QUESTION_GENERATION で切り替える（issue #277）。
- *       - false（既定）: 課題の全件を1回の LLM 呼び出しに渡し、論点を作る（ステージ question_generation）
- *       - true: 課題の最初の1文を python-service でクラスタに分け、下限を満たすクラスタごとに
+ * 方式: テーマの生成方法（questionGenerationMethod）で切り替える（issue #277, #296）。
+ *       未設定のテーマは DEFAULT_QUESTION_GENERATION_METHOD（llm）で生成する。
+ *       - llm: 課題の全件を1回の LLM 呼び出しに渡し、論点を作る（ステージ question_generation）
+ *       - clustering: 課題の最初の1文を python-service でクラスタに分け、下限を満たすクラスタごとに
  *         論点を1つ作る（ステージ question_generation_cluster）。下限は、テーマに最小寄与人数 k があれば
  *         書き手 k 人（書き手の特定を防ぐため。issue #146）、無ければ意見 DEFAULT_MIN_OPINIONS 件
  *         （インポートした意見も数える）。論点の sourceProblemIds にクラスタの課題を記録する。
@@ -13,14 +14,18 @@
  *       クラスタリングの方式で論点を作れなかったとき（python-service の失敗、課題が少ない、
  *       下限を満たすまとまりが無い、LLM の応答が候補と合わない）は例外を投げ、管理画面に失敗を伝える。
  *       既存の方式には自動で切り替えない。
+ *       管理者が対処できる理由（課題が無い・少ない、条件を満たすクラスタが無い、python-service に接続できない、
+ *       最小寄与人数が不正）は QuestionGenerationError にし、API が理由を管理画面に表示できるようにする（issue #296）。
  *       既存の方式も、論点を作れなかったとき（課題が無い、LLM の失敗・空の応答）は例外を投げる。
  *       どちらの方式でも、論点を1件も保存できなかったとき・保存が1件でも失敗したときは例外を投げる。作り直し（issue #293）で、
  *       生成に失敗したのに古い下書きを消さないようにするため。
  *       戻り値は保存した論点（同じ文ですでにあった論点を含む）の ID の一覧で、作り直しで残す論点を決めるのに使う。
  */
 
+import axios from "axios";
 import { isValidMinContributors } from "../constants/minContributors.js";
 import { DEFAULT_EMBEDDING_MODEL } from "../constants/pipelineStages.js";
+import { DEFAULT_QUESTION_GENERATION_METHOD } from "../constants/questionGenerationMethods.js";
 import Problem from "../models/Problem.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Theme from "../models/Theme.js";
@@ -37,10 +42,15 @@ import {
   parseClusterQuestions,
   selectClusterCandidates,
 } from "../services/questionClustering.js";
+import { QuestionGenerationError } from "../services/questionGenerationErrors.js";
+import type { ITheme } from "../types/index.js";
 import { linkQuestionToAllItems } from "./linkingWorker.js";
 
-/** クラスタリングの方式を使うかどうかを決める環境変数 */
-const CLUSTERED_QUESTION_GENERATION_ENV = "CLUSTERED_QUESTION_GENERATION";
+/** クラスタリングの方式で使うテーマの設定 */
+type ClusteringThemeSettings = Pick<
+  ITheme,
+  "minContributors" | "embeddingModel"
+>;
 
 /** LLM が返す重要論点オブジェクトの型 */
 interface GeneratedQuestionObject {
@@ -59,14 +69,6 @@ interface DraftQuestion {
 }
 
 /**
- * クラスタリングの方式を使うかを、呼び出しのたびに環境変数から判定する
- *
- * 注意: 既存のフラグ（ALLOW_DELETE_THEME など）と同じく、文字列 "true" のときだけ有効にする。
- */
-const isClusteredQuestionGenerationEnabled = (): boolean =>
-  process.env[CLUSTERED_QUESTION_GENERATION_ENV] === "true";
-
-/**
  * テーマの最小寄与人数から、クラスタを論点の候補にする下限を決める
  *
  * @param minContributors - テーマの最小寄与人数 k（未設定なら null か undefined）
@@ -79,11 +81,40 @@ const resolveCandidateThreshold = (
     return { kind: "opinions", min: DEFAULT_MIN_OPINIONS };
   }
   if (!isValidMinContributors(minContributors)) {
-    throw new Error(
+    throw new QuestionGenerationError(
       `テーマの最小寄与人数が不正な値のため、重要論点を作れません: ${minContributors}`
     );
   }
   return { kind: "writers", min: minContributors };
+};
+
+/** python-service が理由を添えて断ったとき（課題が少ないなど）の HTTP ステータス */
+const HTTP_STATUS_BAD_REQUEST = 400;
+
+/**
+ * python-service でクラスタに分けられなかった理由を、管理者に伝える文にする
+ *
+ * @param error - clusterProblems が投げたエラー
+ * @returns python-service が理由（detail）を添えて 400 で断った場合はその理由。
+ *          それ以外（接続できない、処理中のエラー）は、やり直すか LLM 方式に切り替えるよう促す文
+ * 注意: 接続先やスタックなどの内部の情報は、管理者に見せる文に含めない（元のエラーは cause でログに残る）。
+ */
+const describeClusteringFailure = (error: unknown): string => {
+  if (
+    axios.isAxiosError(error) &&
+    error.response?.status === HTTP_STATUS_BAD_REQUEST
+  ) {
+    const data: unknown = error.response.data;
+    if (
+      typeof data === "object" &&
+      data !== null &&
+      "detail" in data &&
+      typeof data.detail === "string"
+    ) {
+      return data.detail;
+    }
+  }
+  return "課題をクラスタに分けられませんでした（クラスタリングのサービスに接続できないか、処理中にエラーが起きました）。時間をおいてやり直すか、生成方法を LLM 方式に切り替えてください";
 };
 
 /**
@@ -155,7 +186,7 @@ async function generateQuestionsFromAllProblems(
   // 1. Fetch all problem statements for this theme
   const problems = await Problem.find({ themeId }, "statement").lean();
   if (!problems || problems.length === 0) {
-    throw new Error(
+    throw new QuestionGenerationError(
       "課題がまだ無いため、重要論点を作れません。参加者の意見が集まってから生成してください"
     );
   }
@@ -236,14 +267,9 @@ async function generateQuestionsFromAllProblems(
  * @throws 論点を1つも作れない場合（理由はメッセージに書く）
  */
 async function generateQuestionsFromClusters(
-  themeId: string
+  themeId: string,
+  theme: ClusteringThemeSettings
 ): Promise<string[]> {
-  const theme = await Theme.findById(themeId)
-    .select("minContributors embeddingModel")
-    .lean();
-  if (!theme) {
-    throw new Error(`テーマ ${themeId} が見つかりません`);
-  }
   const threshold = resolveCandidateThreshold(theme.minContributors);
 
   const problems = await Problem.find(
@@ -260,7 +286,12 @@ async function generateQuestionsFromClusters(
     })),
     embeddingModel,
     CLUSTERING_SEED
-  );
+  ).catch((error: unknown) => {
+    // クラスタに分けられなかった理由を、管理者が生成方法を選び直せる形で伝える
+    throw new QuestionGenerationError(describeClusteringFailure(error), {
+      cause: error,
+    });
+  });
   console.log(
     `[QuestionGenerator] Clustered ${problems.length} problems into ${clustering.nClusters} clusters (model: ${embeddingModel}, seed: ${clustering.seed}).`
   );
@@ -273,7 +304,7 @@ async function generateQuestionsFromClusters(
     threshold
   );
   if (candidates.length === 0) {
-    throw new Error(describeNoCandidates(threshold));
+    throw new QuestionGenerationError(describeNoCandidates(threshold));
   }
 
   // 3. 候補ごとの代表の意見を1回の LLM 呼び出しで渡し、候補ごとに論点を1つ作らせる
@@ -337,16 +368,25 @@ async function generateQuestionsFromClusters(
  *
  * @param themeId 論点を作るテーマの ID
  * @returns 保存した論点（同じ文ですでにあった論点を含む）の ID の一覧（1件以上）
- * @throws 論点を1件も保存できなかった場合（理由はメッセージに書く）
+ * @throws テーマが見つからない場合、論点を1件も保存できなかった場合（理由はメッセージに書く）
+ * 注意: 方式はテーマの生成方法で決める。未設定なら DEFAULT_QUESTION_GENERATION_METHOD を使う（issue #296）
  */
 async function generateSharpQuestions(themeId: string): Promise<string[]> {
-  const clustered = isClusteredQuestionGenerationEnabled();
+  const theme = await Theme.findById(themeId)
+    .select("questionGenerationMethod minContributors embeddingModel")
+    .lean();
+  if (!theme) {
+    throw new Error(`テーマ ${themeId} が見つかりません`);
+  }
+  const method =
+    theme.questionGenerationMethod ?? DEFAULT_QUESTION_GENERATION_METHOD;
   console.log(
-    `[QuestionGenerator] Starting sharp question generation for theme ${themeId} (method: ${clustered ? "clustering" : "all problems"})...`
+    `[QuestionGenerator] Starting sharp question generation for theme ${themeId} (method: ${method})...`
   );
-  const savedIds = clustered
-    ? await generateQuestionsFromClusters(themeId)
-    : await generateQuestionsFromAllProblems(themeId);
+  const savedIds =
+    method === "clustering"
+      ? await generateQuestionsFromClusters(themeId, theme)
+      : await generateQuestionsFromAllProblems(themeId);
   if (savedIds.length === 0) {
     throw new Error("重要論点を1件も保存できませんでした");
   }

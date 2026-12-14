@@ -422,6 +422,23 @@ describe("buildExportData", () => {
     }
   });
 
+  test("重要論点の生成方法（issue #296）をエクスポートする", async () => {
+    // 準備: クラスタリング方式を選んだテーマ
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createMockTheme({ questionGenerationMethod: "clustering" })
+    );
+    mockAllEmpty();
+
+    // 実行
+    const result = await buildExportData(makeId(1));
+
+    // 検証
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.theme.questionGenerationMethod).toBe("clustering");
+    }
+  });
+
   test("取り下げた論点の表示の設定と、論点の取り下げの記録（issue #272）をエクスポートし、取り下げた管理者は出さない", async () => {
     // 準備: 取り下げた論点を参加者に見せない設定のテーマに、取り下げた論点が1件ある
     (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(

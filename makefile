@@ -13,7 +13,7 @@ containers-stop:
 	docker compose down
 
 idea-discussion-containers-start:
-	docker compose up frontend idea-backend mongo admin
+	docker compose up frontend idea-backend mongo admin python-service
 
 idea-discussion-containers-build:
 	docker compose up frontend idea-backend mongo admin --build

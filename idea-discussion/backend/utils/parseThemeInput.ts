@@ -10,6 +10,7 @@
  *         PIPELINE_STAGES から取る（リクエスト由来のキーをクエリに入れないため）
  *       - tags の null は、従来の挙動に合わせて空配列として扱う
  *       - embeddingModel は ALLOWED_EMBEDDING_MODELS のいずれかだけを受け付ける（issue #291）
+ *       - questionGenerationMethod は QUESTION_GENERATION_METHODS のいずれかだけを受け付ける（issue #296）
  */
 import { type Result, err, ok } from "neverthrow";
 import {
@@ -20,6 +21,11 @@ import {
   ALLOWED_EMBEDDING_MODELS,
   PIPELINE_STAGES,
 } from "../constants/pipelineStages.js";
+import {
+  QUESTION_GENERATION_METHODS,
+  type QuestionGenerationMethod,
+  isQuestionGenerationMethod,
+} from "../constants/questionGenerationMethods.js";
 import { THEME_STATUSES } from "../constants/themeStatuses.js";
 import type { IPipelineStageConfig, ITheme } from "../types/index.js";
 
@@ -34,6 +40,7 @@ interface ThemeInput {
   minContributors?: number | null;
   showWithdrawnQuestions?: boolean;
   embeddingModel?: EmbeddingModel;
+  questionGenerationMethod?: QuestionGenerationMethod;
 }
 
 /** テーマの埋め込みモデルとして選べるモデル */
@@ -225,6 +232,15 @@ export const parseThemeInput = (body: unknown): Result<ThemeInput, string> => {
       );
     }
     input.embeddingModel = body.embeddingModel;
+  }
+
+  if (body.questionGenerationMethod !== undefined) {
+    if (!isQuestionGenerationMethod(body.questionGenerationMethod)) {
+      return err(
+        `questionGenerationMethod は次のいずれかを指定してください: ${QUESTION_GENERATION_METHODS.join(", ")}`
+      );
+    }
+    input.questionGenerationMethod = body.questionGenerationMethod;
   }
 
   return ok(input);

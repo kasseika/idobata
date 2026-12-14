@@ -17,6 +17,7 @@ import {
   isValidMinContributors,
 } from "../constants/minContributors.js";
 import { ALLOWED_EMBEDDING_MODELS } from "../constants/pipelineStages.js";
+import { QUESTION_GENERATION_METHODS } from "../constants/questionGenerationMethods.js";
 import { THEME_STATUSES } from "../constants/themeStatuses.js";
 import type { IPipelineStageConfig, ITheme } from "../types/index.js";
 
@@ -102,6 +103,15 @@ const themeSchema = new mongoose.Schema<ITheme>(
       enum: {
         values: ALLOWED_EMBEDDING_MODELS,
         message: `embeddingModel は次のいずれかを指定してください: ${ALLOWED_EMBEDDING_MODELS.join(", ")}`,
+      },
+    },
+    // 重要論点の生成方法（issue #296）。未設定時は DEFAULT_QUESTION_GENERATION_METHOD を使用
+    questionGenerationMethod: {
+      type: String,
+      required: false,
+      enum: {
+        values: QUESTION_GENERATION_METHODS,
+        message: `questionGenerationMethod は次のいずれかを指定してください: ${QUESTION_GENERATION_METHODS.join(", ")}`,
       },
     },
     // モデル別に生成済みの ChromaDB コレクション情報

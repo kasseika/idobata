@@ -47,6 +47,11 @@ export interface ExportTheme {
   /** Map<stageId, {model?, prompt?}> をシリアライズしたオブジェクト */
   pipelineConfig: Record<string, { model?: string; prompt?: string }>;
   embeddingModel?: string | null;
+  /**
+   * 重要論点の生成方法（issue #296）。
+   * 注意: この項目より前に書き出したファイルには無い。無い場合は生成方法を選んでいないテーマとして扱う
+   */
+  questionGenerationMethod?: string | null;
   showTransparency: boolean | null;
   /**
    * 取り下げた論点を参加者に見せるか（issue #272）。

@@ -53,6 +53,8 @@ export interface Theme {
   showWithdrawnQuestions?: boolean;
   /** 埋め込みベクトル生成に使用するモデル。未設定時はデフォルトモデルを使用 */
   embeddingModel?: string;
+  /** 重要論点の生成方法（issue #296）。未設定のテーマは LLM 方式で生成する */
+  questionGenerationMethod?: QuestionGenerationMethod;
   /** 生成済みEmbeddingコレクション一覧（モデル別） */
   availableEmbeddingCollections?: EmbeddingCollectionInfo[];
   createdAt?: string;
@@ -83,6 +85,14 @@ export interface ThemeDraft {
   tags: string[];
 }
 
+/**
+ * 重要論点の生成方法（issue #296）
+ *
+ * - llm: 課題の全件をまとめて AI に渡して論点を作る（既定）
+ * - clustering: 内容の近い課題のグループごとに論点を作り、もとになった課題を記録する（issue #277）
+ */
+export type QuestionGenerationMethod = "llm" | "clustering";
+
 export interface UpdateThemePayload {
   title?: string;
   description?: string;
@@ -97,6 +107,8 @@ export interface UpdateThemePayload {
   showWithdrawnQuestions?: boolean;
   /** 埋め込みベクトル生成に使用するモデル。省略時はデフォルトモデル（openai/text-embedding-3-small）を使用 */
   embeddingModel?: string;
+  /** 重要論点の生成方法（issue #296）。どのステータスでも変更できる */
+  questionGenerationMethod?: QuestionGenerationMethod;
 }
 
 /** パイプライン設定の緊急修正リクエスト */

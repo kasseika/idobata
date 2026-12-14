@@ -640,6 +640,7 @@ export async function buildExportData(
         customPrompt: theme.customPrompt ?? null,
         pipelineConfig: pipelineConfigObj,
         embeddingModel: theme.embeddingModel ?? null,
+        questionGenerationMethod: theme.questionGenerationMethod ?? null,
         showTransparency: theme.showTransparency,
         showWithdrawnQuestions: theme.showWithdrawnQuestions,
         createdAt: theme.createdAt.toISOString(),

@@ -11,13 +11,18 @@
  * - 下書きのセットは、まとめて公開するか、まとめて破棄する。公開すると、公開中のセットは同じ理由で
  *   まとめて取り下げられる。取り下げた論点と記録は残り、テーマの設定に従って参加者に理由とともに表示される
  * - 下書き・取り下げた論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できない
+ * - 生成方法（LLM 方式・クラスタリング方式）を生成ボタンのそばで選び、テーマに保存する（issue #296）。
+ *   保存が終わるまでは生成ボタンを押させない（前の方式で作り直さないため）
  *
  * 注意: ここでの操作は API をすぐに呼び出す。テーマ設定のフォームの保存とは関係しない。
  */
 import React, { useEffect, useRef, useState } from "react";
 import type { FC } from "react";
 import { apiClient } from "../../services/api/apiClient";
-import type { Question } from "../../services/api/types";
+import type {
+  Question,
+  QuestionGenerationMethod,
+} from "../../services/api/types";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -31,7 +36,32 @@ import {
 interface SharpQuestionsPanelProps {
   /** 重要論点を扱うテーマの ID */
   themeId: string;
+  /** テーマに保存した重要論点の生成方法（issue #296）。未設定なら LLM 方式 */
+  questionGenerationMethod?: QuestionGenerationMethod;
 }
+
+/** 生成方法を選んでいないテーマで使う方法（バックエンドの既定と同じ） */
+const DEFAULT_QUESTION_GENERATION_METHOD: QuestionGenerationMethod = "llm";
+
+/** 生成方法ごとの表示名と、管理者が方式を選ぶための向き・不向きの説明 */
+const QUESTION_GENERATION_METHOD_OPTIONS: readonly {
+  value: QuestionGenerationMethod;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "llm",
+    label: "LLM 方式（既定）",
+    description:
+      "課題の全件をまとめて AI に渡して論点を作ります。課題が少ないテーマや、インポートした意見が主なテーマでも作れます。",
+  },
+  {
+    value: "clustering",
+    label: "クラスタリング方式",
+    description:
+      "内容の近い課題をグループに分け、一定の規模以上のグループごとに論点を1つ作り、もとになった課題を記録します。規模は、最小寄与人数を設定したテーマでは話した人数、設定していないテーマでは意見の件数（3件以上）で数えます。課題が4件未満のときや、規模を満たすグループが無いときは作れません。",
+  },
+];
 
 /**
  * 下書きの論点かを判定する
@@ -61,20 +91,28 @@ const isActiveQuestion = (question: Question): boolean =>
 const isGenerationBlocked = (question: Question): boolean =>
   isDraftQuestion(question) || isWithdrawnQuestion(question);
 
-/** サーバーが業務上の決まりで操作を断ったときの HTTP ステータス */
-const HTTP_STATUS_CONFLICT = 409;
+/**
+ * サーバーが管理者向けの理由を添えて操作を断ったときの HTTP ステータス
+ *
+ * - 409: 業務上の決まりで断った（別の操作が進行中・公開する下書きが無いなど）
+ * - 422: 管理者が対処できる理由で重要論点を作れなかった（課題が少ない・クラスタリングのサービスに接続できないなど。issue #296）
+ */
+const HTTP_STATUSES_WITH_ADMIN_REASON: readonly number[] = [409, 422];
 
 /**
  * 作り直し・公開・破棄の失敗を、画面に出す文にする
  *
- * サーバーが決まりで断った場合（409。別の操作が進行中・公開する下書きが無いなど）は、
- * 管理者向けに書かれた理由をそのまま出す。それ以外（通信の失敗・サーバーの不具合）は、操作ごとの決まった文を出す。
+ * サーバーが管理者向けの理由を添えて断った場合（409・422）は、その理由をそのまま出す。
+ * それ以外（通信の失敗・サーバーの不具合）は、内部の情報を出さないよう、操作ごとの決まった文を出す。
  */
 const describeActionError = (
   error: { status?: number; message: string },
   fallbackMessage: string
 ): string =>
-  error.status === HTTP_STATUS_CONFLICT ? error.message : fallbackMessage;
+  error.status !== undefined &&
+  HTTP_STATUSES_WITH_ADMIN_REASON.includes(error.status)
+    ? error.message
+    : fallbackMessage;
 
 /** 取り下げの理由の上限の文字数。バックエンドの上限（MAX_WITHDRAWAL_REASON_LENGTH）と同じ値にする */
 const MAX_WITHDRAWAL_REASON_LENGTH = 500;
@@ -105,7 +143,10 @@ const formatWithdrawalDate = (withdrawnAt: string): string =>
     timeZone: "Asia/Tokyo",
   });
 
-const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
+const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
+  themeId,
+  questionGenerationMethod,
+}) => {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(
     null
@@ -142,6 +183,24 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const currentThemeIdRef = useRef(themeId);
   // 最新の公開・破棄の操作の番号。テーマを切り替えたら進め、古い操作の応答を画面に反映しないために使う
   const latestActionRequestRef = useRef(0);
+  // 選んでいる生成方法（issue #296）。テーマに保存した値から始め、変えたらテーマに保存する
+  const [generationMethod, setGenerationMethod] =
+    useState<QuestionGenerationMethod>(
+      questionGenerationMethod ?? DEFAULT_QUESTION_GENERATION_METHOD
+    );
+  const [isSavingGenerationMethod, setIsSavingGenerationMethod] =
+    useState(false);
+  // 最新の生成方法の保存の番号。テーマを切り替えたら進め、古い保存の応答を画面に反映しないために使う
+  const latestGenerationMethodRequestRef = useRef(0);
+
+  // テーマを切り替えたら、切り替え後のテーマに保存した生成方法を表示する
+  useEffect(() => {
+    latestGenerationMethodRequestRef.current += 1;
+    setGenerationMethod(
+      questionGenerationMethod ?? DEFAULT_QUESTION_GENERATION_METHOD
+    );
+    setIsSavingGenerationMethod(false);
+  }, [themeId, questionGenerationMethod]);
 
   useEffect(() => {
     currentThemeIdRef.current = themeId;
@@ -222,6 +281,51 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     }
     void handleGenerateQuestions();
   };
+
+  /**
+   * 生成方法を変えたときの処理（issue #296）
+   *
+   * 選んだ方式をすぐにテーマに保存する。保存に失敗したら、選択を前の方式に戻す。
+   * 注意: 応答を待つ間に別のテーマへ切り替えた場合は、結果を出さない。
+   */
+  const handleGenerationMethodChange = async (value: string) => {
+    const selectedOption = QUESTION_GENERATION_METHOD_OPTIONS.find(
+      (option) => option.value === value
+    );
+    if (!selectedOption) {
+      return;
+    }
+    const previousMethod = generationMethod;
+    const requestId = latestGenerationMethodRequestRef.current + 1;
+    latestGenerationMethodRequestRef.current = requestId;
+    setGenerationMethod(selectedOption.value);
+    setIsSavingGenerationMethod(true);
+    setQuestionsError(null);
+    setSuccessMessage(null);
+
+    const result = await apiClient.updateTheme(themeId, {
+      questionGenerationMethod: selectedOption.value,
+    });
+    // 応答を待つ間に別のテーマへ切り替わった・もう一度選び直した場合は、古い応答を反映しない
+    if (latestGenerationMethodRequestRef.current !== requestId) {
+      return;
+    }
+    setIsSavingGenerationMethod(false);
+
+    if (result.isErr()) {
+      console.error("Failed to save question generation method:", result.error);
+      setGenerationMethod(previousMethod);
+      setQuestionsError("生成方法の保存に失敗しました。");
+      return;
+    }
+    setSuccessMessage("生成方法を保存しました。");
+  };
+
+  /** 選んでいる生成方法の説明 */
+  const selectedGenerationMethodDescription =
+    QUESTION_GENERATION_METHOD_OPTIONS.find(
+      (option) => option.value === generationMethod
+    )?.description;
 
   /**
    * 重要論点を作り直し（論点が無ければ生成し）、一覧を読み直す（issue #293）
@@ -495,11 +599,44 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
             <p className="text-sm text-muted-foreground">
               作り直すと、前の下書きは新しい論点に置き換わります。公開中の論点は、下書きをまとめて公開するときに、まとめて取り下げられます
             </p>
+            <div className="mt-3">
+              <label
+                htmlFor="questionGenerationMethod"
+                className="block text-sm font-medium text-foreground mb-1"
+              >
+                生成方法
+              </label>
+              <select
+                id="questionGenerationMethod"
+                value={generationMethod}
+                onChange={(e) =>
+                  void handleGenerationMethodChange(e.target.value)
+                }
+                disabled={isSavingGenerationMethod || isGeneratingQuestions}
+                aria-describedby="questionGenerationMethodDescription"
+                className="px-3 py-2 border border-input rounded text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+              >
+                {QUESTION_GENERATION_METHOD_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <p
+                id="questionGenerationMethodDescription"
+                className="mt-1 text-sm text-muted-foreground"
+              >
+                {selectedGenerationMethodDescription}
+              </p>
+            </div>
           </div>
           <button
             onClick={handleGenerateButtonClick}
             disabled={
-              isGeneratingQuestions || isLoadingQuestions || !hasLoadedQuestions
+              isGeneratingQuestions ||
+              isLoadingQuestions ||
+              !hasLoadedQuestions ||
+              isSavingGenerationMethod
             }
             className="btn bg-primary text-primary-foreground px-4 py-2 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm whitespace-nowrap hover:bg-primary/90"
             type="button"
