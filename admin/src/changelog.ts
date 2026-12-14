@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-14",
+    category: "feature",
+    description:
+      "重要論点を、集まった課題を内容の近さでまとめたグループから作る方式を試せるようになりました（試行中の機能で、サーバーの設定で有効にしたときだけ使われます）。この方式で作った論点には、もとになった課題が記録されます。AI パイプラインの設定には、この方式で使う「重要論点生成（クラスタごと）」が加わりました。",
+  },
+  {
     date: "2026-12-11",
     category: "fix",
     description:

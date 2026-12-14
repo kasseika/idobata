@@ -9,7 +9,9 @@
  *         設定が無ければ DEFAULT_MIN_WRITERS。論点の sourceProblemIds にクラスタの課題を記録する。
  * 注意: 生成後、各論点に対して linkQuestionToAllItems を非同期でトリガーする（どちらの方式でも同じ）。
  *       新しい論点は下書き（status: draft）として保存し、管理者が公開するまで参加者に見せない（issue #272）。
- *       クラスタリングの方式で失敗しても、既存の方式には自動で切り替えない（理由をログに残して終える）。
+ *       クラスタリングの方式で論点を作れなかったとき（python-service の失敗、課題が少ない、
+ *       書き手 k 人以上のまとまりが無い、LLM の応答が候補と合わない）は例外を投げ、管理画面に失敗を伝える。
+ *       既存の方式には自動で切り替えない。既存の方式は、従来どおり失敗をログに残して終える。
  */
 
 import { isValidMinContributors } from "../constants/minContributors.js";
@@ -33,9 +35,6 @@ import { linkQuestionToAllItems } from "./linkingWorker.js";
 
 /** クラスタリングの方式を使うかどうかを決める環境変数 */
 const CLUSTERED_QUESTION_GENERATION_ENV = "CLUSTERED_QUESTION_GENERATION";
-
-/** python-service がクラスタに分けられる最小の課題の件数（app/question_clustering.py と同じ値） */
-const MIN_PROBLEMS_FOR_CLUSTERING = 4;
 
 /** LLM が返す重要論点オブジェクトの型 */
 interface GeneratedQuestionObject {
@@ -80,14 +79,19 @@ async function saveDraftQuestion(
           questionText: draft.questionText,
           tagLine: draft.tagLine,
           tags: draft.tags,
-          ...(draft.sourceProblemIds
-            ? { sourceProblemIds: draft.sourceProblemIds }
-            : {}),
           themeId,
           // 新しい論点は下書きにし、管理者が公開するまで参加者に見せない（issue #272）
           status: "draft",
           createdAt: new Date(),
         },
+        // 根拠の課題は $addToSet で足す。同じ文の論点がすでにあっても、今回の根拠を失わない
+        ...(draft.sourceProblemIds
+          ? {
+              $addToSet: {
+                sourceProblemIds: { $each: draft.sourceProblemIds },
+              },
+            }
+          : {}),
       },
       {
         upsert: true,
@@ -205,6 +209,8 @@ async function generateQuestionsFromAllProblems(
  * クラスタリングの方式: 課題をクラスタに分け、書き手が k 人以上のクラスタごとに論点を1つ作る（issue #277）
  *
  * 注意: LLM の応答が候補と合わない場合は、1件も保存しない（根拠の記録が欠けた論点を作らないため）。
+ *       課題が少なすぎる場合は python-service が 400 を返す（件数の下限は python-service だけが持つ）。
+ * @throws 論点を1つも作れない場合（理由はメッセージに書く）
  */
 async function generateQuestionsFromClusters(themeId: string): Promise<void> {
   const theme = await Theme.findById(themeId)
@@ -218,12 +224,6 @@ async function generateQuestionsFromClusters(themeId: string): Promise<void> {
     { themeId },
     "statement sourceType sourceOriginId"
   ).lean();
-  if (problems.length < MIN_PROBLEMS_FOR_CLUSTERING) {
-    console.log(
-      `[QuestionGenerator] Theme ${themeId} has ${problems.length} problems; at least ${MIN_PROBLEMS_FOR_CLUSTERING} are needed for clustering. No questions generated.`
-    );
-    return;
-  }
 
   // 1. 課題の最初の1文をクラスタに分ける（埋め込みモデルはテーマの設定、無ければ既定）
   const embeddingModel = theme.embeddingModel ?? DEFAULT_EMBEDDING_MODEL;
@@ -250,10 +250,9 @@ async function generateQuestionsFromClusters(themeId: string): Promise<void> {
     minWriters
   );
   if (candidates.length === 0) {
-    console.log(
-      `[QuestionGenerator] No cluster has ${minWriters} or more writers in theme ${themeId}. No questions generated.`
+    throw new Error(
+      `書き手が${minWriters}人以上の課題のまとまりが無いため、重要論点を作れません。書き手はチャットで意見を出した参加者だけを数えます（インポートした意見は数えません）`
     );
-    return;
   }
 
   // 3. 候補ごとの代表の意見を1回の LLM 呼び出しで渡し、候補ごとに論点を1つ作らせる
@@ -316,12 +315,13 @@ async function generateSharpQuestions(themeId: string): Promise<void> {
   console.log(
     `[QuestionGenerator] Starting sharp question generation for theme ${themeId} (method: ${clustered ? "clustering" : "all problems"})...`
   );
+  if (clustered) {
+    // 失敗は呼び出し元（管理画面の API）に伝える
+    await generateQuestionsFromClusters(themeId);
+    return;
+  }
   try {
-    if (clustered) {
-      await generateQuestionsFromClusters(themeId);
-    } else {
-      await generateQuestionsFromAllProblems(themeId);
-    }
+    await generateQuestionsFromAllProblems(themeId);
   } catch (error) {
     console.error(
       "[QuestionGenerator] Error during sharp question generation:",

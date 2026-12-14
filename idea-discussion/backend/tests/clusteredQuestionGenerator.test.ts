@@ -7,6 +7,7 @@
  *       - 候補ごとの代表の意見を1回の LLM 呼び出しで渡し、論点を下書きとして保存する
  *       - 論点の sourceProblemIds に、クラスタに属する課題を記録する
  *       - LLM の応答が候補と合わなければ、1件も保存しない
+ *       - 論点を作れなかったときは例外を投げ、管理画面に失敗を伝える（既存の方式はログに残すだけ）
  *       フラグが false のときは、既存の方式のまま動くことも確かめる。
  * 前提: DB・python-service・LLM・リンキングはモックする。課題と書き手は架空のものを使う。
  */
@@ -97,7 +98,6 @@ vi.mock("../workers/linkingWorker.js", () => ({
   linkQuestionToAllItems: vi.fn(),
 }));
 
-import Problem from "../models/Problem.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import { clusterProblems } from "../services/embedding/embeddingService.js";
 import { callLLM } from "../services/llmService.js";
@@ -135,6 +135,17 @@ const savedInserts = () =>
         (call[1] as unknown as { $setOnInsert: Record<string, unknown> })
           .$setOnInsert
     );
+
+/** 保存に渡した $addToSet の根拠の課題を取り出す */
+const savedAddedSourceProblemIds = () =>
+  vi.mocked(SharpQuestion.findOneAndUpdate).mock.calls.map(
+    (call) =>
+      (
+        call[1] as unknown as {
+          $addToSet?: { sourceProblemIds?: { $each: string[] } };
+        }
+      ).$addToSet?.sourceProblemIds?.$each
+  );
 
 describe("generateSharpQuestions（クラスタリングの方式）", () => {
   beforeEach(() => {
@@ -215,12 +226,15 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
         tagLine: "暮らしを支える便",
         tags: ["本数"],
         status: "draft",
-        sourceProblemIds: [
-          "650000000000000000000102",
-          "650000000000000000000101",
-          "650000000000000000000103",
-        ],
       }),
+    ]);
+    // 根拠の課題は $addToSet で足す。同じ文の論点がすでにあっても、根拠が失われない
+    expect(savedAddedSourceProblemIds()).toEqual([
+      [
+        "650000000000000000000102",
+        "650000000000000000000101",
+        "650000000000000000000103",
+      ],
     ]);
   });
 
@@ -254,61 +268,38 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     ]);
   });
 
-  test("LLM の応答に論点が欠けた候補があれば、1件も保存しない", async () => {
+  test("LLM の応答に論点が欠けた候補があれば、1件も保存せず、管理者に失敗を伝えるため例外を投げる", async () => {
     themeFindById.mockResolvedValue({ minContributors: 2 });
     // 候補は2つあるのに、論点は1つしか返ってこない
 
-    await generateSharpQuestions(THEME_ID);
+    await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow();
 
     expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
-  test("書き手が k 人以上のクラスタが無ければ、LLM を呼ばずに論点を作らない", async () => {
+  test("書き手が k 人以上のクラスタが無ければ、LLM を呼ばず、理由を添えて例外を投げる", async () => {
+    // 書き手が1人も分からない（インポート由来の課題だけのテーマなど）
     vi.mocked(resolveAuthorIds).mockResolvedValue(new Map());
 
-    await generateSharpQuestions(THEME_ID);
+    await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow(
+      "書き手が3人以上"
+    );
 
     expect(callLLM).not.toHaveBeenCalled();
     expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
   });
-});
 
-describe("generateSharpQuestions（クラスタリングの方式・課題が少ないテーマ）", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.stubEnv("CLUSTERED_QUESTION_GENERATION", "true");
-    themeFindById.mockResolvedValue({ minContributors: null });
-  });
+  test("python-service がクラスタに分けられなかった（課題が少ないなど）ときは、例外をそのまま伝える", async () => {
+    vi.mocked(clusterProblems).mockRejectedValue(
+      new Error("Request failed with status code 400")
+    );
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
+    await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow(
+      "Request failed with status code 400"
+    );
 
-  test("課題が4件未満ならクラスタリングを呼ばず、論点を作らない", async () => {
-    vi.mocked(Problem.find).mockReturnValueOnce({
-      lean: vi.fn().mockResolvedValue(PROBLEMS.slice(0, 3)),
-    } as never);
-
-    await generateSharpQuestions(THEME_ID);
-
-    expect(clusterProblems).not.toHaveBeenCalled();
+    expect(callLLM).not.toHaveBeenCalled();
     expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
-  });
-
-  test("課題が4件ならクラスタリングを呼ぶ（4件未満の判定の境界）", async () => {
-    vi.mocked(Problem.find).mockReturnValueOnce({
-      lean: vi.fn().mockResolvedValue(PROBLEMS.slice(0, 4)),
-    } as never);
-    vi.mocked(clusterProblems).mockResolvedValue({
-      nClusters: 2,
-      seed: 0,
-      clusters: [],
-    });
-    vi.mocked(resolveAuthorIds).mockResolvedValue(AUTHOR_IDS);
-
-    await generateSharpQuestions(THEME_ID);
-
-    expect(clusterProblems).toHaveBeenCalledTimes(1);
   });
 });
 

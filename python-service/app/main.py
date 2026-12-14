@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Annotated, List, Dict, Optional, Any, Union
@@ -546,8 +547,13 @@ async def cluster_questions(request: QuestionClusteringRequest, http_request: Re
         api_key=api_key_from_header,
     )
     n_clusters = recommended_cluster_count(len(request.items))
-    groups = cluster_for_questions(
-        np.array(embeddings), n_clusters=n_clusters, seed=request.seed
+    # UMAP・KMeans は CPU を使う同期処理で、初回は numba のコンパイルにも時間がかかる。
+    # イベントループを止めてほかのリクエスト（埋め込み・検索）を待たせないよう、スレッドで実行する
+    groups = await run_in_threadpool(
+        cluster_for_questions,
+        np.array(embeddings),
+        n_clusters=n_clusters,
+        seed=request.seed,
     )
     return QuestionClusteringResponse(
         nClusters=n_clusters,

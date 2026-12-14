@@ -147,6 +147,23 @@ describe("parseClusterQuestions", () => {
     ).toThrow();
   });
 
+  test("2つの候補に同じ文の論点があれば例外にする（片方の根拠が保存で失われるため）", () => {
+    expect(() =>
+      parseClusterQuestions(
+        {
+          questions: [
+            validQuestion(0),
+            {
+              ...validQuestion(1),
+              question: "どうすれば論点0を解決できるか？",
+            },
+          ],
+        },
+        [0, 1]
+      )
+    ).toThrow();
+  });
+
   test("論点の文が空なら例外にする", () => {
     expect(() =>
       parseClusterQuestions(

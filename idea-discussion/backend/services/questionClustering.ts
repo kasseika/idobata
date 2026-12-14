@@ -154,7 +154,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  *
  * @param response - callLLM が返した、JSON をパースした値
  * @param labels - 論点を作らせた候補の label
- * @throws 形が不正な場合、候補に論点が無い・2つある場合、候補に無い clusterId がある場合
+ * @throws 形が不正な場合、候補に論点が無い・2つある場合、候補に無い clusterId がある場合、
+ *         2つの候補に同じ文の論点がある場合
  * 注意: 一部の候補だけ保存すると、どのクラスタが論点になったかの記録が欠けるため、
  *       1つでも合わなければ全体を不正として扱う（呼び出し側は1件も保存しない）。
  */
@@ -169,6 +170,8 @@ export const parseClusterQuestions = (
   }
   const expected = new Set(labels);
   const questions = new Map<number, ClusterQuestion>();
+  // 論点は文で一意に保存するため、同じ文が2つの候補にあると片方の根拠が失われる
+  const seenTexts = new Set<string>();
   for (const item of response.questions) {
     if (
       !isRecord(item) ||
@@ -186,8 +189,13 @@ export const parseClusterQuestions = (
     if (questions.has(item.clusterId)) {
       throw new Error(`同じ候補に論点が2つあります: ${item.clusterId}`);
     }
+    const questionText = item.question.trim();
+    if (seenTexts.has(questionText)) {
+      throw new Error(`2つの候補に同じ文の論点があります: ${questionText}`);
+    }
+    seenTexts.add(questionText);
     questions.set(item.clusterId, {
-      question: item.question.trim(),
+      question: questionText,
       tagLine: typeof item.tagLine === "string" ? item.tagLine : "",
       tags: Array.isArray(item.tags)
         ? item.tags.filter((tag): tag is string => typeof tag === "string")
