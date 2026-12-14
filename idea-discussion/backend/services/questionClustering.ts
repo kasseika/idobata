@@ -4,7 +4,7 @@
  * 目的: 重要論点をクラスタリングから作る方式（フラグ CLUSTERED_QUESTION_GENERATION）で使う、
  *       DB や外部サービスに依存しない処理をまとめる。
  *       - firstSentence: 課題文の最初の1文を切り出す
- *       - selectClusterCandidates: 書き手が k 人以上のクラスタを論点の候補にし、代表的な意見を選ぶ
+ *       - selectClusterCandidates: 下限（書き手の人数か意見の件数）を満たすクラスタを論点の候補にし、代表的な意見を選ぶ
  *       - parseClusterQuestions: LLM の応答を検証し、候補ごとの論点を取り出す
  * 注意: 書き手は resolveAuthorIds（最小寄与人数 k と同じ物差し）で求めたものを受け取る。
  *       書き手が分からない課題（インポート由来など）は、書き手の人数に数えない。
@@ -14,8 +14,8 @@ import type { LLMJsonSchema } from "./llmService.js";
 /** クラスタリングに使う乱数の種。同じ課題なら同じ分け方になるよう固定する */
 export const CLUSTERING_SEED = 0;
 
-/** テーマに最小寄与人数 k の設定が無いときに、論点にする書き手の下限 */
-export const DEFAULT_MIN_WRITERS = 3;
+/** テーマに最小寄与人数 k の設定が無いときに、論点にする意見の件数の下限（仮の値。issue #277） */
+export const DEFAULT_MIN_OPINIONS = 3;
 
 /** LLM に渡す、1つの候補あたりの代表的な意見の件数の上限 */
 const MAX_REPRESENTATIVES = 8;
@@ -27,6 +27,16 @@ export interface ProblemCluster {
   label: number;
   memberIds: string[];
 }
+
+/**
+ * クラスタを論点の候補にする下限
+ *
+ * - writers: 書き手が min 人以上。テーマの最小寄与人数 k から書き手を推定されないようにする（issue #146）
+ * - opinions: 意見（課題）が min 件以上。書き手が分からない意見（インポート由来など）も数える
+ */
+export type CandidateThreshold =
+  | { kind: "writers"; min: number }
+  | { kind: "opinions"; min: number };
 
 /** 論点の候補になるクラスタ */
 interface ClusterCandidate {
@@ -58,11 +68,11 @@ export const firstSentence = (text: string): string => {
 };
 
 /**
- * クラスタから、書き手が minWriters 人以上のものを論点の候補にする
+ * クラスタから、下限を満たすものを論点の候補にする
  *
  * @param clusters - python-service が返したクラスタ（memberIds は重心に近い順）
  * @param authorIdByProblemId - 課題 ID → 書き手。書き手が分からない課題はエントリを持たない
- * @param minWriters - 論点にする書き手の下限 k
+ * @param threshold - 論点にする下限（書き手の人数か意見の件数）
  * @param maxRepresentatives - 代表的な意見の件数の上限
  * @returns 候補を書き手の多い順（同数なら課題の多い順）に並べたもの
  * 注意: 代表的な意見は重心に近い順に選び、同じ書き手の意見は1件だけにする。
@@ -71,7 +81,7 @@ export const firstSentence = (text: string): string => {
 export const selectClusterCandidates = (
   clusters: ProblemCluster[],
   authorIdByProblemId: Map<string, string>,
-  minWriters: number,
+  threshold: CandidateThreshold,
   maxRepresentatives: number = MAX_REPRESENTATIVES
 ): ClusterCandidate[] => {
   const candidates: ClusterCandidate[] = [];
@@ -82,7 +92,9 @@ export const selectClusterCandidates = (
         return authorId === undefined ? [] : [authorId];
       })
     );
-    if (writers.size < minWriters) {
+    const size =
+      threshold.kind === "writers" ? writers.size : cluster.memberIds.length;
+    if (size < threshold.min) {
       continue;
     }
 
