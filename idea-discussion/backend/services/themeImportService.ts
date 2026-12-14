@@ -254,6 +254,8 @@ export async function importThemeData(
         customPrompt: exportData.theme.customPrompt ?? undefined,
         pipelineConfig: pipelineConfigMap,
         embeddingModel: exportData.theme.embeddingModel ?? undefined,
+        questionGenerationMethod:
+          exportData.theme.questionGenerationMethod ?? undefined,
         showTransparency: exportData.theme.showTransparency,
         // 設定を持たない古いファイルは、既定値（取り下げた論点を見せる）にする
         showWithdrawnQuestions: exportData.theme.showWithdrawnQuestions ?? true,

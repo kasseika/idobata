@@ -19,6 +19,14 @@ vi.mock("../models/ChatThread.js", () => ({
 vi.mock("../models/ImportedItem.js", () => ({
   default: { findById: vi.fn(), updateOne: vi.fn() },
 }));
+// 重要論点の生成方法を選んでいないテーマ（既定の LLM 方式で生成する。issue #296）
+vi.mock("../models/Theme.js", () => ({
+  default: {
+    findById: vi.fn(() => ({
+      select: () => ({ lean: () => Promise.resolve({}) }),
+    })),
+  },
+}));
 vi.mock("../models/Problem.js", () => ({
   default: { find: vi.fn(), findById: vi.fn(), findOneAndUpdate: vi.fn() },
 }));

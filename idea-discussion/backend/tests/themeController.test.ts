@@ -453,6 +453,61 @@ describe("updateTheme コントローラー - 埋め込みモデル（issue #291
   });
 });
 
+describe("updateTheme コントローラー - 重要論点の生成方法（issue #296）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test.each(["draft", "active", "closed"] as const)(
+    "status=%s のテーマでも、生成方法を保存すること",
+    async (status) => {
+      // 前提: 生成方法は管理者が重要論点を作り直すときにだけ効くため、意見募集中・終了後にも変えられる
+      const mockTheme = createMockThemeDoc({ status });
+      (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockTheme);
+      (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(
+        mockTheme
+      );
+
+      const { req, res } = createUpdateMockReqRes({
+        questionGenerationMethod: "clustering",
+      });
+      await updateTheme(req as unknown as Request, res as unknown as Response);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const updateObject = (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>)
+        .mock.calls[0][1];
+      expect(updateObject).toMatchObject({
+        questionGenerationMethod: "clustering",
+      });
+    }
+  );
+
+  test("送られていなければ、生成方法の設定を変えないこと", async () => {
+    const mockTheme = createMockThemeDoc({ status: "draft" });
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockTheme);
+    (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(
+      mockTheme
+    );
+
+    const { req, res } = createUpdateMockReqRes({ title: "タイトル更新" });
+    await updateTheme(req as unknown as Request, res as unknown as Response);
+
+    const updateObject = (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>)
+      .mock.calls[0][1];
+    expect(updateObject).not.toHaveProperty("questionGenerationMethod");
+  });
+
+  test("定義にない生成方法なら 400 を返し、保存しないこと", async () => {
+    const { req, res } = createUpdateMockReqRes({
+      questionGenerationMethod: "auto",
+    });
+    await updateTheme(req as unknown as Request, res as unknown as Response);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(Theme.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
 describe("updateTheme コントローラー - 取り下げた論点の表示（issue #272）", () => {
   beforeEach(() => {
     vi.clearAllMocks();

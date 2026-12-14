@@ -8,11 +8,21 @@
  *       - 保存した論点（同じ文ですでにあった論点を含む）の ID を返す
  *       - 論点を1件も保存できなかったとき・保存が一部でも失敗したときは、例外を投げて失敗を伝える
  *         （古い下書きを消させないため）
- * 前提: LLM・パイプライン設定・リンキングはモックする。
+ * 前提: テーマ・LLM・パイプライン設定・リンキングはモックする。テーマは生成方法を選んでいない（既定の LLM 方式）。
  *       重要論点の保存（findOneAndUpdate による upsert）に渡す内容を検査する。
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+// 生成方法を選んでいないテーマ（既定の LLM 方式で生成する。issue #296）
+vi.mock("../models/Theme.js", () => ({
+  default: {
+    findById: vi.fn(() => ({
+      select: () => ({
+        lean: () => Promise.resolve({ minContributors: null }),
+      }),
+    })),
+  },
+}));
 vi.mock("../models/Problem.js", () => ({
   default: {
     find: vi.fn(() => ({
@@ -55,6 +65,7 @@ vi.mock("../workers/linkingWorker.js", () => ({
 import Problem from "../models/Problem.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import { callLLM } from "../services/llmService.js";
+import { QuestionGenerationError } from "../services/questionGenerationErrors.js";
 import { generateSharpQuestions } from "../workers/questionGenerator.js";
 
 describe("generateSharpQuestions の論点の状態", () => {
@@ -131,14 +142,14 @@ describe("generateSharpQuestions の結果と失敗（issue #293）", () => {
     ).rejects.toThrow();
   });
 
-  test("課題が1件も無いときは、LLM を呼ばずに例外を投げる", async () => {
+  test("課題が1件も無いときは、LLM を呼ばず、管理者に理由を伝える例外を投げる（issue #296）", async () => {
     vi.mocked(Problem.find).mockReturnValueOnce({
       lean: vi.fn().mockResolvedValue([]),
     } as never);
 
     await expect(
       generateSharpQuestions("650000000000000000000001")
-    ).rejects.toThrow();
+    ).rejects.toBeInstanceOf(QuestionGenerationError);
     expect(callLLM).not.toHaveBeenCalled();
   });
 

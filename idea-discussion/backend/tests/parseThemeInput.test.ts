@@ -67,6 +67,15 @@ describe("parseThemeInput - 正常な入力", () => {
     });
   });
 
+  test.each(["llm", "clustering"])(
+    "questionGenerationMethod（重要論点の生成方法、issue #296）が %s の場合は受け付けること",
+    (questionGenerationMethod) => {
+      const result = parseThemeInput({ questionGenerationMethod });
+
+      expect(result._unsafeUnwrap()).toEqual({ questionGenerationMethod });
+    }
+  );
+
   test.each([true, false])(
     "showWithdrawnQuestions（取り下げた論点の表示、issue #272）が %s の場合は受け付けること",
     (showWithdrawnQuestions) => {
@@ -97,6 +106,15 @@ describe("parseThemeInput - 不正な入力", () => {
     ],
     ["embeddingModel がオブジェクト", { embeddingModel: { $ne: "" } }],
     ["embeddingModel が null", { embeddingModel: null }],
+    [
+      "questionGenerationMethod が定義にない方式",
+      { questionGenerationMethod: "auto" },
+    ],
+    [
+      "questionGenerationMethod がオブジェクト",
+      { questionGenerationMethod: { $ne: "" } },
+    ],
+    ["questionGenerationMethod が null", { questionGenerationMethod: null }],
     ["status が定義にない値", { status: "deleted" }],
     ["status がオブジェクト", { status: { $ne: "draft" } }],
     ["tags が文字列", { tags: "研修" }],

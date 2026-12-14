@@ -889,6 +889,45 @@ describe("importThemeData: 取り下げ（issue #272）", () => {
   });
 });
 
+describe("importThemeData: 重要論点の生成方法（issue #296）", () => {
+  test("ファイルにある生成方法をテーマに引き継ぐ", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+    const exportData: ThemeExportData = {
+      ...createMinimalExportData(),
+      theme: {
+        ...createMinimalExportData().theme,
+        questionGenerationMethod: "clustering",
+      },
+    };
+
+    const result = await importThemeData(exportData);
+
+    expect(result.isOk()).toBe(true);
+    const createdTheme = (Theme.create as ReturnType<typeof vi.fn>).mock
+      .calls[0][0][0];
+    expect(createdTheme.questionGenerationMethod).toBe("clustering");
+  });
+
+  test("生成方法を持たない古いファイルのテーマは、生成方法を選んでいないテーマとして作る（既定の LLM 方式になる）", async () => {
+    (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (Theme.create as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { _id: new Types.ObjectId(), title: "地域交通問題テーマ" },
+    ]);
+    mockAllInsertMany();
+
+    const result = await importThemeData(createMinimalExportData());
+
+    expect(result.isOk()).toBe(true);
+    const createdTheme = (Theme.create as ReturnType<typeof vi.fn>).mock
+      .calls[0][0][0];
+    expect(createdTheme.questionGenerationMethod).toBeUndefined();
+  });
+});
+
 describe("importThemeData: AI の発言の引用（issue #273）", () => {
   test("引用が指す資料を、取り込んだ参考資料の新しい ID に付け替え、資料の本文の版を引き継ぐ", async () => {
     (Theme.findOne as ReturnType<typeof vi.fn>).mockResolvedValue(null);

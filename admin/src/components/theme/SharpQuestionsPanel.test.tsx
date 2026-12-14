@@ -24,6 +24,11 @@
  *       - 公開中の論点が無ければ理由を求めないこと
  *       - 下書きのセットを、元に戻せないことを伝えてから破棄すること
  *       - テーマを切り替えたら確認ダイアログを閉じ、前のテーマの応答を反映しないこと
+ *   生成方法の選択（issue #296）: テーマごとに重要論点の生成方法を選び、テーマに保存できることを検証する。
+ *       - テーマに保存した方式（選んでいなければ LLM 方式）を選んだ状態で表示すること
+ *       - 方式を変えるとテーマに保存し、保存が終わるまで生成ボタンを押せないこと（前の方式で作り直さないため）
+ *       - 保存に失敗したら、エラーを表示して選択を元に戻すこと
+ *       - 管理者が対処できる理由で生成できなかったとき（422）は、サーバーが返した理由を表示すること
  *   テーマの切り替え: 前のテーマの応答や再読み込みで、新しいテーマの一覧を上書きしないことを検証する。
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
@@ -35,7 +40,11 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { apiClient } from "../../services/api/apiClient";
 import { ApiError, ApiErrorType } from "../../services/api/apiError";
-import type { Question, Theme } from "../../services/api/types";
+import type {
+  Question,
+  QuestionGenerationMethod,
+  Theme,
+} from "../../services/api/types";
 import SharpQuestionsPanel from "./SharpQuestionsPanel";
 
 vi.mock("../../services/api/apiClient", () => ({
@@ -47,6 +56,7 @@ vi.mock("../../services/api/apiClient", () => ({
     generateDebateAnalysis: vi.fn(),
     publishDraftQuestions: vi.fn(),
     discardDraftQuestions: vi.fn(),
+    updateTheme: vi.fn(),
   },
 }));
 
@@ -78,11 +88,18 @@ const evaluationQuestion: Question = {
   updatedAt: "2026-11-11T09:00:00.000Z",
 };
 
-/** パネルを表示する */
-const renderPanel = () =>
+/**
+ * パネルを表示する
+ *
+ * @param questionGenerationMethod - テーマに保存した生成方法（省略時は選んでいないテーマ）
+ */
+const renderPanel = (questionGenerationMethod?: QuestionGenerationMethod) =>
   render(
     <MemoryRouter>
-      <SharpQuestionsPanel themeId={theme._id} />
+      <SharpQuestionsPanel
+        themeId={theme._id}
+        questionGenerationMethod={questionGenerationMethod}
+      />
     </MemoryRouter>
   );
 
@@ -664,6 +681,32 @@ describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", (
     ).toBeInTheDocument();
   });
 
+  test("管理者が対処できる理由で生成できなかったとき（422）は、サーバーが返した理由を表示する（issue #296）", async () => {
+    // 前提: クラスタリング方式で、課題が少なく論点を作れない
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([evaluationQuestion])
+    );
+    vi.mocked(apiClient.generateQuestions).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "課題が4件未満のため、クラスタに分けられません（3件）",
+          422
+        )
+      )
+    );
+    const user = userEvent.setup();
+    renderPanel("clustering");
+
+    await user.click(await findEnabledGenerateButton("作り直す"));
+
+    expect(
+      await screen.findByText(
+        "課題が4件未満のため、クラスタに分けられません（3件）"
+      )
+    ).toBeInTheDocument();
+  });
+
   test("生成に失敗したときは、失敗したことを表示する", async () => {
     vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
       ok([evaluationQuestion])
@@ -973,5 +1016,120 @@ describe("SharpQuestionsPanel の下書きのセットのまとめての公開�
     });
 
     expect(countWorkStyleFetches()).toBe(1);
+  });
+});
+
+describe("SharpQuestionsPanel の生成方法の選択（issue #296）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([workStyleQuestion])
+    );
+    vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(ok({}));
+  });
+
+  test("生成方法を選んでいないテーマでは、LLM 方式を選んだ状態で表示する", async () => {
+    renderPanel();
+
+    expect(
+      await screen.findByRole("combobox", { name: "生成方法" })
+    ).toHaveValue("llm");
+  });
+
+  test("テーマに保存した生成方法を選んだ状態で表示し、その方式の向き・不向きを伝える", async () => {
+    renderPanel("clustering");
+
+    expect(
+      await screen.findByRole("combobox", { name: "生成方法" })
+    ).toHaveValue("clustering");
+    // クラスタリング方式は、課題が少ないと論点を作れないことを伝える
+    expect(screen.getByText(/課題が4件未満/)).toBeInTheDocument();
+  });
+
+  test("生成方法を変えると、テーマに保存する", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.updateTheme).mockResolvedValue(
+      ok({ ...theme, questionGenerationMethod: "clustering" })
+    );
+    renderPanel();
+
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "生成方法" }),
+      "clustering"
+    );
+
+    // 検証: 選んだ方式だけをテーマに保存する
+    expect(apiClient.updateTheme).toHaveBeenCalledWith(theme._id, {
+      questionGenerationMethod: "clustering",
+    });
+    expect(
+      await screen.findByText("生成方法を保存しました。")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "生成方法" })).toHaveValue(
+      "clustering"
+    );
+  });
+
+  test("生成方法の保存が終わるまでは、生成ボタンを押せない（前の方式で作り直さないため）", async () => {
+    const user = userEvent.setup();
+    let resolveUpdate: () => void = () => {};
+    vi.mocked(apiClient.updateTheme).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveUpdate = () =>
+            resolve(ok({ ...theme, questionGenerationMethod: "clustering" }));
+        })
+    );
+    renderPanel();
+    const generateButton = await findEnabledGenerateButton("作り直す");
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "生成方法" }),
+      "clustering"
+    );
+
+    // 検証: 保存中は押せず、保存が終わると押せる
+    expect(generateButton).toBeDisabled();
+    await act(async () => {
+      resolveUpdate();
+    });
+    await waitFor(() => expect(generateButton).toBeEnabled());
+  });
+
+  test("生成方法の保存に失敗したら、エラーを表示し、選択を元に戻す", async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.updateTheme).mockResolvedValue(
+      err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
+    );
+    renderPanel();
+
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "生成方法" }),
+      "clustering"
+    );
+
+    expect(
+      await screen.findByText("生成方法の保存に失敗しました。")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "生成方法" })).toHaveValue(
+      "llm"
+    );
+  });
+
+  test("別のテーマに切り替えたら、切り替え後のテーマの生成方法を表示する", async () => {
+    const { rerender } = renderPanel("clustering");
+    await screen.findByRole("combobox", { name: "生成方法" });
+
+    rerender(
+      <MemoryRouter>
+        <SharpQuestionsPanel themeId="650000000000000000000002" />
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "生成方法" })).toHaveValue(
+        "llm"
+      )
+    );
   });
 });

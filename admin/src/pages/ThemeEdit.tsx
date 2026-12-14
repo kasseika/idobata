@@ -183,7 +183,10 @@ const ThemeEdit: FC = () => {
           hidden={activeTab !== "questions"}
           className="mt-6"
         >
-          <SharpQuestionsPanel themeId={theme._id} />
+          <SharpQuestionsPanel
+            themeId={theme._id}
+            questionGenerationMethod={theme.questionGenerationMethod}
+          />
         </TabsContent>
 
         <TabsContent
