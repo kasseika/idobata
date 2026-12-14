@@ -21,6 +21,7 @@ from question_clustering.clustering import (
     cluster_kouchou,
     cluster_ward,
 )
+from question_clustering.metrics import assign_by_similarity
 from question_clustering.opinions import Opinion, Question
 from question_clustering.selection import Candidate, build_candidates
 
@@ -128,3 +129,30 @@ def common_min_similarity(
             "既存方式の論点に根拠の紐付けが無いため、共通の物差しの下限を決められません"
         )
     return float(np.median(similarities))
+
+
+def attach_solutions(
+    questions: list[Question],
+    opinions: list[Opinion],
+    opinion_embeddings: np.ndarray,
+    question_embeddings: np.ndarray,
+    min_similarity: float,
+) -> list[Question]:
+    """
+    課題だけから作った論点に、解決策をあとから割り当てる。
+
+    各解決策を、埋め込みが最も近い論点の根拠に足す（下限 min_similarity 未満なら足さない）。
+    課題はクラスタへの所属で根拠が決まっているので、ここでは扱わない。
+    """
+    solution_indices = [i for i, o in enumerate(opinions) if o.type == "solution"]
+    assigned = assign_by_similarity(
+        [opinions[i] for i in solution_indices],
+        opinion_embeddings[solution_indices],
+        [q.id for q in questions],
+        question_embeddings,
+        min_similarity,
+    )
+    return [
+        Question(id=q.id, text=q.text, support_ids=q.support_ids + a.support_ids)
+        for q, a in zip(questions, assigned, strict=True)
+    ]

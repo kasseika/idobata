@@ -12,8 +12,13 @@
      report.md に表として書き出す。
 使い方（python-service/experiments で実行）:
   pip install -r question_clustering/requirements-experiment.txt
-  python -m question_clustering.run prepare <export.json> <出力ディレクトリ> [--text full|first]
-  python -m question_clustering.run evaluate <export.json> <出力ディレクトリ> [--text full|first]
+  python -m question_clustering.run prepare <export.json> <出力ディレクトリ> [--text full|first] [--scope all|problems]
+  python -m question_clustering.run evaluate <export.json> <出力ディレクトリ> [--text full|first] [--scope all|problems]
+  結果は <出力ディレクトリ>/<scope>-<text>/ に書き出す。
+クラスタに分ける対象（--scope）:
+  - all: 課題と解決策をまとめてクラスタに分ける
+  - problems: 課題だけでクラスタに分けて論点を作り、解決策は evaluate で最も近い論点に割り当てる。
+    同じ話題が課題と解決策で別のクラスタに分かれ、ほぼ同じ論点が2つできるのを避けるための変種
 注意: 参加者の意見を含むデータを扱う。埋め込みは手元のモデル（embedder.py）で行い、外部の API に送らない。
       出力ディレクトリはリポジトリの外に置くこと（結果をコミットしない）。
 """
@@ -40,6 +45,7 @@ from question_clustering.opinions import (
 from question_clustering.pipeline import (
     METHOD_IDS,
     METHOD_NAMES,
+    attach_solutions,
     common_min_similarity,
     run_methods,
 )
@@ -70,10 +76,14 @@ def _label(opinion: Opinion) -> str:
     return "課題" if opinion.type == "problem" else "解決策"
 
 
-def prepare(export_path: Path, out_dir: Path, text_mode: str, min_writers: int) -> None:
+def prepare(
+    export_path: Path, out_dir: Path, text_mode: str, scope: str, min_writers: int
+) -> None:
     """意見を埋め込み、3方式でクラスタに分け、論点の候補と揺れを書き出す"""
     export = json.loads(export_path.read_text(encoding="utf-8"))
     opinions = load_opinions(export)
+    if scope == "problems":
+        opinions = [o for o in opinions if o.type == "problem"]
     embedder = LocalEmbedder()
     embeddings = embedder.encode(_texts(opinions, text_mode), CLUSTERING_PREFIX)
     n_clusters = recommended_cluster_count(len(opinions))
@@ -82,7 +92,7 @@ def prepare(export_path: Path, out_dir: Path, text_mode: str, min_writers: int) 
 
     out_dir.mkdir(parents=True, exist_ok=True)
     by_id = {o.id: o for o in opinions}
-    stability = {"n_opinions": len(opinions), "n_clusters": n_clusters}
+    stability = {"scope": scope, "n_opinions": len(opinions), "n_clusters": n_clusters}
     for method, result in results.items():
         stability[method] = {
             "question_counts": result.question_counts,
@@ -148,7 +158,7 @@ TABLE_HEADER = (
 )
 
 
-def evaluate(export_path: Path, out_dir: Path, min_writers: int) -> None:
+def evaluate(export_path: Path, out_dir: Path, scope: str, min_writers: int) -> None:
     """既存方式と、論点文を作った各方式を比べて report.md に書き出す"""
     export = json.loads(export_path.read_text(encoding="utf-8"))
     opinions = load_opinions(export)
@@ -190,6 +200,18 @@ def evaluate(export_path: Path, out_dir: Path, min_writers: int) -> None:
     min_similarity = common_min_similarity(
         baseline, opinions, opinion_embeddings, question_embeddings["既存方式"]
     )
+    if scope == "problems":
+        # 課題だけから作った論点に、解決策を共通の物差しと同じ下限で割り当てる
+        for name, questions in list(question_sets.items()):
+            if name == "既存方式":
+                continue
+            question_sets[name] = attach_solutions(
+                questions,
+                opinions,
+                opinion_embeddings,
+                question_embeddings[name],
+                min_similarity,
+            )
 
     own_rows, common_rows = [], []
     for name, questions in question_sets.items():
@@ -211,10 +233,14 @@ def evaluate(export_path: Path, out_dir: Path, min_writers: int) -> None:
         [
             (
                 f"# 重要論点の生成方式の比較（意見 {len(opinions)} 件、"
-                f"書き手 {len({o.writer for o in opinions})} 人、k={min_writers}）"
+                f"書き手 {len({o.writer for o in opinions})} 人、k={min_writers}、"
+                f"クラスタに分ける対象: {scope}）"
             ),
             "",
-            "## 各方式が自分で示す根拠（既存方式: 関連度0.8以上の紐付け、クラスタ方式: クラスタへの所属）",
+            (
+                "## 各方式が自分で示す根拠（既存方式: 関連度0.8以上の紐付け、クラスタ方式: クラスタへの所属"
+                "。対象が problems のときは、あとから割り当てた解決策を含む）"
+            ),
             "",
             TABLE_HEADER,
             *own_rows,
@@ -250,14 +276,20 @@ def main() -> None:
         default="full",
         help="埋め込む範囲（全文か最初の1文か）",
     )
+    parser.add_argument(
+        "--scope",
+        choices=["all", "problems"],
+        default="all",
+        help="クラスタに分ける対象（課題と解決策か、課題だけか）",
+    )
     parser.add_argument("--min-writers", type=int, default=DEFAULT_MIN_WRITERS)
     args = parser.parse_args()
 
-    out_dir = args.out_dir / args.text
+    out_dir = args.out_dir / f"{args.scope}-{args.text}"
     if args.command == "prepare":
-        prepare(args.export, out_dir, args.text, args.min_writers)
+        prepare(args.export, out_dir, args.text, args.scope, args.min_writers)
     else:
-        evaluate(args.export, out_dir, args.min_writers)
+        evaluate(args.export, out_dir, args.scope, args.min_writers)
 
 
 if __name__ == "__main__":

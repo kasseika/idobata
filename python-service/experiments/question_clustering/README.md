@@ -18,20 +18,21 @@
 pip install -r question_clustering/requirements-experiment.txt
 
 # 1. 意見を埋め込み、3方式でクラスタに分ける（candidates_<方式>.json と stability.json を出力）
-python -m question_clustering.run prepare <export.json> <出力ディレクトリ> --text first
+python -m question_clustering.run prepare <export.json> <出力ディレクトリ> --text first --scope problems
 
 # 2. 各候補の論点文を作り、questions_<方式>.json に保存する
 #    形式: [{"label": 候補の label, "question": "論点文"}]
 #    candidates_<方式>.json の prompt と representatives を LLM に渡して作る
 
 # 3. 既存方式と比べた表を report.md に出力する
-python -m question_clustering.run evaluate <export.json> <出力ディレクトリ> --text first
+python -m question_clustering.run evaluate <export.json> <出力ディレクトリ> --text first --scope problems
 
 # テスト
 pytest question_clustering
 ```
 
 - `<export.json>` は管理画面の「テーマのエクスポート」で書き出したファイルです。
+- `--scope problems` は課題だけでクラスタに分けて論点を作り、解決策は `evaluate` で最も近い論点に割り当てます（課題と解決策が別のクラスタに分かれ、ほぼ同じ論点が2つできるのを避けるため）。既定の `all` は課題と解決策をまとめて分けます。結果は `<出力ディレクトリ>/<scope>-<text>/` に出力します。
 - `--text first` は意見文の最初の1文だけを埋め込みます（後半の「この課題は、ユーザーが…」という経緯の説明を除くため）。`full` は全文を埋め込みます。
 - 埋め込みは手元のモデル（`cl-nagoya/ruri-v3-310m`）で行い、外部の API に意見を送りません。
 - 出力ディレクトリはリポジトリの外に置いてください。参加者の意見を含むため、結果をコミットしないでください。

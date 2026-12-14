@@ -12,6 +12,7 @@ import pytest
 from question_clustering.opinions import Opinion, Question
 from question_clustering.pipeline import (
     METHOD_IDS,
+    attach_solutions,
     common_min_similarity,
     run_methods,
 )
@@ -106,3 +107,34 @@ class TestCommonMinSimilarity:
 
         with pytest.raises(ValueError):
             common_min_similarity(questions, opinions, np.eye(1), np.eye(1))
+
+
+class TestAttachSolutions:
+    def test_adds_each_solution_to_nearest_question_above_minimum(self):
+        """解決策だけを、最も近い論点の根拠に足す。下限未満の解決策と、課題は足さない"""
+        opinions = [
+            Opinion(id="p-1", type="problem", text="本数が少ない", writer="user-a"),
+            Opinion(id="s-1", type="solution", text="増便する", writer="user-b"),
+            Opinion(id="s-2", type="solution", text="運賃を下げる", writer="user-c"),
+            Opinion(id="s-3", type="solution", text="駅に花を植える", writer="user-d"),
+        ]
+        # p-1 は運賃の論点に最も近いが、課題なので足さない（課題はクラスタで決まる）
+        opinion_embeddings = np.array([[0.0, 1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]])
+        questions = [
+            Question(id="q-本数", text="本数をどう保つか", support_ids=["p-1"]),
+            Question(id="q-運賃", text="運賃をどう考えるか", support_ids=[]),
+        ]
+        question_embeddings = np.array([[1.0, 0.0], [0.0, 1.0]])
+
+        attached = attach_solutions(
+            questions,
+            opinions,
+            opinion_embeddings,
+            question_embeddings,
+            min_similarity=0.5,
+        )
+
+        assert [(q.id, q.support_ids) for q in attached] == [
+            ("q-本数", ["p-1", "s-1"]),
+            ("q-運賃", ["s-2"]),
+        ]
