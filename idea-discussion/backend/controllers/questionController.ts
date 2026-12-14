@@ -34,8 +34,11 @@ import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
 import {
   type DraftQuestionOperationResult,
   deleteDraftQuestionWithRelatedData,
-  publishDraftQuestion,
 } from "../services/questionDraftService.js";
+import {
+  type WithdrawalOnPublish,
+  publishDraftQuestionWithWithdrawals,
+} from "../services/questionPublicationService.js";
 import { getVisualReport as getQuestionVisualReport } from "../services/questionVisualReportGenerator.js";
 import { withdrawPublishedQuestion } from "../services/questionWithdrawalService.js";
 import { generateDebateAnalysisTask } from "../workers/debateAnalysisGenerator.js";
@@ -657,15 +660,128 @@ const handleDraftOperation =
   };
 
 /**
+ * 取り下げの理由を、前後の空白を除いて検証する
+ *
+ * @returns 1〜MAX_WITHDRAWAL_REASON_LENGTH 文字なら理由、そうでなければ null
+ */
+const parseWithdrawalReason = (rawReason: unknown): string | null => {
+  const reason = typeof rawReason === "string" ? rawReason.trim() : "";
+  return reason.length === 0 || reason.length > MAX_WITHDRAWAL_REASON_LENGTH
+    ? null
+    : reason;
+};
+
+/** 取り下げの理由が不正なときの応答の文言 */
+const INVALID_WITHDRAWAL_REASON_MESSAGE = `取り下げの理由を1〜${MAX_WITHDRAWAL_REASON_LENGTH}文字で入力してください。`;
+
+/**
+ * 公開と同時に取り下げる論点の ID の一覧を検証する（issue #293）
+ *
+ * @returns 指定が無ければ空の配列、重複のない ObjectId 形式の文字列の配列なら その配列、それ以外は null
+ */
+const parseWithdrawQuestionIds = (rawIds: unknown): string[] | null => {
+  if (rawIds === undefined) {
+    return [];
+  }
+  if (!Array.isArray(rawIds)) {
+    return null;
+  }
+  const ids = rawIds.filter(
+    (id): id is string =>
+      typeof id === "string" && mongoose.Types.ObjectId.isValid(id)
+  );
+  return ids.length === rawIds.length && new Set(ids).size === ids.length
+    ? ids
+    : null;
+};
+
+/**
  * POST /api/themes/:themeId/questions/:questionId/publish - 下書きの重要論点を公開する（管理者用、issue #272）
  *
  * 目的: 生成した論点を管理者が確認してから、参加者に見せられるようにする。
- * 注意: 公開済みの論点は 409 を返す。公開すると削除できなくなる。
+ *       論点を作り直したときは、古い公開中の論点を同じ操作でまとめて取り下げられる（issue #293）。
+ * 入力: ボディの withdrawQuestionIds（任意。取り下げる公開中の論点の ID の配列）と
+ *       withdrawalReason（withdrawQuestionIds が1件以上なら必須。前後の空白を除いて1〜MAX_WITHDRAWAL_REASON_LENGTH 文字）
+ * 応答: 200 公開した（failedWithdrawalQuestionIds に取り下げに失敗した論点）/
+ *       400 入力が不正、または取り下げる論点に URL のテーマの公開中の論点でないものがある（何も変えない）/
+ *       404 URL のテーマに属する論点がない / 409 公開済み・削除の途中
+ * 注意: 公開すると削除できなくなる。公開を先に行い、その後で取り下げる（questionPublicationService.ts）。
  */
-export const publishQuestion = handleDraftOperation(
-  "publish",
-  publishDraftQuestion
-);
+export const publishQuestion = async (req: Request, res: Response) => {
+  const { themeId, questionId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(themeId)) {
+    return res.status(400).json({ message: "Invalid theme ID format" });
+  }
+  if (!mongoose.Types.ObjectId.isValid(questionId)) {
+    return res.status(400).json({ message: "Invalid question ID format" });
+  }
+  const withdrawQuestionIds = parseWithdrawQuestionIds(
+    req.body?.withdrawQuestionIds
+  );
+  if (!withdrawQuestionIds) {
+    return res.status(400).json({
+      message: "取り下げる重要論点の指定が正しくありません。",
+    });
+  }
+
+  let withdrawal: WithdrawalOnPublish | null = null;
+  if (withdrawQuestionIds.length > 0) {
+    const reason = parseWithdrawalReason(req.body?.withdrawalReason);
+    if (!reason) {
+      return res
+        .status(400)
+        .json({ message: INVALID_WITHDRAWAL_REASON_MESSAGE });
+    }
+    // protect・admin を通った後のため、管理者の ID は必ずある
+    const adminId = req.user?.id;
+    if (!adminId) {
+      return res.status(401).json({ message: "Not authorized" });
+    }
+    withdrawal = {
+      questionIds: withdrawQuestionIds,
+      reason,
+      withdrawnBy: new mongoose.Types.ObjectId(String(adminId)),
+    };
+  }
+
+  try {
+    const result = await publishDraftQuestionWithWithdrawals(
+      themeId,
+      questionId,
+      withdrawal
+    );
+    switch (result.kind) {
+      case "invalidWithdrawalTargets":
+        return res.status(400).json({
+          message:
+            "取り下げる重要論点に、このテーマの公開中の論点ではないものが含まれています。一覧を読み直してください。",
+        });
+      case "publishRejected":
+        return respondToDraftOperation(res, result.reason, "publish");
+      case "done":
+        return res.status(200).json({
+          message: "Question published successfully",
+          failedWithdrawalQuestionIds: result.failedWithdrawalQuestionIds,
+        });
+      default: {
+        const exhaustive: never = result;
+        return exhaustive;
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Error during publish of question %s of theme %s:",
+      questionId,
+      themeId,
+      error
+    );
+    return res.status(500).json({
+      message: "Error during publish of question",
+      error: (error as Error).message,
+    });
+  }
+};
 
 /**
  * DELETE /api/themes/:themeId/questions/:questionId - 下書きの重要論点を削除する（管理者用、issue #272）
@@ -697,12 +813,9 @@ export const withdrawQuestion = async (req: Request, res: Response) => {
   if (!mongoose.Types.ObjectId.isValid(questionId)) {
     return res.status(400).json({ message: "Invalid question ID format" });
   }
-  const rawReason: unknown = req.body?.reason;
-  const reason = typeof rawReason === "string" ? rawReason.trim() : "";
-  if (reason.length === 0 || reason.length > MAX_WITHDRAWAL_REASON_LENGTH) {
-    return res.status(400).json({
-      message: `取り下げの理由を1〜${MAX_WITHDRAWAL_REASON_LENGTH}文字で入力してください。`,
-    });
+  const reason = parseWithdrawalReason(req.body?.reason);
+  if (!reason) {
+    return res.status(400).json({ message: INVALID_WITHDRAWAL_REASON_MESSAGE });
   }
   // protect・admin を通った後のため、管理者の ID は必ずある
   const adminId = req.user?.id;

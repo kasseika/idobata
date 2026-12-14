@@ -65,6 +65,13 @@ const themeSchema = new mongoose.Schema<ITheme>(
       type: Boolean,
       default: true,
     },
+    // 重要論点の生成中の印（生成を始めた時刻、issue #293）。null は生成中でない。
+    // 同じテーマの生成を同時に走らせないために使う。期限を過ぎた印は無いものとして扱う
+    // （services/questionRegenerationService.ts）
+    questionGenerationStartedAt: {
+      type: Date,
+      default: null,
+    },
     clusteringResults: {
       type: Map,
       of: Object,

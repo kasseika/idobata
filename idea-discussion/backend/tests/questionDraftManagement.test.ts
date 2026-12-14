@@ -11,6 +11,8 @@
  *       - 公開中の論点は、理由を書いて取り下げられる。取り下げた論点は記録（理由・日時・管理者）とともに残り、
  *         レポート類を生成できない
  *       POST /api/themes/:themeId/questions/:questionId/withdraw
+ *       - 下書きを公開するときに、古い公開中の論点をまとめて取り下げられる（issue #293）。
+ *         取り下げる論点に1つでも不正なものがあれば何も変えず、公開を先に行ってから取り下げる
  * 対象: POST /api/themes/:themeId/questions/:questionId/publish
  *       DELETE /api/themes/:themeId/questions/:questionId
  *       POST /api/themes/:themeId/questions/:questionId/generate-*
@@ -23,7 +25,7 @@
  */
 import express from "express";
 import request from "supertest";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
   themeId: "650000000000000000000001",
@@ -62,7 +64,7 @@ const queryResolvingTo = vi.hoisted(() => (value: unknown) => {
 });
 
 /**
- * 検索条件に論点が当てはまるかを判定する（このテストで使う、値の一致・$ne・$nin・$exists だけに対応）
+ * 検索条件に論点が当てはまるかを判定する（このテストで使う、値の一致・$ne・$in・$nin・$exists だけに対応）
  */
 const matches = vi.hoisted(
   () =>
@@ -75,6 +77,15 @@ const matches = vi.hoisted(
           "$ne" in expected
         ) {
           return actual !== (expected as { $ne: unknown }).$ne;
+        }
+        if (
+          typeof expected === "object" &&
+          expected !== null &&
+          "$in" in expected
+        ) {
+          return (expected as { $in: unknown[] }).$in
+            .map(String)
+            .includes(String(actual));
         }
         if (
           typeof expected === "object" &&
@@ -97,8 +108,26 @@ const matches = vi.hoisted(
       })
 );
 
+/** 条件に当てはまる最初の論点を更新する（SharpQuestion.updateOne の簡易版） */
+const updateStoredQuestion = vi.hoisted(
+  () =>
+    async (
+      condition: Record<string, unknown>,
+      update: { $set: Partial<StoredQuestion> }
+    ) => {
+      const question = store.questions.find((q) => matches(q, condition));
+      if (question) Object.assign(question, update.$set);
+      return { matchedCount: question ? 1 : 0 };
+    }
+);
+
 vi.mock("../models/SharpQuestion.js", () => ({
   default: {
+    find: vi.fn((condition: Record<string, unknown>) =>
+      queryResolvingTo(
+        store.questions.filter((question) => matches(question, condition))
+      )
+    ),
     findOne: vi.fn((condition: Record<string, unknown>) =>
       queryResolvingTo(
         store.questions.find((question) => matches(question, condition)) ?? null
@@ -109,16 +138,7 @@ vi.mock("../models/SharpQuestion.js", () => ({
         store.questions.find((question) => question._id === id) ?? null
       )
     ),
-    updateOne: vi.fn(
-      async (
-        condition: Record<string, unknown>,
-        update: { $set: Partial<StoredQuestion> }
-      ) => {
-        const question = store.questions.find((q) => matches(q, condition));
-        if (question) Object.assign(question, update.$set);
-        return { matchedCount: question ? 1 : 0 };
-      }
-    ),
+    updateOne: vi.fn(updateStoredQuestion),
     deleteOne: vi.fn(async (condition: Record<string, unknown>) => {
       const before = store.questions.length;
       store.questions = store.questions.filter((q) => !matches(q, condition));
@@ -199,6 +219,7 @@ import PolicyDraft from "../models/PolicyDraft.js";
 import QuestionLink from "../models/QuestionLink.js";
 import QuestionVisualReport from "../models/QuestionVisualReport.js";
 import ReportExample from "../models/ReportExample.js";
+import SharpQuestion from "../models/SharpQuestion.js";
 import themeQuestionRoutes from "../routes/themeQuestionRoutes.js";
 
 const app = express();
@@ -631,5 +652,156 @@ describe("POST /api/themes/:themeId/questions/:questionId/withdraw（issue #272�
       .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
     expect(response.status).toBe(409);
+  });
+});
+
+describe("公開と同時に、古い公開中の論点をまとめて取り下げる（issue #293）", () => {
+  /** 下書きを公開し、指定した論点を取り下げるリクエストを送る */
+  const publishWithWithdrawals = (body: Record<string, unknown>) =>
+    request(app)
+      .post(
+        questionPath(fixtures.themeId, fixtures.draftQuestionId, "/publish")
+      )
+      .set("Authorization", `Bearer ${fixtures.adminToken}`)
+      .send(body);
+
+  const reason = "論点を作り直したため";
+
+  afterEach(() => {
+    // 一部の取り下げを失敗させるテストが差し替えた実装を、メモリ上の論点の更新に戻す
+    vi.mocked(SharpQuestion.updateOne).mockImplementation(
+      updateStoredQuestion as never
+    );
+  });
+
+  test("下書きを公開し、選んだ公開中の論点（状態を持たない既存の論点を含む）を同じ理由で取り下げる", async () => {
+    const response = await publishWithWithdrawals({
+      withdrawQuestionIds: [
+        fixtures.publishedQuestionId,
+        fixtures.legacyQuestionId,
+      ],
+      withdrawalReason: `  ${reason}  `,
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.failedWithdrawalQuestionIds).toEqual([]);
+    // 下書きは公開中になる
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("published");
+    // 選んだ2件は、前後の空白を除いた理由と、操作した管理者で取り下げられる
+    for (const questionId of [
+      fixtures.publishedQuestionId,
+      fixtures.legacyQuestionId,
+    ]) {
+      const question = storedQuestion(questionId);
+      expect(question?.status).toBe("withdrawn");
+      expect(question?.withdrawal?.reason).toBe(reason);
+      expect(String(question?.withdrawal?.withdrawnBy)).toBe(
+        fixtures.adminUserId
+      );
+    }
+  });
+
+  test("取り下げる論点を選ばなければ、公開だけを行う", async () => {
+    const response = await publishWithWithdrawals({});
+
+    expect(response.status).toBe(200);
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("published");
+    expect(storedQuestion(fixtures.publishedQuestionId)?.status).toBe(
+      "published"
+    );
+  });
+
+  test.each([
+    ["取り下げ済みの論点", () => fixtures.withdrawnQuestionId],
+    ["公開する下書きそのもの", () => fixtures.draftQuestionId],
+    ["URL のテーマに属さない論点", () => "650000000000000000000099"],
+    ["ID の形式が不正な値", () => "not-an-object-id"],
+  ])(
+    "取り下げる論点に%sが含まれると 400 を返し、公開も取り下げも行わない",
+    async (_label, invalidId) => {
+      const response = await publishWithWithdrawals({
+        withdrawQuestionIds: [fixtures.publishedQuestionId, invalidId()],
+        withdrawalReason: reason,
+      });
+
+      expect(response.status).toBe(400);
+      expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("draft");
+      expect(storedQuestion(fixtures.publishedQuestionId)?.status).toBe(
+        "published"
+      );
+    }
+  );
+
+  test.each([
+    ["空", "   "],
+    ["501文字", "あ".repeat(501)],
+  ])(
+    "取り下げる論点を選んだのに理由が%sなら 400 を返し、何も変えない",
+    async (_label, invalidReason) => {
+      const response = await publishWithWithdrawals({
+        withdrawQuestionIds: [fixtures.publishedQuestionId],
+        withdrawalReason: invalidReason,
+      });
+
+      expect(response.status).toBe(400);
+      expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("draft");
+      expect(storedQuestion(fixtures.publishedQuestionId)?.status).toBe(
+        "published"
+      );
+    }
+  );
+
+  test("取り下げる論点が配列でなければ 400 を返す", async () => {
+    const response = await publishWithWithdrawals({
+      withdrawQuestionIds: fixtures.publishedQuestionId,
+      withdrawalReason: reason,
+    });
+
+    expect(response.status).toBe(400);
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("draft");
+  });
+
+  test("公開できなかったとき（公開済みの論点を公開しようとした）は、取り下げも行わない", async () => {
+    const response = await request(app)
+      .post(
+        questionPath(fixtures.themeId, fixtures.publishedQuestionId, "/publish")
+      )
+      .set("Authorization", `Bearer ${fixtures.adminToken}`)
+      .send({
+        withdrawQuestionIds: [fixtures.legacyQuestionId],
+        withdrawalReason: reason,
+      });
+
+    expect(response.status).toBe(409);
+    expect(storedQuestion(fixtures.legacyQuestionId)?.status).toBeUndefined();
+  });
+
+  test("公開した後の取り下げが一部失敗したときは、公開は保ったまま、失敗した論点を返す", async () => {
+    // 前提: 状態を持たない既存の論点の取り下げだけが、DB の障害で失敗する
+    vi.mocked(SharpQuestion.updateOne).mockImplementation(((
+      condition: Record<string, unknown>,
+      update: { $set: Partial<StoredQuestion> }
+    ) =>
+      condition._id === fixtures.legacyQuestionId
+        ? Promise.reject(new Error("DB への接続が切れました"))
+        : updateStoredQuestion(condition, update)) as never);
+
+    const response = await publishWithWithdrawals({
+      withdrawQuestionIds: [
+        fixtures.publishedQuestionId,
+        fixtures.legacyQuestionId,
+      ],
+      withdrawalReason: reason,
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.failedWithdrawalQuestionIds).toEqual([
+      fixtures.legacyQuestionId,
+    ]);
+    expect(storedQuestion(fixtures.draftQuestionId)?.status).toBe("published");
+    expect(storedQuestion(fixtures.publishedQuestionId)?.status).toBe(
+      "withdrawn"
+    );
+    expect(storedQuestion(fixtures.legacyQuestionId)?.status).toBeUndefined();
   });
 });

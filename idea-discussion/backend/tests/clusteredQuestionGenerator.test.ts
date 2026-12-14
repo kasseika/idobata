@@ -198,6 +198,21 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     );
   });
 
+  test("保存した論点の ID を返す（issue #293）", async () => {
+    // 前提: 書き手3人以上のクラスタは1つで、その論点が ID 650000000000000000000011 で保存される
+    const savedIds = await generateSharpQuestions(THEME_ID);
+
+    expect(savedIds).toEqual(["650000000000000000000011"]);
+  });
+
+  test("論点の保存にすべて失敗したときは、例外を投げる（issue #293）", async () => {
+    vi.mocked(SharpQuestion.findOneAndUpdate).mockRejectedValueOnce(
+      new Error("DB への接続が切れました")
+    );
+
+    await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow();
+  });
+
   test("テーマに埋め込みモデルの設定が無ければ、既定のモデルを使う", async () => {
     themeFindById.mockResolvedValue({ minContributors: null });
 

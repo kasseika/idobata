@@ -16,6 +16,14 @@
  *   公開中の論点の取り下げ（issue #272）: 公開した論点は削除せず、理由を書いて取り下げられることを検証する。
  *       - 公開中の論点だけに「取り下げる」を出し、理由を書かないと取り下げられないこと
  *       - 取り下げた論点は「取り下げ済み」と、取り下げの理由・日付を表示し、生成ボタンを押せないこと
+ *   重要論点の作り直し（issue #293）: 再生成で論点が積み上がらないことを検証する。
+ *       - 論点が無いときは「生成する」、あるときは「作り直す」だけを出すこと
+ *       - 下書きがあるときは、置き換わる下書きの数を確認ダイアログで伝えてから作り直すこと
+ *       - 作り直したら一覧を読み直し、生成中（409）などで断られたらサーバーの理由を表示すること
+ *   公開と同時の取り下げ（issue #293）: 下書きを公開する確認ダイアログで、古い公開中の論点をまとめて取り下げられることを検証する。
+ *       - 公開中の論点だけを選べ、既定では何も選ばないこと
+ *       - 1件以上選んだら理由を書かないと公開できず、選んだ論点と理由を送ること
+ *       - 取り下げに失敗した論点を伝えること
  *   テーマの切り替え: 前のテーマの応答や再読み込みで、新しいテーマの一覧を上書きしないことを検証する。
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
@@ -320,31 +328,36 @@ describe("SharpQuestionsPanel のテーマの切り替え", () => {
     expect(screen.queryByText("在宅と出社の両立")).not.toBeInTheDocument();
   });
 
-  test("論点の生成後の再読み込みは、生成したテーマを表示している間だけ行う", async () => {
-    // 前提: 生成を始めると、5秒後に一覧を読み直す
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    vi.mocked(apiClient.generateQuestions).mockResolvedValue(ok(undefined));
+  test("作り直しの応答が別のテーマに切り替えた後に届いたら、前のテーマを読み直さない", async () => {
+    // 前提: 働き方のテーマには公開中の論点だけがあり（確認ダイアログを出さずに作り直す）、
+    //       作り直しの応答は、別のテーマに切り替えた後に届く
+    let resolveGeneration: () => void = () => {};
+    vi.mocked(apiClient.generateQuestions).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveGeneration = () =>
+            resolve(
+              ok({
+                message: "作り直しました",
+                savedCount: 1,
+                replacedDraftCount: 0,
+              })
+            );
+        })
+    );
     vi.mocked(apiClient.getQuestionsByTheme).mockImplementation(
       async (themeId) =>
-        ok(themeId === benefitsThemeId ? [lunchQuestion] : [workStyleQuestion])
+        ok(themeId === benefitsThemeId ? [lunchQuestion] : [evaluationQuestion])
     );
     const countWorkStyleFetches = () =>
       vi
         .mocked(apiClient.getQuestionsByTheme)
         .mock.calls.filter(([themeId]) => themeId === theme._id).length;
+    const user = userEvent.setup();
 
-    // 同じテーマを表示し続けた場合は、5秒後に読み直す（再読み込みを検知できることの確認）
-    const { rerender, unmount } = renderPanel();
-    await screen.findByText("在宅と出社の両立");
-    await user.click(screen.getByRole("button", { name: "さらに生成する" }));
-    await act(async () => {
-      vi.advanceTimersByTime(5000);
-    });
-    expect(countWorkStyleFetches()).toBe(2);
-
-    // 生成した直後に別のテーマへ切り替えた場合は、前のテーマを読み直さない
-    await user.click(screen.getByRole("button", { name: "さらに生成する" }));
+    const { rerender } = renderPanel();
+    await screen.findByText("評価への納得感");
+    await user.click(screen.getByRole("button", { name: "作り直す" }));
     rerender(
       <MemoryRouter>
         <SharpQuestionsPanel themeId={benefitsThemeId} />
@@ -352,13 +365,13 @@ describe("SharpQuestionsPanel のテーマの切り替え", () => {
     );
     await screen.findByText("社員食堂");
     await act(async () => {
-      vi.advanceTimersByTime(5000);
+      resolveGeneration();
     });
 
-    // 検証: 前のテーマの読み直しは増えず、切り替え後のテーマの一覧が残る
-    expect(countWorkStyleFetches()).toBe(2);
+    // 検証: 前のテーマの読み直しは増えず（最初の1回だけ）、切り替え後のテーマの一覧と画面が残る
+    expect(countWorkStyleFetches()).toBe(1);
     expect(screen.getByText("社員食堂")).toBeInTheDocument();
-    unmount();
+    expect(screen.queryByText(/作り直しました/)).not.toBeInTheDocument();
   });
 
   test("削除の確認ダイアログを開いたまま別のテーマに切り替えると、ダイアログを閉じる", async () => {
@@ -588,7 +601,7 @@ describe("SharpQuestionsPanel の論点の状態と公開（issue #272）", () =
 
     expect(
       await screen.findByText(
-        /生成した論点は下書きとして追加され、公開するまで参加者には表示されません/
+        /生成した論点は下書きになり、公開するまで参加者には表示されません/
       )
     ).toBeInTheDocument();
   });
@@ -596,7 +609,10 @@ describe("SharpQuestionsPanel の論点の状態と公開（issue #272）", () =
   test("確認ダイアログで「公開する」を押すと、その論点を公開して一覧を読み直す", async () => {
     // 前提: 公開後の一覧では、在宅と出社の論点が公開中になる
     vi.mocked(apiClient.publishQuestion).mockResolvedValue(
-      ok({ message: "Question published successfully" })
+      ok({
+        message: "Question published successfully",
+        failedWithdrawalQuestionIds: [],
+      })
     );
     const user = userEvent.setup();
     renderPanel();
@@ -928,5 +944,300 @@ describe("SharpQuestionsPanel の論点の取り下げ（issue #272）", () => {
         name: "「評価面談の廃止」の論点まとめを更新する",
       })
     ).toBeDisabled();
+  });
+});
+
+describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", () => {
+  beforeEach(() => {
+    vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(ok({}));
+    vi.mocked(apiClient.generateQuestions).mockReset();
+    vi.mocked(apiClient.generateQuestions).mockResolvedValue(
+      ok({
+        message: "Sharp questions regenerated successfully.",
+        savedCount: 6,
+        replacedDraftCount: 1,
+      })
+    );
+  });
+
+  test("論点が無いときは「生成する」を出し、確認なしで生成する", async () => {
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(ok([]));
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(await screen.findByRole("button", { name: "生成する" }));
+
+    expect(apiClient.generateQuestions).toHaveBeenCalledWith(theme._id);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("論点があるときは「作り直す」だけを出し、「さらに生成する」は出さない", async () => {
+    renderPanel();
+
+    expect(
+      await screen.findByRole("button", { name: "作り直す" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "さらに生成する" })
+    ).not.toBeInTheDocument();
+  });
+
+  test("下書きがあるときは、置き換わる下書きの数を確認ダイアログで伝えてから作り直し、一覧を読み直す", async () => {
+    // 前提: 下書き1件（在宅と出社）と公開中1件（評価）がある。作り直すと新しい下書きに置き換わる
+    const regeneratedQuestion: Question = {
+      ...workStyleQuestion,
+      _id: "650000000000000000000031",
+      tagLine: "出社日の決め方",
+      questionText: "出社する日を、チームでどう決めればよいだろうか？",
+    };
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+
+    // 検証: 生成する前に、下書き1件が置き換わり、公開中の論点は残ることを伝える
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/下書き 1 件/)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/公開中の論点はそのまま残ります/)
+    ).toBeInTheDocument();
+    expect(apiClient.generateQuestions).not.toHaveBeenCalled();
+
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([regeneratedQuestion, evaluationQuestion])
+    );
+    await user.click(within(dialog).getByRole("button", { name: "作り直す" }));
+
+    // 検証: 作り直した後、ダイアログを閉じ、読み直した一覧で古い下書きが新しい論点に置き換わる
+    expect(apiClient.generateQuestions).toHaveBeenCalledWith(theme._id);
+    expect(await screen.findByText("出社日の決め方")).toBeInTheDocument();
+    expect(screen.queryByText("在宅と出社の両立")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/新しい論点 6 件.*置き換えた下書き 1 件/)
+    ).toBeInTheDocument();
+  });
+
+  test("確認ダイアログで「キャンセル」を押すと、作り直さない", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "キャンセル" })
+    );
+
+    expect(apiClient.generateQuestions).not.toHaveBeenCalled();
+  });
+
+  test("下書きが無く公開中の論点だけのときは、確認なしで作り直す", async () => {
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([evaluationQuestion])
+    );
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+
+    expect(apiClient.generateQuestions).toHaveBeenCalledWith(theme._id);
+  });
+
+  test("ほかの生成が進行中で断られたとき（409）は、サーバーが返した理由を表示する", async () => {
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([evaluationQuestion])
+    );
+    vi.mocked(apiClient.generateQuestions).mockResolvedValue(
+      err(
+        new ApiError(
+          ApiErrorType.UNKNOWN_ERROR,
+          "このテーマの重要論点を生成中です。生成が終わってからやり直してください。",
+          409
+        )
+      )
+    );
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+
+    expect(
+      await screen.findByText(
+        "このテーマの重要論点を生成中です。生成が終わってからやり直してください。"
+      )
+    ).toBeInTheDocument();
+  });
+
+  test("生成に失敗したときは、失敗したことを表示する", async () => {
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([evaluationQuestion])
+    );
+    vi.mocked(apiClient.generateQuestions).mockResolvedValue(
+      err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
+    );
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+
+    expect(
+      await screen.findByText(/重要論点の生成に失敗しました。/)
+    ).toBeInTheDocument();
+  });
+});
+
+describe("SharpQuestionsPanel の公開と同時の取り下げ（issue #293）", () => {
+  /** 状態を持たない以前の論点（公開中として扱う） */
+  const { status: _status, ...legacyQuestion } = {
+    ...evaluationQuestion,
+    _id: "650000000000000000000013",
+    tagLine: "部署をまたいだ相談",
+    questionText:
+      "部署をまたいだ相談をしやすくするにはどうすればよいだろうか？",
+  };
+  /** 取り下げた論点 */
+  const withdrawnQuestion: Question = {
+    ...evaluationQuestion,
+    _id: "650000000000000000000014",
+    tagLine: "評価面談の廃止",
+    questionText: "評価面談を廃止するべきだろうか？",
+    status: "withdrawn",
+    withdrawal: {
+      reason: "同じ内容の論点が別にあるため",
+      withdrawnAt: "2026-12-01T01:00:00.000Z",
+    },
+  };
+
+  beforeEach(() => {
+    vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(ok({}));
+    vi.mocked(apiClient.publishQuestion).mockReset();
+    vi.mocked(apiClient.publishQuestion).mockResolvedValue(
+      ok({
+        message: "Question published successfully",
+        failedWithdrawalQuestionIds: [],
+      })
+    );
+    // 前提: 下書き1件（在宅と出社）、公開中1件（評価）、状態を持たない論点1件、取り下げた論点1件
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([
+        workStyleQuestion,
+        evaluationQuestion,
+        legacyQuestion,
+        withdrawnQuestion,
+      ])
+    );
+  });
+
+  /** 下書き（在宅と出社）の公開ボタンを押し、開いた確認ダイアログを返す */
+  const openPublishDialog = async (
+    user: ReturnType<typeof userEvent.setup>
+  ) => {
+    const row = await findQuestionRow("在宅と出社の両立");
+    await user.click(
+      within(row).getByRole("button", {
+        name: "「在宅と出社の両立」を公開する",
+      })
+    );
+    return screen.findByRole("dialog");
+  };
+
+  test("公開中の論点（状態を持たない論点を含む）だけを、取り下げる候補として未選択で並べる", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openPublishDialog(user);
+
+    const checkboxes = within(dialog).getAllByRole("checkbox");
+    expect(
+      checkboxes.map((checkbox) => checkbox.getAttribute("aria-label"))
+    ).toEqual([
+      "「評価への納得感を高めるにはどうすればよいだろうか？」を取り下げる",
+      "「部署をまたいだ相談をしやすくするにはどうすればよいだろうか？」を取り下げる",
+    ]);
+    for (const checkbox of checkboxes) {
+      expect(checkbox).not.toBeChecked();
+    }
+  });
+
+  test("取り下げる論点を選ばなければ、公開だけを行う", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openPublishDialog(user);
+
+    await user.click(within(dialog).getByRole("button", { name: "公開する" }));
+
+    expect(apiClient.publishQuestion).toHaveBeenCalledWith(
+      theme._id,
+      workStyleQuestion._id
+    );
+  });
+
+  test("取り下げる論点を選んだら、理由を書くまで公開できず、書いたら選んだ論点と理由を送る", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openPublishDialog(user);
+
+    await user.click(
+      within(dialog).getByRole("checkbox", {
+        name: "「評価への納得感を高めるにはどうすればよいだろうか？」を取り下げる",
+      })
+    );
+
+    // 検証: 理由が空のあいだは公開ボタンを押せない
+    const publishButton = within(dialog).getByRole("button", {
+      name: "公開する",
+    });
+    expect(publishButton).toBeDisabled();
+
+    await user.type(
+      within(dialog).getByLabelText("取り下げの理由"),
+      "論点を作り直したため"
+    );
+    await user.click(publishButton);
+
+    expect(apiClient.publishQuestion).toHaveBeenCalledWith(
+      theme._id,
+      workStyleQuestion._id,
+      { questionIds: [evaluationQuestion._id], reason: "論点を作り直したため" }
+    );
+  });
+
+  test("公開した後の取り下げに失敗した論点があれば、個別に取り下げ直すよう伝える", async () => {
+    vi.mocked(apiClient.publishQuestion).mockResolvedValue(
+      ok({
+        message: "Question published successfully",
+        failedWithdrawalQuestionIds: [evaluationQuestion._id],
+      })
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openPublishDialog(user);
+    await user.click(
+      within(dialog).getByRole("checkbox", {
+        name: "「評価への納得感を高めるにはどうすればよいだろうか？」を取り下げる",
+      })
+    );
+    await user.type(
+      within(dialog).getByLabelText("取り下げの理由"),
+      "論点を作り直したため"
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "公開する" }));
+
+    // 検証: 公開はできたが、評価の論点の取り下げに失敗したことを、論点の文とともに伝える
+    expect(
+      await screen.findByText(
+        /次の論点の取り下げに失敗しました.*評価への納得感を高めるにはどうすればよいだろうか？/
+      )
+    ).toBeInTheDocument();
+  });
+
+  test("公開中の論点が無ければ、取り下げる候補を出さない", async () => {
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([workStyleQuestion, withdrawnQuestion])
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const dialog = await openPublishDialog(user);
+
+    expect(within(dialog).queryAllByRole("checkbox")).toEqual([]);
   });
 });

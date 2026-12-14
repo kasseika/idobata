@@ -302,6 +302,30 @@ interface QuestionWithdrawal {
   withdrawnBy?: string;
 }
 
+/** 下書きの論点の公開と同時に取り下げる、公開中の論点と理由（issue #293） */
+export interface QuestionWithdrawalOnPublish {
+  /** 取り下げる公開中の論点の ID */
+  questionIds: string[];
+  /** 取り下げの理由（選んだ論点すべてに記録され、参加者にも表示される） */
+  reason: string;
+}
+
+/** 下書きの論点の公開 API の応答（issue #272・#293） */
+export interface PublishQuestionResponse {
+  message: string;
+  /** 公開した後の取り下げに失敗した論点の ID。管理者が個別に取り下げ直す */
+  failedWithdrawalQuestionIds: string[];
+}
+
+/** 重要論点の作り直し API の応答（issue #293） */
+export interface QuestionRegenerationResponse {
+  message: string;
+  /** 今回保存した論点の数 */
+  savedCount: number;
+  /** 新しい論点に置き換えた（削除した）古い下書きの数 */
+  replacedDraftCount: number;
+}
+
 export interface Problem {
   _id: string;
   statement: string;

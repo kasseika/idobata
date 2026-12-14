@@ -15,7 +15,10 @@ import type {
   OpenRouterUsage,
   OtherOpinions,
   PipelineStageDefault,
+  PublishQuestionResponse,
   Question,
+  QuestionRegenerationResponse,
+  QuestionWithdrawalOnPublish,
   SetupStatusResponse,
   SiteConfig,
   SystemConfig,
@@ -339,15 +342,28 @@ export class ApiClient {
   /**
    * 下書きの重要論点を公開する（issue #272）
    *
+   * 論点を作り直したときは、古い公開中の論点を同じ操作でまとめて取り下げられる（issue #293）。
    * 注意: 公開すると参加者に表示され、削除できなくなる。公開中の論点を指定すると 409 になる。
+   *       取り下げる論点に、このテーマの公開中の論点でないものが1つでもあれば 400 になり、公開もされない。
+   *       公開した後の取り下げが一部失敗しても公開は戻らず、失敗した論点を failedWithdrawalQuestionIds で返す。
+   * @param withdrawal 公開と同時に取り下げる論点と理由。取り下げないときは省略する
    */
   async publishQuestion(
     themeId: string,
-    questionId: string
-  ): Promise<ApiResult<{ message: string }>> {
-    return this.request<{ message: string }>(
+    questionId: string,
+    withdrawal?: QuestionWithdrawalOnPublish
+  ): Promise<ApiResult<PublishQuestionResponse>> {
+    return this.request<PublishQuestionResponse>(
       `/themes/${themeId}/questions/${questionId}/publish`,
-      { method: "POST" }
+      withdrawal
+        ? {
+            method: "POST",
+            body: JSON.stringify({
+              withdrawQuestionIds: withdrawal.questionIds,
+              withdrawalReason: withdrawal.reason,
+            }),
+          }
+        : { method: "POST" }
     );
   }
 
@@ -384,10 +400,19 @@ export class ApiClient {
     );
   }
 
-  async generateQuestions(themeId: string): Promise<ApiResult<void>> {
-    return this.request<void>(`/themes/${themeId}/generate-questions`, {
-      method: "POST",
-    });
+  /**
+   * テーマの重要論点を作り直す（issue #293）
+   *
+   * 論点を生成し、テーマの古い下書きを新しい論点に置き換える。公開中・取り下げた論点は残る。
+   * 注意: 生成が終わってから応答する。同じテーマの生成が進行中なら 409 になる。
+   */
+  async generateQuestions(
+    themeId: string
+  ): Promise<ApiResult<QuestionRegenerationResponse>> {
+    return this.request<QuestionRegenerationResponse>(
+      `/themes/${themeId}/generate-questions`,
+      { method: "POST" }
+    );
   }
 
   /**

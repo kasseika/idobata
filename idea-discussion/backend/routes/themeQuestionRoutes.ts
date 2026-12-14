@@ -42,7 +42,14 @@ router.get("/like-counts", protect, admin, getQuestionLikeCounts);
 
 // 下書きの論点の公開・削除は管理者だけに許可する（issue #272）。
 // 公開済みの論点は参加者が見た可能性があるため、削除できない（409）
-router.post("/:questionId/publish", protect, admin, publishQuestion);
+// 公開と同時に古い公開中の論点を取り下げられる（issue #293）。未認証のリクエストでボディを読まないよう、パーサーより先に認可する
+router.post(
+  "/:questionId/publish",
+  protect,
+  admin,
+  express.json(),
+  publishQuestion
+);
 router.delete("/:questionId", protect, admin, deleteQuestion);
 
 // 公開中の論点は、管理者が理由を書いて取り下げる（issue #272）。論点と記録は残す。
