@@ -57,6 +57,16 @@ describe("parseThemeInput - 正常な入力", () => {
     expect(result._unsafeUnwrap()).toEqual({ minContributors: null });
   });
 
+  test("embeddingModel（埋め込みモデル、issue #291）が許可されたモデルなら受け付けること", () => {
+    const result = parseThemeInput({
+      embeddingModel: "openai/text-embedding-3-large",
+    });
+
+    expect(result._unsafeUnwrap()).toEqual({
+      embeddingModel: "openai/text-embedding-3-large",
+    });
+  });
+
   test.each([true, false])(
     "showWithdrawnQuestions（取り下げた論点の表示、issue #272）が %s の場合は受け付けること",
     (showWithdrawnQuestions) => {
@@ -81,6 +91,12 @@ describe("parseThemeInput - 不正な入力", () => {
       { description: { $set: { status: "draft" } } },
     ],
     ["customPrompt が数値", { customPrompt: 123 }],
+    [
+      "embeddingModel が許可されていないモデル",
+      { embeddingModel: "openai/unknown-embedding" },
+    ],
+    ["embeddingModel がオブジェクト", { embeddingModel: { $ne: "" } }],
+    ["embeddingModel が null", { embeddingModel: null }],
     ["status が定義にない値", { status: "deleted" }],
     ["status がオブジェクト", { status: { $ne: "draft" } }],
     ["tags が文字列", { tags: "研修" }],

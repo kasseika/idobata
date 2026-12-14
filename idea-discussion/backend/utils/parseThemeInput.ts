@@ -9,13 +9,17 @@
  *       - pipelineConfig のキーは定義済みのステージ ID だけを受け付け、結果のキーも
  *         PIPELINE_STAGES から取る（リクエスト由来のキーをクエリに入れないため）
  *       - tags の null は、従来の挙動に合わせて空配列として扱う
+ *       - embeddingModel は ALLOWED_EMBEDDING_MODELS のいずれかだけを受け付ける（issue #291）
  */
 import { type Result, err, ok } from "neverthrow";
 import {
   MIN_CONTRIBUTORS_LOWER_BOUND,
   isValidMinContributors,
 } from "../constants/minContributors.js";
-import { PIPELINE_STAGES } from "../constants/pipelineStages.js";
+import {
+  ALLOWED_EMBEDDING_MODELS,
+  PIPELINE_STAGES,
+} from "../constants/pipelineStages.js";
 import { THEME_STATUSES } from "../constants/themeStatuses.js";
 import type { IPipelineStageConfig, ITheme } from "../types/index.js";
 
@@ -29,7 +33,16 @@ interface ThemeInput {
   pipelineConfig?: Record<string, IPipelineStageConfig>;
   minContributors?: number | null;
   showWithdrawnQuestions?: boolean;
+  embeddingModel?: EmbeddingModel;
 }
+
+/** テーマの埋め込みモデルとして選べるモデル */
+type EmbeddingModel = (typeof ALLOWED_EMBEDDING_MODELS)[number];
+
+/** 値が ALLOWED_EMBEDDING_MODELS のいずれかかを判定する */
+const isEmbeddingModel = (value: unknown): value is EmbeddingModel =>
+  typeof value === "string" &&
+  (ALLOWED_EMBEDDING_MODELS as readonly string[]).includes(value);
 
 /** 値がプレーンなオブジェクト（配列・null でない）かを判定する */
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -203,6 +216,15 @@ export const parseThemeInput = (body: unknown): Result<ThemeInput, string> => {
       );
     }
     input.showWithdrawnQuestions = body.showWithdrawnQuestions;
+  }
+
+  if (body.embeddingModel !== undefined) {
+    if (!isEmbeddingModel(body.embeddingModel)) {
+      return err(
+        `embeddingModel は次のいずれかを指定してください: ${ALLOWED_EMBEDDING_MODELS.join(", ")}`
+      );
+    }
+    input.embeddingModel = body.embeddingModel;
   }
 
   return ok(input);

@@ -83,3 +83,22 @@ describe("createTheme - タイトルの重複", () => {
     expect(res.status).toHaveBeenCalledWith(500);
   });
 });
+
+describe("createTheme - 埋め込みモデル（issue #291）", () => {
+  test("送られた埋め込みモデルをテーマに保存すること", async () => {
+    const { req, res } = createReqRes({
+      title: "まちの暮らしを考える",
+      embeddingModel: "openai/text-embedding-3-large",
+    });
+
+    await createTheme(req as unknown as Request, res as unknown as Response);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    // 保存したテーマ（モックの save は受け取った値をそのまま返す）
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        embeddingModel: "openai/text-embedding-3-large",
+      })
+    );
+  });
+});
