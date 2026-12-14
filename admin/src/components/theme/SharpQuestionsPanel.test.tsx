@@ -11,6 +11,8 @@
  *   論点の状態の表示（issue #272）: 論点ごとに「下書き」「公開中」「取り下げ済み」を表示することを検証する。
  *       - 下書き・取り下げた論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できないこと
  *       - 論点を1件ずつ公開・削除・取り下げるボタンは出さないこと（論点はセットとして扱う。issue #293）
+ *       - 一覧の見出しに、公開中・下書き・取り下げ済みの数を分けて表示すること
+ *       - 論点の見出しと文を1つの列にまとめること（長い文で表が縦に伸びないようにするため）
  *   重要論点の作り直し（issue #293）: 再生成で論点が積み上がらないことを検証する。
  *       - 論点が無いときは「生成する」、あるときは「作り直す」だけを出すこと
  *       - 下書きがあるときは、置き換わる下書きの数を確認ダイアログで伝えてから作り直すこと
@@ -436,6 +438,33 @@ describe("SharpQuestionsPanel の論点の状態の表示（issue #272）", () =
         name: /を公開する$|を削除する$|を取り下げる$/,
       })
     ).toBeNull();
+  });
+
+  test("一覧の見出しに、公開中・下書き・取り下げ済みの論点の数を分けて表示する", async () => {
+    // 前提: 下書き1件（在宅と出社）、公開中1件（評価）、取り下げ済み1件（評価面談）
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([workStyleQuestion, evaluationQuestion, withdrawnQuestion])
+    );
+    renderPanel();
+
+    const heading = await screen.findByRole("heading", {
+      name: /重要論点一覧/,
+    });
+    await waitFor(() =>
+      expect(heading).toHaveTextContent(
+        "公開中 1 件・下書き 1 件・取り下げ済み 1 件"
+      )
+    );
+  });
+
+  test("論点の見出しと文を1つの列にまとめ、「見出し」の列は出さない（表を見やすくするため）", async () => {
+    renderPanel();
+    const row = await findQuestionRow("在宅と出社の両立");
+
+    expect(screen.queryByRole("columnheader", { name: "見出し" })).toBeNull();
+    // 検証: 見出しと論点の文が、同じセルに入っている
+    const cell = within(row).getByText("在宅と出社の両立").closest("td");
+    expect(cell).toHaveTextContent(workStyleQuestion.questionText);
   });
 
   test("生成した論点が下書きになり、公開するまで参加者に表示されないことを、生成ボタンのそばで伝える", async () => {

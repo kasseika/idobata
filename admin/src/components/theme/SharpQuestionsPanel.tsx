@@ -206,6 +206,8 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const draftQuestionCount = questions.filter(isDraftQuestion).length;
   /** 公開中の論点の数（下書きのセットを公開すると、まとめて取り下げられる） */
   const activeQuestionCount = questions.filter(isActiveQuestion).length;
+  /** 取り下げた論点の数（一覧の見出しで、公開中・下書きと分けて伝える） */
+  const withdrawnQuestionCount = questions.filter(isWithdrawnQuestion).length;
 
   /**
    * 生成ボタンを押したときの処理（issue #293）
@@ -581,7 +583,12 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
       {/* Questions List */}
       <div className="bg-background p-4 rounded-lg border border-border shadow-sm">
         <h3 className="text-lg font-semibold mb-4 text-primary-dark">
-          重要論点一覧 ({questions.length})
+          重要論点一覧
+          {/* 取り下げた論点も一覧に残るため、合計ではなく状態ごとの数を出す */}
+          <span className="ml-2 text-sm font-normal text-muted-foreground">
+            公開中 {activeQuestionCount} 件・下書き {draftQuestionCount}{" "}
+            件・取り下げ済み {withdrawnQuestionCount} 件
+          </span>
         </h3>
         {likeCountsError && (
           <p className="mb-4 text-sm text-destructive" role="alert">
@@ -603,55 +610,49 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                 <tr>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
-                  >
-                    見出し
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     重要論点
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     気になる
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     関連するproblem
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     作成日時
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     状態
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     イラストまとめ
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     論点まとめ
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     市民意見レポート
                   </th>
@@ -674,11 +675,14 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                     tabIndex={0}
                     aria-selected={selectedQuestionId === question._id}
                   >
-                    <td className="px-6 py-4 whitespace-normal text-sm text-foreground font-medium">
-                      {question.tagLine}
-                    </td>
-                    <td className="px-6 py-4 whitespace-normal text-sm text-foreground">
-                      {question.questionText}
+                    {/* 見出しと論点の文を1つの列にまとめ、幅を確保する。長い文は選んだ行だけ全文を出す */}
+                    <td className="px-6 py-4 whitespace-normal text-sm text-foreground min-w-[20rem] max-w-xl">
+                      <p className="font-medium">{question.tagLine}</p>
+                      <p
+                        className={`mt-1 text-muted-foreground ${selectedQuestionId === question._id ? "" : "line-clamp-2"}`}
+                      >
+                        {question.questionText}
+                      </p>
                       {question.tags && question.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1">
                           {question.tags.map((tag) => (
