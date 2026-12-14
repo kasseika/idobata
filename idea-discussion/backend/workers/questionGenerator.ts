@@ -4,13 +4,14 @@
  * 目的: テーマの課題から LLM を使用して HMW 形式の重要論点を生成し、DB に保存する。
  * 方式: 環境変数 CLUSTERED_QUESTION_GENERATION で切り替える（issue #277）。
  *       - false（既定）: 課題の全件を1回の LLM 呼び出しに渡し、論点を作る（ステージ question_generation）
- *       - true: 課題の最初の1文を python-service でクラスタに分け、書き手が k 人以上のクラスタごとに
- *         論点を1つ作る（ステージ question_generation_cluster）。k はテーマの最小寄与人数、
- *         設定が無ければ DEFAULT_MIN_WRITERS。論点の sourceProblemIds にクラスタの課題を記録する。
+ *       - true: 課題の最初の1文を python-service でクラスタに分け、下限を満たすクラスタごとに
+ *         論点を1つ作る（ステージ question_generation_cluster）。下限は、テーマに最小寄与人数 k があれば
+ *         書き手 k 人（書き手の特定を防ぐため。issue #146）、無ければ意見 DEFAULT_MIN_OPINIONS 件
+ *         （インポートした意見も数える）。論点の sourceProblemIds にクラスタの課題を記録する。
  * 注意: 生成後、各論点に対して linkQuestionToAllItems を非同期でトリガーする（どちらの方式でも同じ）。
  *       新しい論点は下書き（status: draft）として保存し、管理者が公開するまで参加者に見せない（issue #272）。
  *       クラスタリングの方式で論点を作れなかったとき（python-service の失敗、課題が少ない、
- *       書き手 k 人以上のまとまりが無い、LLM の応答が候補と合わない）は例外を投げ、管理画面に失敗を伝える。
+ *       下限を満たすまとまりが無い、LLM の応答が候補と合わない）は例外を投げ、管理画面に失敗を伝える。
  *       既存の方式には自動で切り替えない。
  *       既存の方式も、論点を作れなかったとき（課題が無い、LLM の失敗・空の応答）は例外を投げる。
  *       どちらの方式でも、論点を1件も保存できなかったとき・保存が1件でも失敗したときは例外を投げる。作り直し（issue #293）で、
@@ -30,7 +31,8 @@ import { resolveStageConfig } from "../services/pipelineConfigService.js";
 import {
   CLUSTERING_SEED,
   CLUSTER_QUESTIONS_SCHEMA,
-  DEFAULT_MIN_WRITERS,
+  type CandidateThreshold,
+  DEFAULT_MIN_OPINIONS,
   firstSentence,
   parseClusterQuestions,
   selectClusterCandidates,
@@ -63,6 +65,34 @@ interface DraftQuestion {
  */
 const isClusteredQuestionGenerationEnabled = (): boolean =>
   process.env[CLUSTERED_QUESTION_GENERATION_ENV] === "true";
+
+/**
+ * テーマの最小寄与人数から、クラスタを論点の候補にする下限を決める
+ *
+ * @param minContributors - テーマの最小寄与人数 k（未設定なら null か undefined）
+ * @throws k が不正な値の場合。書き手の特定を防ぐ設定を、黙って意見の件数に切り替えないため
+ */
+const resolveCandidateThreshold = (
+  minContributors: number | null | undefined
+): CandidateThreshold => {
+  if (minContributors === null || minContributors === undefined) {
+    return { kind: "opinions", min: DEFAULT_MIN_OPINIONS };
+  }
+  if (!isValidMinContributors(minContributors)) {
+    throw new Error(
+      `テーマの最小寄与人数が不正な値のため、重要論点を作れません: ${minContributors}`
+    );
+  }
+  return { kind: "writers", min: minContributors };
+};
+
+/**
+ * 候補のなさを管理者に伝える文を作る
+ */
+const describeNoCandidates = (threshold: CandidateThreshold): string =>
+  threshold.kind === "writers"
+    ? `書き手が${threshold.min}人以上の課題のまとまりが無いため、重要論点を作れません。書き手はチャットで意見を出した参加者だけを数えます（インポートした意見は数えません）`
+    : `意見が${threshold.min}件以上の課題のまとまりが無いため、重要論点を作れません。参加者の意見が集まってから生成してください`;
 
 /**
  * 重要論点を下書きとして保存し、リンキングを非同期で始める
@@ -199,7 +229,7 @@ async function generateQuestionsFromAllProblems(
 }
 
 /**
- * クラスタリングの方式: 課題をクラスタに分け、書き手が k 人以上のクラスタごとに論点を1つ作る（issue #277）
+ * クラスタリングの方式: 課題をクラスタに分け、下限を満たすクラスタごとに論点を1つ作る（issue #277）
  *
  * 注意: LLM の応答が候補と合わない場合は、1件も保存しない（根拠の記録が欠けた論点を作らないため）。
  *       課題が少なすぎる場合は python-service が 400 を返す（件数の下限は python-service だけが持つ）。
@@ -214,6 +244,7 @@ async function generateQuestionsFromClusters(
   if (!theme) {
     throw new Error(`テーマ ${themeId} が見つかりません`);
   }
+  const threshold = resolveCandidateThreshold(theme.minContributors);
 
   const problems = await Problem.find(
     { themeId },
@@ -234,20 +265,15 @@ async function generateQuestionsFromClusters(
     `[QuestionGenerator] Clustered ${problems.length} problems into ${clustering.nClusters} clusters (model: ${embeddingModel}, seed: ${clustering.seed}).`
   );
 
-  // 2. 書き手が k 人以上のクラスタを候補にする
-  const minWriters = isValidMinContributors(theme.minContributors)
-    ? (theme.minContributors ?? DEFAULT_MIN_WRITERS)
-    : DEFAULT_MIN_WRITERS;
+  // 2. 下限を満たすクラスタを候補にする
   const authorIdByProblemId = await resolveAuthorIds(problems);
   const candidates = selectClusterCandidates(
     clustering.clusters,
     authorIdByProblemId,
-    minWriters
+    threshold
   );
   if (candidates.length === 0) {
-    throw new Error(
-      `書き手が${minWriters}人以上の課題のまとまりが無いため、重要論点を作れません。書き手はチャットで意見を出した参加者だけを数えます（インポートした意見は数えません）`
-    );
+    throw new Error(describeNoCandidates(threshold));
   }
 
   // 3. 候補ごとの代表の意見を1回の LLM 呼び出しで渡し、候補ごとに論点を1つ作らせる
@@ -256,7 +282,8 @@ async function generateQuestionsFromClusters(
   );
   const clusterSections = candidates.map((candidate) =>
     [
-      `## グループ ${candidate.label}（書き手 ${candidate.writerCount} 人・課題 ${candidate.problemIds.length} 件）`,
+      // 書き手が分からない課題だけのグループに「書き手 0 人」と書くと誤った情報になるため、書き手の人数は分かるときだけ書く
+      `## グループ ${candidate.label}（${candidate.writerCount > 0 ? `書き手 ${candidate.writerCount} 人・` : ""}課題 ${candidate.problemIds.length} 件）`,
       ...candidate.representativeIds.map(
         (id) => `- ${statementById.get(id) ?? ""}`
       ),

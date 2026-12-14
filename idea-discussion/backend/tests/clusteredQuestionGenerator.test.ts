@@ -3,7 +3,8 @@
  *
  * 目的: フラグが true のとき、generateSharpQuestions が次のように動くことを確かめる。
  *       - 課題の最初の1文を、テーマの埋め込みモデルと固定の種で python-service に渡してクラスタに分ける
- *       - 書き手が k 人未満のクラスタからは論点を作らない（k はテーマの最小寄与人数、無ければ3）
+ *       - テーマに最小寄与人数 k があれば、書き手が k 人未満のクラスタからは論点を作らない（書き手の特定を防ぐ。issue #146）
+ *       - k が無ければ、意見が3件未満のクラスタからは論点を作らない。インポートした意見も数える
  *       - 候補ごとの代表の意見を1回の LLM 呼び出しで渡し、論点を下書きとして保存する
  *       - 論点の sourceProblemIds に、クラスタに属する課題を記録する
  *       - LLM の応答が候補と合わなければ、1件も保存しない
@@ -223,14 +224,14 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     );
   });
 
-  test("最小寄与人数の設定が無ければ、書き手3人以上のクラスタだけを論点にし、根拠の課題を記録して下書きで保存する", async () => {
+  test("最小寄与人数の設定が無ければ、意見3件以上のクラスタだけを論点にし、根拠の課題を記録して下書きで保存する", async () => {
     await generateSharpQuestions(THEME_ID);
 
     expect(resolveStageConfig).toHaveBeenCalledWith(
       THEME_ID,
       "question_generation_cluster"
     );
-    // LLM には、書き手3人の「本数」のクラスタだけを渡す（運賃は2人なので渡さない）
+    // LLM には、意見3件の「本数」のクラスタだけを渡す（運賃は2件なので渡さない）
     const prompt = vi.mocked(callLLM).mock.calls[0][0][1].content;
     expect(prompt).toContain("夕方の便がなく買い物に行けない。");
     expect(prompt).not.toContain("運賃が高く通学の負担が重い。");
@@ -292,12 +293,63 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
-  test("書き手が k 人以上のクラスタが無ければ、LLM を呼ばず、理由を添えて例外を投げる", async () => {
+  test("最小寄与人数の設定が無ければ、書き手が分からない課題（インポート由来）だけでも論点を作る", async () => {
+    vi.mocked(resolveAuthorIds).mockResolvedValue(new Map());
+
+    await generateSharpQuestions(THEME_ID);
+
+    expect(savedInserts().map((insert) => insert.questionText)).toEqual([
+      "どうすれば、通院や買い物に使えるバスの便を保てるか？",
+    ]);
+    // 書き手が分からないグループに「書き手 0 人」と書くと LLM に誤った情報を渡すため、書き手の人数は書かない
+    const prompt = vi.mocked(callLLM).mock.calls[0][0][1].content;
+    expect(prompt).toContain("課題 3 件");
+    expect(prompt).not.toContain("書き手 0 人");
+  });
+
+  test("最小寄与人数が設定されていれば、書き手が k 人以上のクラスタが無いとき、LLM を呼ばず、理由を添えて例外を投げる", async () => {
+    themeFindById.mockResolvedValue({ minContributors: 3 });
     // 書き手が1人も分からない（インポート由来の課題だけのテーマなど）
     vi.mocked(resolveAuthorIds).mockResolvedValue(new Map());
 
     await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow(
       "書き手が3人以上"
+    );
+
+    expect(callLLM).not.toHaveBeenCalled();
+    expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  test("最小寄与人数の設定が無く、意見が3件以上のクラスタが無ければ、LLM を呼ばず、理由を添えて例外を投げる", async () => {
+    vi.mocked(clusterProblems).mockResolvedValue({
+      nClusters: 3,
+      seed: 0,
+      clusters: [
+        {
+          label: 0,
+          memberIds: ["650000000000000000000101", "650000000000000000000102"],
+        },
+        { label: 1, memberIds: ["650000000000000000000103"] },
+        {
+          label: 2,
+          memberIds: ["650000000000000000000104", "650000000000000000000105"],
+        },
+      ],
+    });
+
+    await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow(
+      "意見が3件以上"
+    );
+
+    expect(callLLM).not.toHaveBeenCalled();
+    expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  test("テーマの最小寄与人数が不正な値なら、書き手の特定を防ぐ設定を黙って外さないよう、例外を投げる", async () => {
+    themeFindById.mockResolvedValue({ minContributors: 1 });
+
+    await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow(
+      "最小寄与人数"
     );
 
     expect(callLLM).not.toHaveBeenCalled();

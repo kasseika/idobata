@@ -3,7 +3,8 @@
  *
  * 目的: 次の3つの処理を確かめる。
  *       - firstSentence: 課題文の最初の1文を切り出す（経緯の説明を埋め込みから外すため）
- *       - selectClusterCandidates: 書き手が k 人未満のクラスタを外し、代表的な意見を書き手が重ならないように選ぶ
+ *       - selectClusterCandidates: 下限（書き手の人数か意見の件数）に満たないクラスタを外し、
+ *         代表的な意見を書き手が重ならないように選ぶ
  *       - parseClusterQuestions: LLM の応答に、候補ごとにちょうど1つの論点があることを検証する
  * 前提: DB・LLM は使わない。課題 ID と書き手は架空のものを使う。
  */
@@ -51,7 +52,7 @@ describe("selectClusterCandidates", () => {
         { label: 1, memberIds: ["problem-5", "problem-6", "problem-9"] },
       ],
       authorIds,
-      3
+      { kind: "writers", min: 3 }
     );
 
     expect(candidates.map((c) => c.label)).toEqual([0]);
@@ -68,7 +69,7 @@ describe("selectClusterCandidates", () => {
     const candidates = selectClusterCandidates(
       [{ label: 0, memberIds: ["problem-5", "problem-9"] }],
       authorIds,
-      2
+      { kind: "writers", min: 2 }
     );
 
     expect(candidates).toEqual([]);
@@ -83,7 +84,7 @@ describe("selectClusterCandidates", () => {
         },
       ],
       authorIds,
-      1,
+      { kind: "writers", min: 1 },
       2
     );
 
@@ -98,10 +99,26 @@ describe("selectClusterCandidates", () => {
         { label: 1, memberIds: ["problem-1", "problem-3", "problem-4"] },
       ],
       authorIds,
-      1
+      { kind: "writers", min: 1 }
     );
 
     expect(candidates.map((c) => c.label)).toEqual([1, 0]);
+  });
+
+  test("意見の件数で数えるときは、同じ書き手の意見も書き手が分からない意見も1件ずつ数え、N 件未満のクラスタは候補にしない", () => {
+    const candidates = selectClusterCandidates(
+      [
+        // 意見3件（書き手は田中さん1人と、書き手が分からない意見）
+        { label: 0, memberIds: ["problem-5", "problem-6", "problem-9"] },
+        // 意見2件（書き手2人）
+        { label: 1, memberIds: ["problem-3", "problem-4"] },
+      ],
+      authorIds,
+      { kind: "opinions", min: 3 }
+    );
+
+    expect(candidates.map((c) => c.label)).toEqual([0]);
+    expect(candidates[0].writerCount).toBe(1);
   });
 });
 
