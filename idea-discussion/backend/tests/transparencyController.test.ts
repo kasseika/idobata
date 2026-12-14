@@ -85,7 +85,7 @@ describe("getPipelineStages", () => {
     );
 
     const response = res.json.mock.calls[0][0];
-    expect(response.stages).toHaveLength(9);
+    expect(response.stages).toHaveLength(10);
   });
 
   test("各ステージに必須フィールドが含まれる", async () => {
@@ -243,7 +243,7 @@ describe("getThemeTransparency", () => {
 
     const response = res.json.mock.calls[0][0];
     expect(response).toHaveProperty("stages");
-    expect(response.stages).toHaveLength(9);
+    expect(response.stages).toHaveLength(10);
   });
 
   test("DB エラー発生時は 500 を返す", async () => {

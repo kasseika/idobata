@@ -9,6 +9,7 @@ import axios from "axios";
 import dotenv from "dotenv";
 import { DEFAULT_EMBEDDING_MODEL } from "../../constants/pipelineStages.js";
 import { getOpenRouterApiKey } from "../apiKeyService.js";
+import type { ProblemCluster } from "../questionClustering.js";
 
 dotenv.config();
 
@@ -198,9 +199,63 @@ async function clusterVectors(
   }
 }
 
+/**
+ * 重要論点のためのクラスタリングのタイムアウト（ミリ秒）
+ *
+ * 課題の埋め込みに加えて UMAP・KMeans を行うため、共有クライアントの既定（30 秒）より長くする。
+ */
+const CLUSTER_PROBLEMS_TIMEOUT_MS = 120000;
+
+/** 重要論点のためのクラスタリングに渡す課題 */
+interface ProblemClusteringItem {
+  id: string;
+  text: string;
+}
+
+/** python-service が返す、重要論点のためのクラスタリングの結果 */
+interface ProblemClusteringResponse {
+  /** 件数から推奨式で決めたクラスタの個数 */
+  nClusters: number;
+  /** 使った乱数の種 */
+  seed: number;
+  /** クラスタごとの課題 ID（重心に近い順） */
+  clusters: ProblemCluster[];
+}
+
+/**
+ * 課題の文を、重要論点のためのクラスタに分ける（issue #277）
+ *
+ * @param items - 課題の ID と、埋め込む文（最初の1文）
+ * @param model - 埋め込みモデル（OpenRouter 形式）
+ * @param seed - 乱数の種。同じ種なら同じ分け方になる
+ * @returns クラスタの個数・種・クラスタごとの課題 ID
+ * 注意: python-service は文をその場で埋め込み、ChromaDB には保存しない。
+ *       課題が少なすぎる場合、python-service は 400 を返し、この関数は例外を投げる。
+ */
+async function clusterProblems(
+  items: ProblemClusteringItem[],
+  model: string,
+  seed: number
+): Promise<ProblemClusteringResponse> {
+  try {
+    const response = await pythonServiceClient.post<ProblemClusteringResponse>(
+      "/api/questions/cluster",
+      { items, model, seed },
+      { timeout: CLUSTER_PROBLEMS_TIMEOUT_MS }
+    );
+    return response.data;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("Error clustering problems for questions:", message);
+    throw error;
+  }
+}
+
 export {
+  CLUSTER_PROBLEMS_TIMEOUT_MS,
   generateEmbeddings,
   generateTransientEmbedding,
   searchVectors,
   clusterVectors,
+  clusterProblems,
 };

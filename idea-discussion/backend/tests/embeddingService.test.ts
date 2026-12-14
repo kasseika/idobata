@@ -31,6 +31,8 @@ vi.mock("../services/apiKeyService.js", () => ({
 
 import axios from "axios";
 import {
+  CLUSTER_PROBLEMS_TIMEOUT_MS,
+  clusterProblems,
   clusterVectors,
   generateEmbeddings,
   generateTransientEmbedding,
@@ -152,6 +154,37 @@ describe("clusterVectors", () => {
         collectionName: "abc123_openai_text-embedding-3-small",
       })
     );
+  });
+});
+
+describe("clusterProblems", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPost.mockResolvedValue({
+      data: { nClusters: 2, seed: 0, clusters: [] },
+    });
+  });
+
+  test("課題の文・埋め込みモデル・乱数の種を送り、クラスタリングの分だけ長いタイムアウトを指定する（issue #277）", async () => {
+    const items = [
+      { id: "problem-1", text: "バスの本数が少ない。" },
+      { id: "problem-2", text: "運賃が高い。" },
+    ];
+
+    const result = await clusterProblems(
+      items,
+      "openai/text-embedding-3-small",
+      0
+    );
+
+    expect(mockPost).toHaveBeenCalledWith(
+      "/api/questions/cluster",
+      { items, model: "openai/text-embedding-3-small", seed: 0 },
+      { timeout: CLUSTER_PROBLEMS_TIMEOUT_MS }
+    );
+    // 既定の30秒より長い
+    expect(CLUSTER_PROBLEMS_TIMEOUT_MS).toBeGreaterThan(30000);
+    expect(result).toEqual({ nClusters: 2, seed: 0, clusters: [] });
   });
 });
 
