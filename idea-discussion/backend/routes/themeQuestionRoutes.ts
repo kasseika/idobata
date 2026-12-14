@@ -1,17 +1,16 @@
 import express from "express";
 import {
-  deleteQuestion,
+  discardDraftQuestions,
   getQuestionDetails,
   getQuestionLikeCounts,
   getQuestionsByTheme,
   getVisualReport,
-  publishQuestion,
+  publishDraftQuestions,
   triggerDebateAnalysisGeneration,
   triggerDigestGeneration,
   triggerPolicyGeneration,
   triggerReportGeneration,
   triggerVisualReportGeneration,
-  withdrawQuestion,
 } from "../controllers/questionController.js";
 import {
   admin,
@@ -40,20 +39,17 @@ router.get("/", optionalProtect, hideUnpublishedTheme, getQuestionsByTheme);
 // 論点ごとの「気になる」の数は、管理者だけが取得できる（issue #178）
 router.get("/like-counts", protect, admin, getQuestionLikeCounts);
 
-// 下書きの論点の公開・削除は管理者だけに許可する（issue #272）。
-// 公開済みの論点は参加者が見た可能性があるため、削除できない（409）
-router.post("/:questionId/publish", protect, admin, publishQuestion);
-router.delete("/:questionId", protect, admin, deleteQuestion);
-
-// 公開中の論点は、管理者が理由を書いて取り下げる（issue #272）。論点と記録は残す。
+// 論点は1件ずつではなくセットとして扱い、管理者が下書きのセットをまとめて公開・破棄する（issue #293）。
+// 公開すると、公開中のセットは同じ理由でまとめて取り下げられる。
 // 未認証のリクエストでボディを読まないよう、パーサーより先に認可する
 router.post(
-  "/:questionId/withdraw",
+  "/drafts/publish",
   protect,
   admin,
   express.json(),
-  withdrawQuestion
+  publishDraftQuestions
 );
+router.delete("/drafts", protect, admin, discardDraftQuestions);
 
 // 論点を個別に返す API では、URL のテーマに属さない論点も返さない（issue #151）
 router.get(

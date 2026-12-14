@@ -36,10 +36,9 @@ const respondAccepted = vi.hoisted(
 vi.mock("../controllers/questionController.js", () => ({
   getQuestionDetails: respondAccepted(),
   getQuestionLikeCounts: respondAccepted(),
-  deleteQuestion: respondAccepted(),
-  publishQuestion: respondAccepted(),
-  withdrawQuestion: respondAccepted(),
   getQuestionsByTheme: respondAccepted(),
+  publishDraftQuestions: respondAccepted(),
+  discardDraftQuestions: respondAccepted(),
   getVisualReport: respondAccepted(),
   triggerDebateAnalysisGeneration: respondAccepted(),
   triggerDigestGeneration: respondAccepted(),

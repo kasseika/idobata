@@ -65,6 +65,13 @@ const themeSchema = new mongoose.Schema<ITheme>(
       type: Boolean,
       default: true,
     },
+    // 重要論点のセットの操作中の印（操作を始めた時刻、issue #293）。null は操作中でない。
+    // 作り直し・まとめての公開・まとめての破棄を同時に走らせないために使う。期限を過ぎた印は無いものとして扱う
+    // （services/questionSetService.ts）
+    questionSetLockedAt: {
+      type: Date,
+      default: null,
+    },
     clusteringResults: {
       type: Map,
       of: Object,

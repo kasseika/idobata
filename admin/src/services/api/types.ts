@@ -302,6 +302,31 @@ interface QuestionWithdrawal {
   withdrawnBy?: string;
 }
 
+/** 下書きのセットのまとめての公開 API の応答（issue #293） */
+export interface DraftQuestionsPublicationResponse {
+  message: string;
+  /** 公開した下書きの数 */
+  publishedCount: number;
+  /** まとめて取り下げた公開中の論点の数 */
+  withdrawnCount: number;
+}
+
+/** 下書きのセットのまとめての破棄 API の応答（issue #293） */
+export interface DraftQuestionsDiscardResponse {
+  message: string;
+  /** 破棄した下書きの数 */
+  discardedCount: number;
+}
+
+/** 重要論点の作り直し API の応答（issue #293） */
+export interface QuestionRegenerationResponse {
+  message: string;
+  /** 今回保存した論点の数 */
+  savedCount: number;
+  /** 新しい論点に置き換えた（削除した）古い下書きの数 */
+  replacedDraftCount: number;
+}
+
 export interface Problem {
   _id: string;
   statement: string;

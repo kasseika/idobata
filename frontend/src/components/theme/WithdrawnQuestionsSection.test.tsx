@@ -3,6 +3,7 @@
  *
  * 目的: テーマ詳細ページで、管理者が取り下げた重要論点を表示する部品の内容を検証する（issue #272）。
  *       - 取り下げた論点が1件以上あるとき、見出しと、論点ごとの文・取り下げの理由・取り下げた日付を表示すること
+ *       - 取り下げた論点は最初は折りたたみ、件数を書いた見出しを押すと開くこと
  *       - 各論点から、読むだけの論点のページへ移れること
  *       - 取り下げた論点が0件のとき（またはテーマが見せない設定のとき）は何も表示しないこと
  * 前提: 取り下げた日付は日本時間の日付で表示する。
@@ -76,6 +77,24 @@ describe("WithdrawnQuestionsSection", () => {
       "ほかの論点と内容が重なっているため"
     );
     expect(container.textContent).toContain("2026年12月1日");
+  });
+
+  it("取り下げた論点は最初は折りたたんでおき、件数を書いた見出しを押すと開くこと（常に見せると、どれが今の論点か迷うため）", () => {
+    renderSection(withdrawnQuestions);
+
+    const disclosure = container.querySelector("details");
+    const summary = disclosure?.querySelector("summary");
+    // 検証: 最初は閉じていて、見出しに件数を出す
+    expect(disclosure?.open).toBe(false);
+    expect(summary?.textContent).toContain("管理者が取り下げた論点（1件）");
+    // 検証: 論点の一覧は、折りたたまれた中にある
+    expect(disclosure?.textContent).toContain("避難所の住民運営");
+
+    act(() => {
+      summary?.click();
+    });
+
+    expect(disclosure?.open).toBe(true);
   });
 
   it("取り下げた論点から、その論点のページへ移れること", () => {

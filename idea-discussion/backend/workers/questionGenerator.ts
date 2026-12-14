@@ -11,7 +11,11 @@
  *       新しい論点は下書き（status: draft）として保存し、管理者が公開するまで参加者に見せない（issue #272）。
  *       クラスタリングの方式で論点を作れなかったとき（python-service の失敗、課題が少ない、
  *       書き手 k 人以上のまとまりが無い、LLM の応答が候補と合わない）は例外を投げ、管理画面に失敗を伝える。
- *       既存の方式には自動で切り替えない。既存の方式は、従来どおり失敗をログに残して終える。
+ *       既存の方式には自動で切り替えない。
+ *       既存の方式も、論点を作れなかったとき（課題が無い、LLM の失敗・空の応答）は例外を投げる。
+ *       どちらの方式でも、論点を1件も保存できなかったとき・保存が1件でも失敗したときは例外を投げる。作り直し（issue #293）で、
+ *       生成に失敗したのに古い下書きを消さないようにするため。
+ *       戻り値は保存した論点（同じ文ですでにあった論点を含む）の ID の一覧で、作り直しで残す論点を決めるのに使う。
  */
 
 import { isValidMinContributors } from "../constants/minContributors.js";
@@ -63,63 +67,53 @@ const isClusteredQuestionGenerationEnabled = (): boolean =>
 /**
  * 重要論点を下書きとして保存し、リンキングを非同期で始める
  *
- * @returns 保存した（または同じ文ですでにあった）論点があれば true
+ * @returns 保存した（または同じ文ですでにあった）論点の ID
+ * @throws 保存に失敗した場合。1件でも保存に失敗した生成は失敗として扱い、作り直しで古い下書きを消させない（issue #293）
  * 注意: 同じ文の論点がテーマにすでにある場合は、その論点の状態（公開中など）を変えない。
  */
 async function saveDraftQuestion(
   themeId: string,
   draft: DraftQuestion
-): Promise<boolean> {
-  try {
-    // questionText と themeId で一意にし、新規作成のときだけ値を入れる（$setOnInsert）
-    const result = await SharpQuestion.findOneAndUpdate(
-      { questionText: draft.questionText, themeId },
-      {
-        $setOnInsert: {
-          questionText: draft.questionText,
-          tagLine: draft.tagLine,
-          tags: draft.tags,
-          themeId,
-          // 新しい論点は下書きにし、管理者が公開するまで参加者に見せない（issue #272）
-          status: "draft",
-          createdAt: new Date(),
-        },
-        // 根拠の課題は $addToSet で足す。同じ文の論点がすでにあっても、今回の根拠を失わない
-        ...(draft.sourceProblemIds
-          ? {
-              $addToSet: {
-                sourceProblemIds: { $each: draft.sourceProblemIds },
-              },
-            }
-          : {}),
+): Promise<string> {
+  // questionText と themeId で一意にし、新規作成のときだけ値を入れる（$setOnInsert）
+  const result = await SharpQuestion.findOneAndUpdate(
+    { questionText: draft.questionText, themeId },
+    {
+      $setOnInsert: {
+        questionText: draft.questionText,
+        tagLine: draft.tagLine,
+        tags: draft.tags,
+        themeId,
+        // 新しい論点は下書きにし、管理者が公開するまで参加者に見せない（issue #272）
+        status: "draft",
+        createdAt: new Date(),
       },
-      {
-        upsert: true,
-        new: true,
-        setDefaultsOnInsert: true,
-        runValidators: true,
-      }
-    );
-
-    if (!result?._id) {
-      console.warn(
-        `[QuestionGenerator] Failed to save or find question: ${draft.questionText}`
-      );
-      return false;
+      // 根拠の課題は $addToSet で足す。同じ文の論点がすでにあっても、今回の根拠を失わない
+      ...(draft.sourceProblemIds
+        ? {
+            $addToSet: {
+              sourceProblemIds: { $each: draft.sourceProblemIds },
+            },
+          }
+        : {}),
+    },
+    {
+      upsert: true,
+      new: true,
+      setDefaultsOnInsert: true,
+      runValidators: true,
     }
-    console.log(
-      `[QuestionGenerator] Triggering linking for question ID: ${result._id}`
-    );
-    setTimeout(() => linkQuestionToAllItems(String(result._id)), 0);
-    return true;
-  } catch (dbError) {
-    console.error(
-      '[QuestionGenerator] Error saving question "%s":',
-      draft.questionText,
-      dbError
-    );
-    return false;
+  );
+
+  if (!result?._id) {
+    throw new Error(`重要論点を保存できませんでした: ${draft.questionText}`);
   }
+  const savedId = String(result._id);
+  console.log(
+    `[QuestionGenerator] Triggering linking for question ID: ${savedId}`
+  );
+  setTimeout(() => linkQuestionToAllItems(savedId), 0);
+  return savedId;
 }
 
 /**
@@ -127,14 +121,13 @@ async function saveDraftQuestion(
  */
 async function generateQuestionsFromAllProblems(
   themeId: string
-): Promise<void> {
+): Promise<string[]> {
   // 1. Fetch all problem statements for this theme
   const problems = await Problem.find({ themeId }, "statement").lean();
   if (!problems || problems.length === 0) {
-    console.log(
-      `[QuestionGenerator] No problems found for theme ${themeId} to generate questions from.`
+    throw new Error(
+      "課題がまだ無いため、重要論点を作れません。参加者の意見が集まってから生成してください"
     );
-    return;
   }
   const problemStatements = problems.map((p) => p.statement);
   console.log(
@@ -171,7 +164,7 @@ async function generateQuestionsFromAllProblems(
       "[QuestionGenerator] Failed to get valid questions array from LLM response:",
       llmResponse
     );
-    return;
+    throw new Error("LLM の応答から重要論点を読み取れませんでした");
   }
 
   const generatedQuestionObjects = llmResponse.questions;
@@ -180,7 +173,7 @@ async function generateQuestionsFromAllProblems(
   );
 
   // 4. Save questions to DB (avoid duplicates)
-  let savedCount = 0;
+  const savedIds: string[] = [];
   for (const questionObj of generatedQuestionObjects) {
     const questionText = questionObj.question;
     if (!questionText || typeof questionText !== "string") {
@@ -190,19 +183,19 @@ async function generateQuestionsFromAllProblems(
       );
       continue;
     }
-    const saved = await saveDraftQuestion(themeId, {
-      questionText: questionText.trim(),
-      tagLine: questionObj.tagLine || "",
-      tags: questionObj.tags || [],
-    });
-    if (saved) {
-      savedCount++;
-    }
+    savedIds.push(
+      await saveDraftQuestion(themeId, {
+        questionText: questionText.trim(),
+        tagLine: questionObj.tagLine || "",
+        tags: questionObj.tags || [],
+      })
+    );
   }
 
   console.log(
-    `[QuestionGenerator] Successfully processed ${savedCount} questions (new or existing).`
+    `[QuestionGenerator] Successfully processed ${savedIds.length} questions (new or existing).`
   );
+  return savedIds;
 }
 
 /**
@@ -212,7 +205,9 @@ async function generateQuestionsFromAllProblems(
  *       課題が少なすぎる場合は python-service が 400 を返す（件数の下限は python-service だけが持つ）。
  * @throws 論点を1つも作れない場合（理由はメッセージに書く）
  */
-async function generateQuestionsFromClusters(themeId: string): Promise<void> {
+async function generateQuestionsFromClusters(
+  themeId: string
+): Promise<string[]> {
   const theme = await Theme.findById(themeId)
     .select("minContributors embeddingModel")
     .lean();
@@ -289,45 +284,46 @@ async function generateQuestionsFromClusters(themeId: string): Promise<void> {
   );
 
   // 4. 候補ごとの論点を、根拠の課題とともに下書きで保存する
-  let savedCount = 0;
+  const savedIds: string[] = [];
   for (const candidate of candidates) {
     const question = questions.get(candidate.label);
     if (!question) {
       continue;
     }
-    const saved = await saveDraftQuestion(themeId, {
-      questionText: question.question,
-      tagLine: question.tagLine,
-      tags: question.tags,
-      sourceProblemIds: candidate.problemIds,
-    });
-    if (saved) {
-      savedCount++;
-    }
+    savedIds.push(
+      await saveDraftQuestion(themeId, {
+        questionText: question.question,
+        tagLine: question.tagLine,
+        tags: question.tags,
+        sourceProblemIds: candidate.problemIds,
+      })
+    );
   }
   console.log(
-    `[QuestionGenerator] Successfully processed ${savedCount} clustered questions (new or existing).`
+    `[QuestionGenerator] Successfully processed ${savedIds.length} clustered questions (new or existing).`
   );
+  return savedIds;
 }
 
-async function generateSharpQuestions(themeId: string): Promise<void> {
+/**
+ * テーマの重要論点を生成し、下書きとして保存する
+ *
+ * @param themeId 論点を作るテーマの ID
+ * @returns 保存した論点（同じ文ですでにあった論点を含む）の ID の一覧（1件以上）
+ * @throws 論点を1件も保存できなかった場合（理由はメッセージに書く）
+ */
+async function generateSharpQuestions(themeId: string): Promise<string[]> {
   const clustered = isClusteredQuestionGenerationEnabled();
   console.log(
     `[QuestionGenerator] Starting sharp question generation for theme ${themeId} (method: ${clustered ? "clustering" : "all problems"})...`
   );
-  if (clustered) {
-    // 失敗は呼び出し元（管理画面の API）に伝える
-    await generateQuestionsFromClusters(themeId);
-    return;
+  const savedIds = clustered
+    ? await generateQuestionsFromClusters(themeId)
+    : await generateQuestionsFromAllProblems(themeId);
+  if (savedIds.length === 0) {
+    throw new Error("重要論点を1件も保存できませんでした");
   }
-  try {
-    await generateQuestionsFromAllProblems(themeId);
-  } catch (error) {
-    console.error(
-      "[QuestionGenerator] Error during sharp question generation:",
-      error
-    );
-  }
+  return savedIds;
 }
 
 export { generateSharpQuestions };

@@ -4,17 +4,19 @@
  * テーマ編集ページの「重要論点」タブに表示する。重要論点の生成と一覧表示、
  * 論点ごとのイラストまとめ・論点まとめ・市民意見レポートの生成を行う。
  * 一覧には論点ごとの「気になる」の数（issue #178）も表示する。
- * 生成した論点は下書きになり、参加者には表示されない（issue #272）。管理者は下書きの論点を、
- * 確認ダイアログを経て公開・削除できる。公開した論点は参加者が見ているため削除できない。
- * 下書きの論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できない（公開してから生成する）。
- * 公開中の論点は、理由を書いて取り下げられる。取り下げた論点と記録は残り、テーマの設定に従って
- * 参加者に理由とともに表示される。取り下げた論点でも生成はできない。
+ * 論点は1件ずつではなく、ひとそろいのセットとして扱う（issue #293）。管理者が都合のよい論点だけを
+ * 選べないよう、1件ずつ公開・削除・取り下げる操作は置かない。
+ * - 生成した論点は下書きのセットになり、参加者には表示されない（issue #272）。論点がある状態で生成すると
+ *   「作り直し」になり、前の下書きのセットは新しい論点に置き換わる
+ * - 下書きのセットは、まとめて公開するか、まとめて破棄する。公開すると、公開中のセットは同じ理由で
+ *   まとめて取り下げられる。取り下げた論点と記録は残り、テーマの設定に従って参加者に理由とともに表示される
+ * - 下書き・取り下げた論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できない
  *
  * 注意: ここでの操作は API をすぐに呼び出す。テーマ設定のフォームの保存とは関係しない。
  */
 import React, { useEffect, useRef, useState } from "react";
 import type { FC } from "react";
-import { type ApiResult, apiClient } from "../../services/api/apiClient";
+import { apiClient } from "../../services/api/apiClient";
 import type { Question } from "../../services/api/types";
 import { Button } from "../ui/button";
 import {
@@ -26,63 +28,9 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 
-/** 重要論点の生成を始めてから、一覧を読み直すまでの待ち時間（ミリ秒） */
-const QUESTIONS_REFRESH_DELAY_MS = 5000;
-
 interface SharpQuestionsPanelProps {
   /** 重要論点を扱うテーマの ID */
   themeId: string;
-}
-
-/** 下書きの論点に対する、確認が必要な操作の種類 */
-type DraftQuestionAction = "publish" | "delete";
-
-/** 下書きの論点の操作ごとの、確認ダイアログの文言と呼び出す API */
-const DRAFT_QUESTION_ACTIONS: Record<
-  DraftQuestionAction,
-  {
-    title: string;
-    /** 確認ダイアログで、論点の文に続けて伝える内容 */
-    consequence: string;
-    confirmLabel: string;
-    runningLabel: string;
-    errorMessage: string;
-    variant: "default" | "destructive";
-    run: (
-      themeId: string,
-      questionId: string
-    ) => Promise<ApiResult<{ message: string }>>;
-  }
-> = {
-  publish: {
-    title: "重要論点を公開",
-    consequence:
-      "を公開します。公開すると参加者に表示され、削除できなくなります。「その他の意見」を生成済みの場合、この論点で扱われる意見が残って見えることがあるため、公開した後に「その他の意見」を作り直すと反映されます。",
-    confirmLabel: "公開する",
-    runningLabel: "公開しています...",
-    errorMessage: "重要論点の公開に失敗しました。",
-    variant: "default",
-    run: (themeId, questionId) =>
-      apiClient.publishQuestion(themeId, questionId),
-  },
-  delete: {
-    title: "重要論点を削除",
-    consequence:
-      "を削除します。この論点の論点まとめ・イラストまとめ・市民意見レポートなどと「気になる」も削除され、元に戻せません。",
-    confirmLabel: "削除する",
-    runningLabel: "削除中...",
-    errorMessage: "重要論点の削除に失敗しました。",
-    variant: "destructive",
-    run: (themeId, questionId) => apiClient.deleteQuestion(themeId, questionId),
-  },
-};
-
-/** 下書きの論点の操作の確認ダイアログの状態（null は閉じている） */
-interface PendingAction {
-  action: DraftQuestionAction;
-  question: Question;
-  running: boolean;
-  error: string | null;
 }
 
 /**
@@ -100,6 +48,12 @@ const isWithdrawnQuestion = (question: Question): boolean =>
   question.status === "withdrawn";
 
 /**
+ * 参加者が会話・「気になる」できる公開中の論点かを判定する（状態を持たない以前の論点を含む）
+ */
+const isActiveQuestion = (question: Question): boolean =>
+  !isDraftQuestion(question) && !isWithdrawnQuestion(question);
+
+/**
  * イラストまとめ・論点まとめ・市民意見レポートを生成できない論点かを判定する
  *
  * 下書き（公開前）と取り下げた論点では生成できない。バックエンドも 409 で拒否する。
@@ -111,9 +65,9 @@ const isGenerationBlocked = (question: Question): boolean =>
 const HTTP_STATUS_CONFLICT = 409;
 
 /**
- * 公開・削除・取り下げの失敗を、ダイアログに出す文にする
+ * 作り直し・公開・破棄の失敗を、画面に出す文にする
  *
- * サーバーが決まりで断った場合（409。削除の途中・公開済み・取り下げ済みなど）は、
+ * サーバーが決まりで断った場合（409。別の操作が進行中・公開する下書きが無いなど）は、
  * 管理者向けに書かれた理由をそのまま出す。それ以外（通信の失敗・サーバーの不具合）は、操作ごとの決まった文を出す。
  */
 const describeActionError = (
@@ -125,10 +79,16 @@ const describeActionError = (
 /** 取り下げの理由の上限の文字数。バックエンドの上限（MAX_WITHDRAWAL_REASON_LENGTH）と同じ値にする */
 const MAX_WITHDRAWAL_REASON_LENGTH = 500;
 
-/** 公開中の論点の取り下げの確認ダイアログの状態（null は閉じている） */
-interface PendingWithdrawal {
-  question: Question;
-  /** 入力中の取り下げの理由 */
+/** まとめて取り下げるときに、理由の欄に最初から入れておく文 */
+const DEFAULT_WITHDRAWAL_REASON = "論点を作り直したため";
+
+/** 下書きのセットのまとめての操作（issue #293） */
+type DraftSetAction = "publish" | "discard";
+
+/** 下書きのセットの操作の確認ダイアログの状態（null は閉じている） */
+interface PendingDraftSetAction {
+  action: DraftSetAction;
+  /** 入力中の取り下げの理由（公開のときだけ使う） */
   reason: string;
   running: boolean;
   error: string | null;
@@ -151,6 +111,9 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     null
   );
   const [isLoadingQuestions, setIsLoadingQuestions] = useState(false);
+  // 表示中のテーマの論点一覧を読み込めたか。読み込めるまでは生成ボタンを押させない
+  // （下書きの数を確かめずに、確認なしで作り直さないため。issue #293）
+  const [hasLoadedQuestions, setHasLoadedQuestions] = useState(false);
   const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
   const [isGeneratingReports, setIsGeneratingReports] = useState<
     Record<string, boolean>
@@ -163,11 +126,11 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   >({});
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [questionsError, setQuestionsError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<PendingAction | null>(
-    null
-  );
-  const [pendingWithdrawal, setPendingWithdrawal] =
-    useState<PendingWithdrawal | null>(null);
+  const [pendingDraftSetAction, setPendingDraftSetAction] =
+    useState<PendingDraftSetAction | null>(null);
+  // 下書きを置き換える作り直しの確認ダイアログを開いているか（issue #293）
+  const [isRegenerationDialogOpen, setIsRegenerationDialogOpen] =
+    useState(false);
   // 重要論点ごとの「気になる」の数（issue #178）。未取得・取得失敗のときは null
   const [likeCounts, setLikeCounts] = useState<Record<string, number> | null>(
     null
@@ -177,30 +140,24 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   const latestLoadRequestRef = useRef(0);
   // 表示中のテーマ。生成の応答が届いた時点で、別のテーマに切り替わっていないかを確かめるために使う
   const currentThemeIdRef = useRef(themeId);
-  // 最新の公開・削除の操作の番号。テーマを切り替えたら進め、古い操作の応答を画面に反映しないために使う
+  // 最新の公開・破棄の操作の番号。テーマを切り替えたら進め、古い操作の応答を画面に反映しないために使う
   const latestActionRequestRef = useRef(0);
-  // 生成後の再読み込みのタイマー。テーマを切り替えたら取り消す
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     currentThemeIdRef.current = themeId;
-    // 前のテーマの論点を、切り替え後のテーマで公開・削除できる状態を残さない。
+    // 前のテーマの下書きを、切り替え後のテーマで公開・破棄できる状態を残さない。
     // 前のテーマで始めた操作の応答も、切り替え後（同じテーマに戻った後を含む）には反映しない
-    setPendingAction(null);
-    setPendingWithdrawal(null);
+    setPendingDraftSetAction(null);
+    setIsRegenerationDialogOpen(false);
+    // 前のテーマの生成の応答は切り替え後には反映しないため、生成中の表示もここで戻す
+    setIsGeneratingQuestions(false);
     latestActionRequestRef.current += 1;
     fetchQuestions(themeId);
-    return () => {
-      // 前のテーマの再読み込みが、切り替え後に走らないようにする
-      if (refreshTimerRef.current !== null) {
-        clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
-    };
   }, [themeId]);
 
   const fetchQuestions = async (themeId: string) => {
     setIsLoadingQuestions(true);
+    setHasLoadedQuestions(false);
     setQuestionsError(null);
     // 論点一覧の読み込みを始めた時点で、それより前の読み込み（論点一覧・「気になる」の数）を無効にする
     const requestId = ++latestLoadRequestRef.current;
@@ -218,6 +175,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     }
 
     setQuestions(result.value);
+    setHasLoadedQuestions(true);
     setIsLoadingQuestions(false);
     await fetchLikeCounts(themeId, requestId);
   };
@@ -244,7 +202,35 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     setLikeCounts(result.value);
   };
 
+  /** 一覧にある下書きの論点の数（作り直すと、新しい論点に置き換わる） */
+  const draftQuestionCount = questions.filter(isDraftQuestion).length;
+  /** 公開中の論点の数（下書きのセットを公開すると、まとめて取り下げられる） */
+  const activeQuestionCount = questions.filter(isActiveQuestion).length;
+  /** 取り下げた論点の数（一覧の見出しで、公開中・下書きと分けて伝える） */
+  const withdrawnQuestionCount = questions.filter(isWithdrawnQuestion).length;
+
+  /**
+   * 生成ボタンを押したときの処理（issue #293）
+   *
+   * 下書きがあるときは、置き換わることを確認ダイアログで伝えてから作り直す。
+   * 下書きが無いとき（論点が無い・公開中の論点だけ）は、何も消えないため確認せずに生成する。
+   */
+  const handleGenerateButtonClick = () => {
+    if (draftQuestionCount > 0) {
+      setIsRegenerationDialogOpen(true);
+      return;
+    }
+    void handleGenerateQuestions();
+  };
+
+  /**
+   * 重要論点を作り直し（論点が無ければ生成し）、一覧を読み直す（issue #293）
+   *
+   * 注意: API は生成が終わってから応答する。応答を待つ間に別のテーマへ切り替えた場合は、
+   *       結果を出さず、前のテーマも読み直さない。
+   */
   const handleGenerateQuestions = async () => {
+    setIsRegenerationDialogOpen(false);
     setIsGeneratingQuestions(true);
     setQuestionsError(null);
     setSuccessMessage(null);
@@ -254,27 +240,20 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     if (currentThemeIdRef.current !== themeId) {
       return;
     }
+    setIsGeneratingQuestions(false);
 
     if (result.isErr()) {
       console.error("Failed to generate questions:", result.error);
-      setQuestionsError("重要論点の生成に失敗しました。");
-      setIsGeneratingQuestions(false);
+      setQuestionsError(
+        describeActionError(result.error, "重要論点の生成に失敗しました。")
+      );
       return;
     }
 
     setSuccessMessage(
-      "重要論点の生成を開始しました。しばらくすると重要論点リストに表示されます。"
+      `重要論点を生成しました（新しい論点 ${result.value.savedCount} 件、置き換えた下書き ${result.value.replacedDraftCount} 件）。公開するまで参加者には表示されません。`
     );
-
-    if (refreshTimerRef.current !== null) {
-      clearTimeout(refreshTimerRef.current);
-    }
-    refreshTimerRef.current = setTimeout(() => {
-      refreshTimerRef.current = null;
-      fetchQuestions(themeId);
-    }, QUESTIONS_REFRESH_DELAY_MS);
-
-    setIsGeneratingQuestions(false);
+    await fetchQuestions(themeId);
   };
 
   /**
@@ -365,91 +344,79 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
   };
 
   /**
-   * 確認ダイアログで確認した下書きの論点を公開または削除し、一覧を読み直す（issue #272）
+   * 下書きのセットの操作の確認ダイアログを開く（issue #293）
    *
-   * 注意: 失敗したときはダイアログを開いたままエラーを表示し、再実行できるようにする。
+   * 注意: 公開のときは、取り下げの理由の欄に既定の文を入れておく。
+   */
+  const openDraftSetDialog = (action: DraftSetAction) => {
+    setPendingDraftSetAction({
+      action,
+      reason: DEFAULT_WITHDRAWAL_REASON,
+      running: false,
+      error: null,
+    });
+  };
+
+  /**
+   * 確認ダイアログで確認した、下書きのセットのまとめての公開または破棄を行い、一覧を読み直す（issue #293）
+   *
+   * 注意: 公開中の論点があるときは、書いた理由でまとめて取り下げる（無いときは理由を送らない）。
+   *       失敗したときはダイアログを開いたままエラーを表示し、再実行できるようにする。
    *       テーマを切り替えるとダイアログは閉じ、切り替える前に始めた操作の応答は、
    *       同じテーマに戻った後に届いても無視する。
    */
-  const handleConfirmAction = async () => {
-    if (pendingAction === null) return;
+  const handleConfirmDraftSetAction = async () => {
+    if (pendingDraftSetAction === null) return;
+    const { action } = pendingDraftSetAction;
+    const reason = pendingDraftSetAction.reason.trim();
+    if (action === "publish" && activeQuestionCount > 0 && reason.length === 0)
+      return;
     const requestId = ++latestActionRequestRef.current;
-    setPendingAction({ ...pendingAction, running: true, error: null });
-    const { action, question } = pendingAction;
+    setPendingDraftSetAction({
+      ...pendingDraftSetAction,
+      running: true,
+      error: null,
+    });
 
-    const result = await DRAFT_QUESTION_ACTIONS[action].run(
-      themeId,
-      question._id
-    );
+    // どちらの操作も、画面に出す完了の文にそろえる
+    const result =
+      action === "discard"
+        ? (await apiClient.discardDraftQuestions(themeId)).map(
+            (response) => `下書き ${response.discardedCount} 件を破棄しました。`
+          )
+        : (
+            await (activeQuestionCount > 0
+              ? apiClient.publishDraftQuestions(themeId, reason)
+              : apiClient.publishDraftQuestions(themeId))
+          ).map(
+            (response) =>
+              `重要論点 ${response.publishedCount} 件を公開し、前の論点 ${response.withdrawnCount} 件を取り下げました。`
+          );
     // 応答を待つ間にテーマを切り替えた場合は、切り替え後の画面に結果を出さず、前のテーマも読み直さない
     if (requestId !== latestActionRequestRef.current) {
       return;
     }
     if (result.isErr()) {
-      console.error(
-        "Failed to %s question %s:",
-        action,
-        question._id,
-        result.error
-      );
-      setPendingAction({
-        ...pendingAction,
+      console.error("Failed to %s draft questions:", action, result.error);
+      setPendingDraftSetAction({
+        ...pendingDraftSetAction,
         running: false,
         error: describeActionError(
           result.error,
-          DRAFT_QUESTION_ACTIONS[action].errorMessage
+          action === "publish"
+            ? "重要論点の公開に失敗しました。"
+            : "下書きの破棄に失敗しました。"
         ),
       });
       return;
     }
 
-    setPendingAction(null);
-    if (action === "delete" && selectedQuestionId === question._id) {
-      setSelectedQuestionId(null);
-    }
+    setPendingDraftSetAction(null);
+    setSelectedQuestionId(null);
     await fetchQuestions(themeId);
-  };
-
-  /**
-   * 確認ダイアログで書いた理由で公開中の論点を取り下げ、一覧を読み直す（issue #272）
-   *
-   * 注意: 失敗したときはダイアログを開いたまま、書いた理由を残してエラーを表示する。
-   *       テーマを切り替えた後に届いた応答は、公開・削除と同じく無視する。
-   */
-  const handleConfirmWithdrawal = async () => {
-    if (pendingWithdrawal === null) return;
-    const reason = pendingWithdrawal.reason.trim();
-    if (reason.length === 0) return;
-    const requestId = ++latestActionRequestRef.current;
-    setPendingWithdrawal({ ...pendingWithdrawal, running: true, error: null });
-
-    const result = await apiClient.withdrawQuestion(
-      themeId,
-      pendingWithdrawal.question._id,
-      reason
-    );
-    if (requestId !== latestActionRequestRef.current) {
-      return;
+    if (requestId === latestActionRequestRef.current) {
+      setSuccessMessage(result.value);
     }
-    if (result.isErr()) {
-      console.error(
-        "Failed to withdraw question %s:",
-        pendingWithdrawal.question._id,
-        result.error
-      );
-      setPendingWithdrawal({
-        ...pendingWithdrawal,
-        running: false,
-        error: describeActionError(
-          result.error,
-          "重要論点の取り下げに失敗しました。"
-        ),
-      });
-      return;
-    }
-
-    setPendingWithdrawal(null);
-    await fetchQuestions(themeId);
   };
 
   const formatDate = (dateString: string) => {
@@ -523,12 +490,17 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
               課題データから新しい重要論点を生成します
             </p>
             <p className="text-sm text-muted-foreground">
-              生成した論点は下書きとして追加され、公開するまで参加者には表示されません
+              生成した論点は下書きになり、公開するまで参加者には表示されません
+            </p>
+            <p className="text-sm text-muted-foreground">
+              作り直すと、前の下書きは新しい論点に置き換わります。公開中の論点は、下書きをまとめて公開するときに、まとめて取り下げられます
             </p>
           </div>
           <button
-            onClick={handleGenerateQuestions}
-            disabled={isGeneratingQuestions}
+            onClick={handleGenerateButtonClick}
+            disabled={
+              isGeneratingQuestions || isLoadingQuestions || !hasLoadedQuestions
+            }
             className="btn bg-primary text-primary-foreground px-4 py-2 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm whitespace-nowrap hover:bg-primary/90"
             type="button"
           >
@@ -562,16 +534,61 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
             ) : questions.length === 0 ? (
               "生成する"
             ) : (
-              "さらに生成する"
+              "作り直す"
             )}
           </button>
         </div>
       </div>
 
+      {/* 下書きのセットのまとめての公開・破棄（issue #293） */}
+      {draftQuestionCount > 0 && (
+        <div className="mb-6 p-4 bg-background rounded-lg border border-border shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-semibold text-primary-dark mb-1">
+                下書きの確認
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                下書き {draftQuestionCount}{" "}
+                件があります。内容を確かめて、まとめて公開するか破棄してください
+              </p>
+              {activeQuestionCount > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  公開すると、いま公開中の論点 {activeQuestionCount}{" "}
+                  件はまとめて取り下げられます
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => openDraftSetDialog("discard")}
+                disabled={isGeneratingQuestions}
+              >
+                下書きを破棄
+              </Button>
+              <Button
+                type="button"
+                onClick={() => openDraftSetDialog("publish")}
+                disabled={isGeneratingQuestions}
+              >
+                下書きをまとめて公開
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Questions List */}
       <div className="bg-background p-4 rounded-lg border border-border shadow-sm">
         <h3 className="text-lg font-semibold mb-4 text-primary-dark">
-          重要論点一覧 ({questions.length})
+          重要論点一覧
+          {/* 取り下げた論点も一覧に残るため、合計ではなく状態ごとの数を出す */}
+          <span className="ml-2 text-sm font-normal text-muted-foreground">
+            公開中 {activeQuestionCount} 件・下書き {draftQuestionCount}{" "}
+            件・取り下げ済み {withdrawnQuestionCount} 件
+          </span>
         </h3>
         {likeCountsError && (
           <p className="mb-4 text-sm text-destructive" role="alert">
@@ -593,63 +610,51 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                 <tr>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
-                  >
-                    見出し
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     重要論点
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     気になる
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     関連するproblem
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     作成日時
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     状態
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     イラストまとめ
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     論点まとめ
                   </th>
                   <th
                     scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
+                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                   >
                     市民意見レポート
-                  </th>
-                  <th
-                    scope="col"
-                    className="px-6 py-3 text-left text-sm font-medium text-muted-foreground uppercase tracking-wider"
-                  >
-                    削除
                   </th>
                 </tr>
               </thead>
@@ -670,11 +675,14 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                     tabIndex={0}
                     aria-selected={selectedQuestionId === question._id}
                   >
-                    <td className="px-6 py-4 whitespace-normal text-sm text-foreground font-medium">
-                      {question.tagLine}
-                    </td>
-                    <td className="px-6 py-4 whitespace-normal text-sm text-foreground">
-                      {question.questionText}
+                    {/* 見出しと論点の文を1つの列にまとめ、幅を確保する。長い文は選んだ行だけ全文を出す */}
+                    <td className="px-6 py-4 whitespace-normal text-sm text-foreground min-w-[20rem] max-w-xl">
+                      <p className="font-medium">{question.tagLine}</p>
+                      <p
+                        className={`mt-1 text-muted-foreground ${selectedQuestionId === question._id ? "" : "line-clamp-2"}`}
+                      >
+                        {question.questionText}
+                      </p>
                       {question.tags && question.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1">
                           {question.tags.map((tag) => (
@@ -702,34 +710,16 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
                       {isDraftQuestion(question) ? (
-                        <div className="flex items-center gap-2">
-                          <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium">
-                            下書き
-                          </span>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPendingAction({
-                                action: "publish",
-                                question,
-                                running: false,
-                                error: null,
-                              });
-                            }}
-                            aria-label={`「${question.tagLine}」を公開する`}
-                            className="px-3 py-1 bg-primary text-primary-foreground rounded-full text-sm font-medium hover:bg-primary/90"
-                            type="button"
-                          >
-                            公開する
-                          </button>
-                        </div>
+                        <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium whitespace-nowrap">
+                          下書き
+                        </span>
                       ) : isWithdrawnQuestion(question) ? (
                         <div className="flex flex-col items-start gap-1 whitespace-normal">
-                          <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium">
+                          <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium whitespace-nowrap">
                             取り下げ済み
                           </span>
                           {question.withdrawal && (
-                            <p className="text-xs text-muted-foreground max-w-xs">
+                            <p className="text-xs text-muted-foreground min-w-[12rem] max-w-xs">
                               {formatWithdrawalDate(
                                 question.withdrawal.withdrawnAt
                               )}
@@ -738,28 +728,10 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           )}
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2">
-                          <span className="px-3 py-1 bg-success/20 text-success-foreground rounded-full text-sm font-medium">
-                            公開中
-                          </span>
-                          {/* 公開中の論点は削除できないため、理由を書いて取り下げる */}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPendingWithdrawal({
-                                question,
-                                reason: "",
-                                running: false,
-                                error: null,
-                              });
-                            }}
-                            aria-label={`「${question.tagLine}」を取り下げる`}
-                            className="px-3 py-1 border border-input rounded-full text-sm font-medium hover:bg-muted"
-                            type="button"
-                          >
-                            取り下げる
-                          </button>
-                        </div>
+                        // 白に近い success-foreground では薄い緑の背景の上で読めないため、濃い緑の文字にする
+                        <span className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-medium whitespace-nowrap">
+                          公開中
+                        </span>
                       )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
@@ -901,27 +873,6 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                         )}
                       </button>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm">
-                      {/* 公開中の論点は参加者が見ているため削除できない */}
-                      {isDraftQuestion(question) && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPendingAction({
-                              action: "delete",
-                              question,
-                              running: false,
-                              error: null,
-                            });
-                          }}
-                          aria-label={`「${question.tagLine}」を削除する`}
-                          className="px-3 py-1 bg-destructive text-destructive-foreground rounded-full text-sm font-medium hover:bg-destructive/90"
-                          type="button"
-                        >
-                          削除
-                        </button>
-                      )}
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -937,129 +888,138 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
         )}
       </div>
 
-      {/* 下書きの論点の公開・削除の確認ダイアログ（issue #272） */}
+      {/* 下書きのセットのまとめての公開・破棄の確認ダイアログ（issue #293） */}
       <Dialog
-        open={pendingAction !== null}
+        open={pendingDraftSetAction !== null}
         onOpenChange={(open) => {
-          // 処理中は閉じない（完了時に、閉じた後の別の論点の確認を上書きしないため）
-          if (!open && !pendingAction?.running) setPendingAction(null);
+          // 処理中は閉じない（完了時に、閉じた後の別の確認を上書きしないため）
+          if (!open && !pendingDraftSetAction?.running)
+            setPendingDraftSetAction(null);
         }}
       >
-        {pendingAction && (
+        {pendingDraftSetAction && (
           <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
-                {DRAFT_QUESTION_ACTIONS[pendingAction.action].title}
-              </DialogTitle>
-              <DialogDescription>
-                「{pendingAction.question.questionText}」
-                {DRAFT_QUESTION_ACTIONS[pendingAction.action].consequence}
-              </DialogDescription>
-            </DialogHeader>
-            {pendingAction.error && (
+            {pendingDraftSetAction.action === "publish" ? (
+              <DialogHeader>
+                <DialogTitle>下書きをまとめて公開</DialogTitle>
+                <DialogDescription>
+                  下書き {draftQuestionCount}{" "}
+                  件をまとめて公開します。公開すると参加者に表示され、削除できなくなります。
+                  {activeQuestionCount > 0 &&
+                    ` いま公開中の論点 ${activeQuestionCount} 件は、まとめて取り下げられます（論点とこれまでの意見は残ります）。`}
+                  「その他の意見」を生成済みの場合は、公開した後に作り直すと新しい論点に合わせて反映されます。元に戻せません。
+                </DialogDescription>
+              </DialogHeader>
+            ) : (
+              <DialogHeader>
+                <DialogTitle>下書きを破棄</DialogTitle>
+                <DialogDescription>
+                  下書き {draftQuestionCount}{" "}
+                  件を破棄します。下書きの論点まとめ・イラストまとめなども削除され、元に戻せません。公開中の論点はそのまま残ります。
+                </DialogDescription>
+              </DialogHeader>
+            )}
+            {pendingDraftSetAction.action === "publish" &&
+              activeQuestionCount > 0 && (
+                <div>
+                  <label
+                    htmlFor="draftSetWithdrawalReason"
+                    className="block text-sm font-medium mb-1"
+                  >
+                    取り下げの理由
+                  </label>
+                  <textarea
+                    id="draftSetWithdrawalReason"
+                    value={pendingDraftSetAction.reason}
+                    onChange={(e) =>
+                      setPendingDraftSetAction({
+                        ...pendingDraftSetAction,
+                        reason: e.target.value,
+                      })
+                    }
+                    readOnly={pendingDraftSetAction.running}
+                    maxLength={MAX_WITHDRAWAL_REASON_LENGTH}
+                    rows={3}
+                    className="w-full px-3 py-2 border border-input rounded focus:outline-none focus:ring-2 focus:ring-ring text-sm"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    取り下げるすべての論点に記録し、テーマの設定に従って参加者にも表示します。
+                    {pendingDraftSetAction.reason.length}/
+                    {MAX_WITHDRAWAL_REASON_LENGTH}字
+                  </p>
+                </div>
+              )}
+            {pendingDraftSetAction.error && (
               <p className="text-destructive text-sm" role="alert">
-                {pendingAction.error}
+                {pendingDraftSetAction.error}
               </p>
             )}
             <DialogFooter>
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => setPendingAction(null)}
-                disabled={pendingAction.running}
+                onClick={() => setPendingDraftSetAction(null)}
+                disabled={pendingDraftSetAction.running}
               >
                 キャンセル
               </Button>
               <Button
                 type="button"
-                variant={DRAFT_QUESTION_ACTIONS[pendingAction.action].variant}
-                onClick={handleConfirmAction}
-                disabled={pendingAction.running}
+                variant={
+                  pendingDraftSetAction.action === "publish"
+                    ? "default"
+                    : "destructive"
+                }
+                onClick={handleConfirmDraftSetAction}
+                disabled={
+                  pendingDraftSetAction.running ||
+                  // 公開中の論点を取り下げるときは、理由が必須
+                  (pendingDraftSetAction.action === "publish" &&
+                    activeQuestionCount > 0 &&
+                    pendingDraftSetAction.reason.trim().length === 0)
+                }
               >
-                {pendingAction.running
-                  ? DRAFT_QUESTION_ACTIONS[pendingAction.action].runningLabel
-                  : DRAFT_QUESTION_ACTIONS[pendingAction.action].confirmLabel}
+                {pendingDraftSetAction.running
+                  ? pendingDraftSetAction.action === "publish"
+                    ? "公開しています..."
+                    : "破棄しています..."
+                  : pendingDraftSetAction.action === "publish"
+                    ? "公開する"
+                    : "破棄する"}
               </Button>
             </DialogFooter>
           </DialogContent>
         )}
       </Dialog>
 
-      {/* 公開中の論点の取り下げの確認ダイアログ（issue #272） */}
+      {/* 下書きを置き換える作り直しの確認ダイアログ（issue #293） */}
       <Dialog
-        open={pendingWithdrawal !== null}
+        open={isRegenerationDialogOpen}
         onOpenChange={(open) => {
-          // 処理中は閉じない（完了時に、閉じた後の別の論点の確認を上書きしないため）
-          if (!open && !pendingWithdrawal?.running) setPendingWithdrawal(null);
+          if (!open) setIsRegenerationDialogOpen(false);
         }}
       >
-        {pendingWithdrawal && (
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>重要論点を取り下げ</DialogTitle>
-              <DialogDescription>
-                「{pendingWithdrawal.question.questionText}
-                」を取り下げます。新しい会話やレポートの対象から外れますが、論点とこれまでの意見は残ります。
-                取り下げの理由と日付は、テーマの設定に従って参加者に表示されます。元に戻せません。
-                「その他の意見」を生成済みの場合、取り下げた後に「その他の意見」を作り直すと、この論点で扱っていた意見が加わります。
-              </DialogDescription>
-            </DialogHeader>
-            <div>
-              <label
-                htmlFor="withdrawalReason"
-                className="block text-sm font-medium mb-1"
-              >
-                取り下げの理由
-              </label>
-              <textarea
-                id="withdrawalReason"
-                value={pendingWithdrawal.reason}
-                onChange={(e) =>
-                  setPendingWithdrawal({
-                    ...pendingWithdrawal,
-                    reason: e.target.value,
-                  })
-                }
-                readOnly={pendingWithdrawal.running}
-                maxLength={MAX_WITHDRAWAL_REASON_LENGTH}
-                rows={4}
-                className="w-full px-3 py-2 border border-input rounded focus:outline-none focus:ring-2 focus:ring-ring text-sm"
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                {pendingWithdrawal.reason.length}/{MAX_WITHDRAWAL_REASON_LENGTH}
-                字
-              </p>
-            </div>
-            {pendingWithdrawal.error && (
-              <p className="text-destructive text-sm" role="alert">
-                {pendingWithdrawal.error}
-              </p>
-            )}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setPendingWithdrawal(null)}
-                disabled={pendingWithdrawal.running}
-              >
-                キャンセル
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={handleConfirmWithdrawal}
-                disabled={
-                  pendingWithdrawal.running ||
-                  pendingWithdrawal.reason.trim().length === 0
-                }
-              >
-                {pendingWithdrawal.running
-                  ? "取り下げています..."
-                  : "取り下げる"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        )}
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>重要論点を作り直す</DialogTitle>
+            <DialogDescription>
+              重要論点を生成し直します。いまの下書き {draftQuestionCount}{" "}
+              件は削除され、新しい論点に置き換わります。公開中の論点はそのまま残ります。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setIsRegenerationDialogOpen(false)}
+            >
+              キャンセル
+            </Button>
+            <Button type="button" onClick={handleGenerateQuestions}>
+              作り直す
+            </Button>
+          </DialogFooter>
+        </DialogContent>
       </Dialog>
     </div>
   );

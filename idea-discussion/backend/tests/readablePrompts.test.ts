@@ -119,12 +119,14 @@ describe("重要論点の生成", () => {
           { statement: "倉庫で上の段の箱を取るときに無理な姿勢になる。" },
         ]),
     } as never);
-    // 生成結果は空にして、保存の処理まで進めない
+    // 生成結果は空にして、保存の処理まで進めない（論点を1件も作れないため、生成は失敗として例外になる。issue #293）
     vi.mocked(callLLM).mockResolvedValue({ questions: [] });
   });
 
   test("生成の依頼文で「詳しく書く」よう求めず、50〜100 文字に収めるよう求めること", async () => {
-    await generateSharpQuestions(new mongoose.Types.ObjectId().toString());
+    await expect(
+      generateSharpQuestions(new mongoose.Types.ObjectId().toString())
+    ).rejects.toThrow();
 
     const prompt = firstLlmPrompt();
     expect(prompt).not.toContain("high detail");

@@ -2,6 +2,7 @@
  * 管理コントローラー
  *
  * 目的: 重要論点生成のトリガーおよびテーマ別の課題・解決策取得APIを提供する。
+ *       テーマ別の重要論点の生成は、生成した論点で古い下書きを置き換える作り直しとして行う（issue #293）。
  * 注意: 最小寄与人数 k が有効なテーマでは、課題・解決策の一覧を空で返す（issue #146）。
  *       個々の課題文・解決策文から書き手を推定されるのを防ぐため。
  */
@@ -12,6 +13,7 @@ import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import Problem from "../models/Problem.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import { regenerateQuestions } from "../services/questionSetService.js";
 import { generateSharpQuestions } from "../workers/questionGenerator.js";
 
 // Controller to trigger the sharp question generation process
@@ -98,6 +100,15 @@ const getSolutionsByTheme = async (req: Request, res: Response) => {
   }
 };
 
+/**
+ * POST /api/themes/:themeId/generate-questions - テーマの重要論点を作り直す（管理者用、issue #293）
+ *
+ * 目的: 論点を生成し、テーマの古い下書きを置き換える。公開中・取り下げた論点には触れない。
+ * 応答: 200 作り直した（savedCount: 保存した論点の数、replacedDraftCount: 置き換えた古い下書きの数）/
+ *       400 テーマ ID の形式が不正 / 404 テーマが無い / 409 同じテーマの生成が進行中 /
+ *       500 生成または古い下書きの削除に失敗した（生成に失敗したときは、古い下書きは残る）
+ * 注意: 生成が終わってから応答する。
+ */
 const triggerQuestionGenerationByTheme = async (
   req: Request,
   res: Response
@@ -112,19 +123,34 @@ const triggerQuestionGenerationByTheme = async (
     `[AdminController] Received request to generate sharp questions for theme ${themeId}`
   );
   try {
-    await generateSharpQuestions(themeId);
-
-    res.status(202).json({
-      message: "Sharp question generation process started successfully.",
-    });
+    const result = await regenerateQuestions(themeId);
+    switch (result.kind) {
+      case "done":
+        return res.status(200).json({
+          message: "Sharp questions regenerated successfully.",
+          savedCount: result.savedCount,
+          replacedDraftCount: result.replacedDraftCount,
+        });
+      case "inProgress":
+        return res.status(409).json({
+          message:
+            "このテーマの重要論点の作り直し・公開・破棄のいずれかが進行中です。終わってからやり直してください。",
+        });
+      case "themeNotFound":
+        return res.status(404).json({ message: "Theme not found" });
+      default: {
+        const exhaustive: never = result;
+        return exhaustive;
+      }
+    }
   } catch (error) {
     console.error(
-      "[AdminController] Error triggering question generation for theme %s:",
+      "[AdminController] Error during question generation for theme %s:",
       themeId,
       error
     );
-    res.status(500).json({
-      message: "Failed to start sharp question generation process for theme",
+    return res.status(500).json({
+      message: "Failed to generate sharp questions for theme",
       error: (error as Error).message,
     });
   }
