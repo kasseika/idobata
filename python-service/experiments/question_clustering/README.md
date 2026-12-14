@@ -1,0 +1,41 @@
+# 重要論点の生成方式の比較（issue #277）
+
+既存方式（課題の全件を LLM に渡して6個作る）と、意見のクラスタリングから論点を作る3方式を、同じテーマのデータで比べるスクリプトです。本番の生成処理（`idea-discussion/backend/workers/questionGenerator.ts`）は変更しません。
+
+| 方式 | 内容 |
+|---|---|
+| A. 広聴AI方式 | 埋め込み → UMAP（2次元）→ KMeans → 重心を Ward 法で統合 |
+| B. 埋め込みに直接 Ward 法 | 乱数を使わず、実行ごとに結果が変わらない |
+| C. HDBSCAN | UMAP（5次元）→ HDBSCAN。どこにも入らない意見を外す |
+
+どの方式も、書き手が k 人（既定 3）未満のクラスタは論点にしません。
+
+## 使い方
+
+`python-service/experiments` で実行します。
+
+```bash
+pip install -r question_clustering/requirements-experiment.txt
+
+# 1. 意見を埋め込み、3方式でクラスタに分ける（candidates_<方式>.json と stability.json を出力）
+python -m question_clustering.run prepare <export.json> <出力ディレクトリ> --text first
+
+# 2. 各候補の論点文を作り、questions_<方式>.json に保存する
+#    形式: [{"label": 候補の label, "question": "論点文"}]
+#    candidates_<方式>.json の prompt と representatives を LLM に渡して作る
+
+# 3. 既存方式と比べた表を report.md に出力する
+python -m question_clustering.run evaluate <export.json> <出力ディレクトリ> --text first
+
+# テスト
+pytest question_clustering
+```
+
+- `<export.json>` は管理画面の「テーマのエクスポート」で書き出したファイルです。
+- `--text first` は意見文の最初の1文だけを埋め込みます（後半の「この課題は、ユーザーが…」という経緯の説明を除くため）。`full` は全文を埋め込みます。
+- 埋め込みは手元のモデル（`cl-nagoya/ruri-v3-310m`）で行い、外部の API に意見を送りません。
+- 出力ディレクトリはリポジトリの外に置いてください。参加者の意見を含むため、結果をコミットしないでください。
+
+## 指標
+
+`metrics.py` の冒頭を参照してください。根拠の数え方が方式によって違う（既存方式: 関連度 0.8 以上の紐付け、クラスタ方式: クラスタへの所属）ため、各意見を埋め込みが最も近い論点に割り当てる「共通の物差し」でも並べます。割り当ての下限は、既存方式の紐付けの類似度の中央値です。
