@@ -20,6 +20,8 @@
  *       - 論点が無いときは「生成する」、あるときは「作り直す」だけを出すこと
  *       - 下書きがあるときは、置き換わる下書きの数を確認ダイアログで伝えてから作り直すこと
  *       - 作り直したら一覧を読み直し、生成中（409）などで断られたらサーバーの理由を表示すること
+ *       - 論点一覧を読み込めるまでは生成ボタンを押せないこと（下書きの数を確かめずに作り直さないため）
+ *       - 生成中に別のテーマへ切り替えたら、切り替え後のテーマの生成ボタンを押せること
  *   公開と同時の取り下げ（issue #293）: 下書きを公開する確認ダイアログで、古い公開中の論点をまとめて取り下げられることを検証する。
  *       - 公開中の論点だけを選べ、既定では何も選ばないこと
  *       - 1件以上選んだら理由を書かないと公開できず、選んだ論点と理由を送ること
@@ -27,7 +29,7 @@
  *   テーマの切り替え: 前のテーマの応答や再読み込みで、新しいテーマの一覧を上書きしないことを検証する。
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import React from "react";
@@ -86,6 +88,17 @@ const renderPanel = () =>
       <SharpQuestionsPanel themeId={theme._id} />
     </MemoryRouter>
   );
+
+/**
+ * 押せる状態になった生成ボタンを探す
+ *
+ * 注意: 論点一覧を読み込むまでは、生成ボタンを押せない（issue #293）
+ */
+const findEnabledGenerateButton = async (name: "生成する" | "作り直す") => {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  return button;
+};
 
 /** 論点の見出しから、その論点の行を探す */
 const findQuestionRow = async (tagLine: string) => {
@@ -356,8 +369,7 @@ describe("SharpQuestionsPanel のテーマの切り替え", () => {
     const user = userEvent.setup();
 
     const { rerender } = renderPanel();
-    await screen.findByText("評価への納得感");
-    await user.click(screen.getByRole("button", { name: "作り直す" }));
+    await user.click(await findEnabledGenerateButton("作り直す"));
     rerender(
       <MemoryRouter>
         <SharpQuestionsPanel themeId={benefitsThemeId} />
@@ -965,7 +977,7 @@ describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", (
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(await screen.findByRole("button", { name: "生成する" }));
+    await user.click(await findEnabledGenerateButton("生成する"));
 
     expect(apiClient.generateQuestions).toHaveBeenCalledWith(theme._id);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -992,7 +1004,7 @@ describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", (
     };
     const user = userEvent.setup();
     renderPanel();
-    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+    await user.click(await findEnabledGenerateButton("作り直す"));
 
     // 検証: 生成する前に、下書き1件が置き換わり、公開中の論点は残ることを伝える
     const dialog = await screen.findByRole("dialog");
@@ -1020,7 +1032,7 @@ describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", (
   test("確認ダイアログで「キャンセル」を押すと、作り直さない", async () => {
     const user = userEvent.setup();
     renderPanel();
-    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+    await user.click(await findEnabledGenerateButton("作り直す"));
     const dialog = await screen.findByRole("dialog");
 
     await user.click(
@@ -1030,6 +1042,53 @@ describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", (
     expect(apiClient.generateQuestions).not.toHaveBeenCalled();
   });
 
+  test("論点一覧を読み込むまでは、生成ボタンを押せない", async () => {
+    // 前提: 論点一覧の応答がまだ届いていない
+    vi.mocked(apiClient.getQuestionsByTheme).mockReturnValue(
+      new Promise(() => {})
+    );
+    renderPanel();
+
+    expect(
+      await screen.findByRole("button", { name: "生成する" })
+    ).toBeDisabled();
+  });
+
+  test("論点一覧の読み込みに失敗したら、生成ボタンを押せない", async () => {
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
+    );
+    renderPanel();
+
+    await screen.findByText("重要論点の読み込みに失敗しました。");
+    expect(screen.getByRole("button", { name: "生成する" })).toBeDisabled();
+  });
+
+  test("生成中に別のテーマへ切り替えたら、切り替え後のテーマの生成ボタンを押せる", async () => {
+    // 前提: 働き方のテーマの生成は、応答がまだ届いていない
+    const benefitsThemeId = "650000000000000000000002";
+    vi.mocked(apiClient.getQuestionsByTheme).mockImplementation(
+      async (themeId) =>
+        ok(themeId === benefitsThemeId ? [] : [evaluationQuestion])
+    );
+    vi.mocked(apiClient.generateQuestions).mockReturnValue(
+      new Promise(() => {})
+    );
+    const user = userEvent.setup();
+    const { rerender } = renderPanel();
+    await user.click(await findEnabledGenerateButton("作り直す"));
+    expect(screen.getByRole("button", { name: /生成中/ })).toBeDisabled();
+
+    rerender(
+      <MemoryRouter>
+        <SharpQuestionsPanel themeId={benefitsThemeId} />
+      </MemoryRouter>
+    );
+
+    // 検証: 切り替え後のテーマ（論点なし）の「生成する」が押せる
+    expect(await findEnabledGenerateButton("生成する")).toBeEnabled();
+  });
+
   test("下書きが無く公開中の論点だけのときは、確認なしで作り直す", async () => {
     vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
       ok([evaluationQuestion])
@@ -1037,7 +1096,7 @@ describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", (
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+    await user.click(await findEnabledGenerateButton("作り直す"));
 
     expect(apiClient.generateQuestions).toHaveBeenCalledWith(theme._id);
   });
@@ -1058,7 +1117,7 @@ describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", (
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+    await user.click(await findEnabledGenerateButton("作り直す"));
 
     expect(
       await screen.findByText(
@@ -1077,7 +1136,7 @@ describe("SharpQuestionsPanel の重要論点の作り直し（issue #293）", (
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(await screen.findByRole("button", { name: "作り直す" }));
+    await user.click(await findEnabledGenerateButton("作り直す"));
 
     expect(
       await screen.findByText(/重要論点の生成に失敗しました。/)

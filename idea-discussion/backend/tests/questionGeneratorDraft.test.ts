@@ -6,7 +6,8 @@
  *       - 同じ文の論点がすでにある場合は、その論点の状態を変えない（公開中の論点を下書きに戻さない）
  *       また、作り直し（issue #293）のために、次のことを検証する。
  *       - 保存した論点（同じ文ですでにあった論点を含む）の ID を返す
- *       - 論点を1件も保存できなかったときは、例外を投げて失敗を伝える（古い下書きを消させないため）
+ *       - 論点を1件も保存できなかったとき・保存が一部でも失敗したときは、例外を投げて失敗を伝える
+ *         （古い下書きを消させないため）
  * 前提: LLM・パイプライン設定・リンキングはモックする。
  *       重要論点の保存（findOneAndUpdate による upsert）に渡す内容を検査する。
  */
@@ -139,6 +140,31 @@ describe("generateSharpQuestions の結果と失敗（issue #293）", () => {
       generateSharpQuestions("650000000000000000000001")
     ).rejects.toThrow();
     expect(callLLM).not.toHaveBeenCalled();
+  });
+
+  test("論点の保存が一部でも失敗したときは、例外を投げる（作り直しで古い下書きを消させないため）", async () => {
+    // 前提: LLM は2つの論点を返し、2つ目の保存だけが DB の障害で失敗する
+    vi.mocked(callLLM).mockResolvedValueOnce({
+      questions: [
+        {
+          question: "在宅勤務の日でも、上司に気軽に相談できるようにするには？",
+          tagLine: "在宅の日の相談",
+          tags: [],
+        },
+        {
+          question: "評価への納得感を高めるにはどうすればよいだろうか？",
+          tagLine: "評価の納得感",
+          tags: [],
+        },
+      ],
+    });
+    vi.mocked(SharpQuestion.findOneAndUpdate)
+      .mockResolvedValueOnce({ _id: "650000000000000000000021" })
+      .mockRejectedValueOnce(new Error("DB への接続が切れました"));
+
+    await expect(
+      generateSharpQuestions("650000000000000000000001")
+    ).rejects.toThrow();
   });
 
   test("論点の保存にすべて失敗したときは、例外を投げる", async () => {

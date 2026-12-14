@@ -13,7 +13,7 @@
  *       書き手 k 人以上のまとまりが無い、LLM の応答が候補と合わない）は例外を投げ、管理画面に失敗を伝える。
  *       既存の方式には自動で切り替えない。
  *       既存の方式も、論点を作れなかったとき（課題が無い、LLM の失敗・空の応答）は例外を投げる。
- *       どちらの方式でも、論点を1件も保存できなかったときは例外を投げる。作り直し（issue #293）で、
+ *       どちらの方式でも、論点を1件も保存できなかったとき・保存が1件でも失敗したときは例外を投げる。作り直し（issue #293）で、
  *       生成に失敗したのに古い下書きを消さないようにするため。
  *       戻り値は保存した論点（同じ文ですでにあった論点を含む）の ID の一覧で、作り直しで残す論点を決めるのに使う。
  */
@@ -67,64 +67,53 @@ const isClusteredQuestionGenerationEnabled = (): boolean =>
 /**
  * 重要論点を下書きとして保存し、リンキングを非同期で始める
  *
- * @returns 保存した（または同じ文ですでにあった）論点の ID。保存できなかったときは null
+ * @returns 保存した（または同じ文ですでにあった）論点の ID
+ * @throws 保存に失敗した場合。1件でも保存に失敗した生成は失敗として扱い、作り直しで古い下書きを消させない（issue #293）
  * 注意: 同じ文の論点がテーマにすでにある場合は、その論点の状態（公開中など）を変えない。
  */
 async function saveDraftQuestion(
   themeId: string,
   draft: DraftQuestion
-): Promise<string | null> {
-  try {
-    // questionText と themeId で一意にし、新規作成のときだけ値を入れる（$setOnInsert）
-    const result = await SharpQuestion.findOneAndUpdate(
-      { questionText: draft.questionText, themeId },
-      {
-        $setOnInsert: {
-          questionText: draft.questionText,
-          tagLine: draft.tagLine,
-          tags: draft.tags,
-          themeId,
-          // 新しい論点は下書きにし、管理者が公開するまで参加者に見せない（issue #272）
-          status: "draft",
-          createdAt: new Date(),
-        },
-        // 根拠の課題は $addToSet で足す。同じ文の論点がすでにあっても、今回の根拠を失わない
-        ...(draft.sourceProblemIds
-          ? {
-              $addToSet: {
-                sourceProblemIds: { $each: draft.sourceProblemIds },
-              },
-            }
-          : {}),
+): Promise<string> {
+  // questionText と themeId で一意にし、新規作成のときだけ値を入れる（$setOnInsert）
+  const result = await SharpQuestion.findOneAndUpdate(
+    { questionText: draft.questionText, themeId },
+    {
+      $setOnInsert: {
+        questionText: draft.questionText,
+        tagLine: draft.tagLine,
+        tags: draft.tags,
+        themeId,
+        // 新しい論点は下書きにし、管理者が公開するまで参加者に見せない（issue #272）
+        status: "draft",
+        createdAt: new Date(),
       },
-      {
-        upsert: true,
-        new: true,
-        setDefaultsOnInsert: true,
-        runValidators: true,
-      }
-    );
-
-    if (!result?._id) {
-      console.warn(
-        `[QuestionGenerator] Failed to save or find question: ${draft.questionText}`
-      );
-      return null;
+      // 根拠の課題は $addToSet で足す。同じ文の論点がすでにあっても、今回の根拠を失わない
+      ...(draft.sourceProblemIds
+        ? {
+            $addToSet: {
+              sourceProblemIds: { $each: draft.sourceProblemIds },
+            },
+          }
+        : {}),
+    },
+    {
+      upsert: true,
+      new: true,
+      setDefaultsOnInsert: true,
+      runValidators: true,
     }
-    console.log(
-      `[QuestionGenerator] Triggering linking for question ID: ${result._id}`
-    );
-    const savedId = String(result._id);
-    setTimeout(() => linkQuestionToAllItems(savedId), 0);
-    return savedId;
-  } catch (dbError) {
-    console.error(
-      '[QuestionGenerator] Error saving question "%s":',
-      draft.questionText,
-      dbError
-    );
-    return null;
+  );
+
+  if (!result?._id) {
+    throw new Error(`重要論点を保存できませんでした: ${draft.questionText}`);
   }
+  const savedId = String(result._id);
+  console.log(
+    `[QuestionGenerator] Triggering linking for question ID: ${savedId}`
+  );
+  setTimeout(() => linkQuestionToAllItems(savedId), 0);
+  return savedId;
 }
 
 /**
@@ -194,14 +183,13 @@ async function generateQuestionsFromAllProblems(
       );
       continue;
     }
-    const savedId = await saveDraftQuestion(themeId, {
-      questionText: questionText.trim(),
-      tagLine: questionObj.tagLine || "",
-      tags: questionObj.tags || [],
-    });
-    if (savedId) {
-      savedIds.push(savedId);
-    }
+    savedIds.push(
+      await saveDraftQuestion(themeId, {
+        questionText: questionText.trim(),
+        tagLine: questionObj.tagLine || "",
+        tags: questionObj.tags || [],
+      })
+    );
   }
 
   console.log(
@@ -302,15 +290,14 @@ async function generateQuestionsFromClusters(
     if (!question) {
       continue;
     }
-    const savedId = await saveDraftQuestion(themeId, {
-      questionText: question.question,
-      tagLine: question.tagLine,
-      tags: question.tags,
-      sourceProblemIds: candidate.problemIds,
-    });
-    if (savedId) {
-      savedIds.push(savedId);
-    }
+    savedIds.push(
+      await saveDraftQuestion(themeId, {
+        questionText: question.question,
+        tagLine: question.tagLine,
+        tags: question.tags,
+        sourceProblemIds: candidate.problemIds,
+      })
+    );
   }
   console.log(
     `[QuestionGenerator] Successfully processed ${savedIds.length} clustered questions (new or existing).`

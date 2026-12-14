@@ -5,12 +5,14 @@
  * 手順: 1. テーマに生成中の印（questionGenerationStartedAt）を条件付き更新で付ける。
  *          期限内の印があれば、生成せずに断る（同じテーマの生成を同時に走らせない）
  *       2. 論点を生成し、下書きとして保存する（generateSharpQuestions）
- *       3. テーマの下書きのうち、今回保存した論点以外を、ひもづくデータとともに削除する
- *       4. 成功しても失敗しても、自分が付けた印を外す
+ *       3. テーマの下書きのうち、この生成を始める前からあった、今回保存した論点以外のものを、
+ *          ひもづくデータとともに削除する
+ *       4. 成功しても失敗しても、自分が付けた印を外す（外すのに失敗しても、結果・元のエラーは変えない）
  * 仕様: 公開中（状態を持たない既存の論点を含む）・取り下げた論点には触れない。
  *       今回の生成で、文が同じ既存の下書きが返った場合は、今回保存した論点として残す。
  *       生成に失敗したとき（generateSharpQuestions は1件も保存できなければ例外を投げる）は、古い下書きを残す。
  * 注意: 印を付けたままサーバーが止まった場合に備え、QUESTION_GENERATION_LOCK_TTL_MS を過ぎた印は無いものとして扱う。
+ *       期限切れの印で別の生成が後から始まっても、その生成が保存した下書きは、作られた時刻で削除の対象から外す。
  *       下書きの削除が途中で失敗した場合は例外を送出する。削除の印の付いた下書きが残るため、管理者が削除をやり直せる。
  */
 import SharpQuestion from "../models/SharpQuestion.js";
@@ -65,31 +67,44 @@ const acquireGenerationLock = async (themeId: string): Promise<Date | null> => {
  * 自分が付けた生成中の印を外す
  *
  * 注意: 期限切れで別の生成が印を付け直していた場合は、その印を外さない。
+ *       外すのに失敗しても例外にせず、ログに残す。生成の結果や元のエラーを上書きしないためで、
+ *       残った印は QUESTION_GENERATION_LOCK_TTL_MS を過ぎれば無いものとして扱われる。
  */
 const releaseGenerationLock = async (
   themeId: string,
   startedAt: Date
 ): Promise<void> => {
-  await Theme.updateOne(
-    { _id: themeId, questionGenerationStartedAt: startedAt },
-    { $set: { questionGenerationStartedAt: null } }
-  );
+  try {
+    await Theme.updateOne(
+      { _id: themeId, questionGenerationStartedAt: startedAt },
+      { $set: { questionGenerationStartedAt: null } }
+    );
+  } catch (error) {
+    console.error(
+      "[QuestionRegeneration] Failed to release the generation lock of theme %s:",
+      themeId,
+      error
+    );
+  }
 };
 
 /**
- * テーマの下書きのうち、残す論点以外を削除する
+ * テーマの下書きのうち、生成を始める前からあり、残す論点でないものを削除する
  *
- * @param keepIds 残す論点の ID（今回保存した論点）
+ * @param keepIds 残す論点の ID（今回保存した論点。文が同じで再利用した古い下書きを含む）
+ * @param startedAt この生成を始めた時刻。これ以降に作られた下書き（別の生成が保存したもの）は消さない
  * @returns 削除した下書きの数
  */
-const deleteDraftsExcept = async (
+const deleteStaleDrafts = async (
   themeId: string,
-  keepIds: string[]
+  keepIds: string[],
+  startedAt: Date
 ): Promise<number> => {
   const staleDrafts = await SharpQuestion.find({
     themeId,
     status: "draft",
     _id: { $nin: keepIds },
+    createdAt: { $lt: startedAt },
   })
     .select("_id")
     .lean();
@@ -127,7 +142,11 @@ export const regenerateQuestions = async (
 
   try {
     const savedIds = await generateSharpQuestions(themeId);
-    const replacedDraftCount = await deleteDraftsExcept(themeId, savedIds);
+    const replacedDraftCount = await deleteStaleDrafts(
+      themeId,
+      savedIds,
+      startedAt
+    );
     console.log(
       `[QuestionRegeneration] Saved ${savedIds.length} questions and replaced ${replacedDraftCount} drafts for theme ${themeId}.`
     );

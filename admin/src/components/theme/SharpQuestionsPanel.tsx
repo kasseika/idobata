@@ -170,6 +170,9 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     null
   );
   const [isLoadingQuestions, setIsLoadingQuestions] = useState(false);
+  // 表示中のテーマの論点一覧を読み込めたか。読み込めるまでは生成ボタンを押させない
+  // （下書きの数を確かめずに、確認なしで作り直さないため。issue #293）
+  const [hasLoadedQuestions, setHasLoadedQuestions] = useState(false);
   const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
   const [isGeneratingReports, setIsGeneratingReports] = useState<
     Record<string, boolean>
@@ -209,12 +212,15 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     setPendingAction(null);
     setPendingWithdrawal(null);
     setIsRegenerationDialogOpen(false);
+    // 前のテーマの生成の応答は切り替え後には反映しないため、生成中の表示もここで戻す
+    setIsGeneratingQuestions(false);
     latestActionRequestRef.current += 1;
     fetchQuestions(themeId);
   }, [themeId]);
 
   const fetchQuestions = async (themeId: string) => {
     setIsLoadingQuestions(true);
+    setHasLoadedQuestions(false);
     setQuestionsError(null);
     // 論点一覧の読み込みを始めた時点で、それより前の読み込み（論点一覧・「気になる」の数）を無効にする
     const requestId = ++latestLoadRequestRef.current;
@@ -232,6 +238,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
     }
 
     setQuestions(result.value);
+    setHasLoadedQuestions(true);
     setIsLoadingQuestions(false);
     await fetchLikeCounts(themeId, requestId);
   };
@@ -603,7 +610,9 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
           </div>
           <button
             onClick={handleGenerateButtonClick}
-            disabled={isGeneratingQuestions}
+            disabled={
+              isGeneratingQuestions || isLoadingQuestions || !hasLoadedQuestions
+            }
             className="btn bg-primary text-primary-foreground px-4 py-2 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm whitespace-nowrap hover:bg-primary/90"
             type="button"
           >

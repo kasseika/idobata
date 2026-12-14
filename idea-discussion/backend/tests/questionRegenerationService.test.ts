@@ -5,7 +5,8 @@
  *       - 生成に成功したら、今回保存した論点以外の下書きを削除する。公開中・取り下げた論点には触れない
  *       - 生成に失敗したら、古い下書きを残す
  *       - 同じテーマで生成が進行中なら、2つ目の生成を断る。期限を過ぎた生成中の印は無いものとして扱う
- *       - 成功しても失敗しても、生成中の印を外す
+ *       - 成功しても失敗しても、生成中の印を外す。印を外すのに失敗しても、生成の結果・元のエラーは変えない
+ *       - 削除するのは、この生成を始める前からあった下書きだけにする（期限切れの印で後から始まった生成の下書きを消さない）
  * 前提: テーマと重要論点のモデルは、メモリ上のデータを条件で検索・更新する簡易版に置き換える。
  *       論点の生成（LLM を使う）と、下書きの削除（ひもづくデータの削除）はモックする。
  *       下書きの削除のモックは、メモリ上の論点を消す。
@@ -28,6 +29,7 @@ type StoredQuestion = {
   _id: string;
   themeId: string;
   status?: "draft" | "published" | "withdrawn";
+  createdAt: Date;
 };
 const store = vi.hoisted(() => ({
   theme: null as StoredTheme | null,
@@ -85,19 +87,23 @@ const queryResolvingTo = vi.hoisted(() => (value: unknown) => {
   return query;
 });
 
+/** 条件に当てはまればテーマを更新する（Theme.updateOne の簡易版） */
+const updateStoredTheme = vi.hoisted(
+  () =>
+    async (
+      condition: Record<string, unknown>,
+      update: { $set: Partial<StoredTheme> }
+    ) => {
+      const theme =
+        store.theme && matches(store.theme, condition) ? store.theme : null;
+      if (theme) Object.assign(theme, update.$set);
+      return { matchedCount: theme ? 1 : 0 };
+    }
+);
+
 vi.mock("../models/Theme.js", () => ({
   default: {
-    updateOne: vi.fn(
-      async (
-        condition: Record<string, unknown>,
-        update: { $set: Partial<StoredTheme> }
-      ) => {
-        const theme =
-          store.theme && matches(store.theme, condition) ? store.theme : null;
-        if (theme) Object.assign(theme, update.$set);
-        return { matchedCount: theme ? 1 : 0 };
-      }
-    ),
+    updateOne: vi.fn(updateStoredTheme),
     exists: vi.fn((condition: Record<string, unknown>) =>
       queryResolvingTo(
         store.theme && matches(store.theme, condition)
@@ -131,6 +137,7 @@ vi.mock("../services/questionDraftService.js", () => ({
   ),
 }));
 
+import Theme from "../models/Theme.js";
 import { deleteDraftQuestionWithRelatedData } from "../services/questionDraftService.js";
 import {
   QUESTION_GENERATION_LOCK_TTL_MS,
@@ -147,28 +154,43 @@ beforeEach(() => {
   // 前提: テーマには、古い下書き2件・公開中・状態を持たない既存の論点・取り下げた論点が1件ずつある。
   //       別のテーマにも下書きが1件ある。生成は進行中ではない
   store.theme = { _id: fixtures.themeId, questionGenerationStartedAt: null };
+  // 既存の論点は、いずれもこの生成より前（2026年12月1日）に作られた
+  const createdAt = new Date("2026-12-01T10:00:00+09:00");
   store.questions = [
-    { _id: fixtures.oldDraftId, themeId: fixtures.themeId, status: "draft" },
+    {
+      _id: fixtures.oldDraftId,
+      themeId: fixtures.themeId,
+      status: "draft",
+      createdAt,
+    },
     {
       _id: fixtures.anotherOldDraftId,
       themeId: fixtures.themeId,
       status: "draft",
+
+      createdAt,
     },
     {
       _id: fixtures.publishedId,
       themeId: fixtures.themeId,
       status: "published",
+
+      createdAt,
     },
-    { _id: fixtures.legacyId, themeId: fixtures.themeId },
+    { _id: fixtures.legacyId, themeId: fixtures.themeId, createdAt },
     {
       _id: fixtures.withdrawnId,
       themeId: fixtures.themeId,
       status: "withdrawn",
+
+      createdAt,
     },
     {
       _id: fixtures.otherThemeDraftId,
       themeId: "650000000000000000000002",
       status: "draft",
+
+      createdAt,
     },
   ];
   // 前提: 生成すると、新しい下書きが1件保存される
@@ -177,6 +199,7 @@ beforeEach(() => {
       _id: fixtures.newDraftId,
       themeId,
       status: "draft",
+      createdAt: new Date(),
     });
     return [fixtures.newDraftId];
   });
@@ -256,6 +279,59 @@ describe("regenerateQuestions（作り直し）", () => {
       "DB への接続が切れました"
     );
     expect(store.theme?.questionGenerationStartedAt).toBeNull();
+  });
+
+  test("この生成を始めた後に、ほかの生成が保存した下書きは削除しない", async () => {
+    // 前提: この生成の途中で印の期限が切れ、後から始まった別の生成が下書きを保存した
+    const laterDraftId = "650000000000000000000022";
+    vi.mocked(generateSharpQuestions).mockImplementationOnce(
+      async (themeId) => {
+        store.questions.push(
+          {
+            _id: fixtures.newDraftId,
+            themeId,
+            status: "draft",
+            createdAt: new Date(),
+          },
+          { _id: laterDraftId, themeId, status: "draft", createdAt: new Date() }
+        );
+        return [fixtures.newDraftId];
+      }
+    );
+
+    await regenerateQuestions(fixtures.themeId);
+
+    // 検証: 生成を始める前からあった下書きは消え、後から保存された下書きは残る
+    expect(remainingQuestionIds()).toContain(laterDraftId);
+    expect(remainingQuestionIds()).not.toContain(fixtures.oldDraftId);
+  });
+
+  test("印を外すのに失敗しても、作り直しの結果を返す", async () => {
+    // 前提: 印を付ける更新は成功し、外す更新だけが DB の障害で失敗する
+    vi.mocked(Theme.updateOne)
+      .mockImplementationOnce(updateStoredTheme as never)
+      .mockRejectedValueOnce(new Error("DB への接続が切れました"));
+
+    const result = await regenerateQuestions(fixtures.themeId);
+
+    expect(result).toEqual({
+      kind: "done",
+      savedCount: 1,
+      replacedDraftCount: 2,
+    });
+  });
+
+  test("生成に失敗し、印を外すのにも失敗したときは、生成の失敗を伝える", async () => {
+    vi.mocked(generateSharpQuestions).mockRejectedValueOnce(
+      new Error("重要論点を1件も保存できませんでした")
+    );
+    vi.mocked(Theme.updateOne)
+      .mockImplementationOnce(updateStoredTheme as never)
+      .mockRejectedValueOnce(new Error("DB への接続が切れました"));
+
+    await expect(regenerateQuestions(fixtures.themeId)).rejects.toThrow(
+      "重要論点を1件も保存できませんでした"
+    );
   });
 
   test("成功した後も、生成中の印を外す", async () => {
