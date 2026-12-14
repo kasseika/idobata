@@ -12,7 +12,7 @@
 
 ## 使い方
 
-`python-service/experiments` で実行します。
+`python-service/experiments` で、`PYTHONPATH=.:..` を付けて実行します（方式 A は本番の `app/question_clustering.py` を使うため）。
 
 ```bash
 pip install -r question_clustering/requirements-experiment.txt

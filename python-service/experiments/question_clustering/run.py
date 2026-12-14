@@ -10,7 +10,7 @@
      [{"label": 候補の label, "question": "論点文"}] の形で保存する。
   3. evaluate: 既存方式と各方式を、論点の数・支える意見・拾われなかった意見・重複などで比べ、
      report.md に表として書き出す。
-使い方（python-service/experiments で実行）:
+使い方（python-service/experiments で、PYTHONPATH=.:.. を付けて実行）:
   pip install -r question_clustering/requirements-experiment.txt
   python -m question_clustering.run prepare <export.json> <出力ディレクトリ> [--text full|first] [--scope all|problems]
   python -m question_clustering.run evaluate <export.json> <出力ディレクトリ> [--text full|first] [--scope all|problems]

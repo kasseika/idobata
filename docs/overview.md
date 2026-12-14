@@ -329,6 +329,7 @@ Caddyfile                 # 本番用Caddy設定テンプレート（setup.sh �
 | `IDEA_CORS_ORIGIN` | CORS許可オリジン |
 | `ALLOW_DELETE_THEME` | `true` で管理画面からのテーマ削除を有効にする（既定は `false`） |
 | `ANONYMIZE_AUTHOR_NAMES` | `true` でトップページの意見の投稿者名を常に「匿名ユーザー」にする。少人数の企業研修向け（既定は `false`） |
+| `CLUSTERED_QUESTION_GENERATION` | 試行中。`true` で、重要論点を課題のクラスタリングから作る。課題の最初の1文を python-service でクラスタに分け、書き手がテーマの最小寄与人数（設定が無ければ3人）以上のクラスタごとに論点を1つ作り、根拠の課題を記録する（既定は `false`。issue #277） |
 
 詳細は `.env.template` を参照してください。
 
