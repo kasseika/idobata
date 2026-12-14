@@ -16,17 +16,9 @@ import {
   MIN_CONTRIBUTORS_LOWER_BOUND,
   isValidMinContributors,
 } from "../constants/minContributors.js";
-import { DEFAULT_EMBEDDING_MODEL } from "../constants/pipelineStages.js";
+import { ALLOWED_EMBEDDING_MODELS } from "../constants/pipelineStages.js";
 import { THEME_STATUSES } from "../constants/themeStatuses.js";
 import type { IPipelineStageConfig, ITheme } from "../types/index.js";
-
-/** 許可されている Embedding モデルの一覧 */
-export const ALLOWED_EMBEDDING_MODELS = [
-  DEFAULT_EMBEDDING_MODEL,
-  "openai/text-embedding-3-large",
-  "google/gemini-embedding-001",
-  "qwen/qwen3-embedding-8b",
-] as const;
 
 const pipelineStageConfigSchema = new mongoose.Schema<IPipelineStageConfig>(
   {

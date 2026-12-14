@@ -46,6 +46,12 @@ export interface ChangelogDateGroup {
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
     date: "2026-12-14",
+    category: "fix",
+    description:
+      "テーマの「埋め込み」ページで選んだ埋め込みモデルが保存されず、いつも既定のモデルで埋め込みが作られていたのを直しました。選んだモデルで埋め込みを作り、検索やクラスタ表示にもそのモデルが使われます。",
+  },
+  {
+    date: "2026-12-14",
     category: "feature",
     description:
       "重要論点を、集まった課題を内容の近さでまとめたグループから作る方式を試せるようになりました（試行中の機能で、サーバーの設定で有効にしたときだけ使われます）。この方式で作った論点には、もとになった課題が記録されます。AI パイプラインの設定には、この方式で使う「重要論点生成（クラスタごと）」が加わりました。",

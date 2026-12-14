@@ -44,7 +44,6 @@ vi.mock("../models/Theme.js", () => ({
     findById: vi.fn(),
     findByIdAndUpdate: vi.fn(),
   },
-  ALLOWED_EMBEDDING_MODELS: ["openai/text-embedding-3-small"],
 }));
 
 vi.mock("../models/SharpQuestion.js", () => ({

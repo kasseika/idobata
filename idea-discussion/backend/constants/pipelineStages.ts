@@ -306,6 +306,14 @@ JSON形式で返してください:
 /** 埋め込みベクトル生成に使用するデフォルトモデル（OpenRouter形式） */
 export const DEFAULT_EMBEDDING_MODEL = "openai/text-embedding-3-small";
 
+/** テーマの埋め込みモデルとして選べるモデルの一覧（OpenRouter形式） */
+export const ALLOWED_EMBEDDING_MODELS = [
+  DEFAULT_EMBEDDING_MODEL,
+  "openai/text-embedding-3-large",
+  "google/gemini-embedding-001",
+  "qwen/qwen3-embedding-8b",
+] as const;
+
 /** 配列インデックスから order を自動付与したパイプラインステージ定義 */
 export const PIPELINE_STAGES: IPipelineStage[] = _STAGES.map(
   (stage, index) => ({

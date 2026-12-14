@@ -397,6 +397,62 @@ const createMockThemeDoc = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+describe("updateTheme コントローラー - 埋め込みモデル（issue #291）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test.each(["draft", "active", "closed"] as const)(
+    "status=%s のテーマでも、埋め込みモデルを保存すること",
+    async (status) => {
+      // 前提: 埋め込みモデルは管理者向けの検索・クラスタ表示と重要論点の生成にだけ効くため、
+      //       意見募集中・終了後にも変えられる
+      const mockTheme = createMockThemeDoc({ status });
+      (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockTheme);
+      (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(
+        mockTheme
+      );
+
+      const { req, res } = createUpdateMockReqRes({
+        embeddingModel: "openai/text-embedding-3-large",
+      });
+      await updateTheme(req as unknown as Request, res as unknown as Response);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const updateObject = (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>)
+        .mock.calls[0][1];
+      expect(updateObject).toMatchObject({
+        embeddingModel: "openai/text-embedding-3-large",
+      });
+    }
+  );
+
+  test("送られていなければ、埋め込みモデルの設定を変えないこと", async () => {
+    const mockTheme = createMockThemeDoc({ status: "draft" });
+    (Theme.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockTheme);
+    (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>).mockResolvedValue(
+      mockTheme
+    );
+
+    const { req, res } = createUpdateMockReqRes({ title: "タイトル更新" });
+    await updateTheme(req as unknown as Request, res as unknown as Response);
+
+    const updateObject = (Theme.findByIdAndUpdate as ReturnType<typeof vi.fn>)
+      .mock.calls[0][1];
+    expect(updateObject).not.toHaveProperty("embeddingModel");
+  });
+
+  test("許可されていないモデルなら 400 を返し、保存しないこと", async () => {
+    const { req, res } = createUpdateMockReqRes({
+      embeddingModel: "openai/unknown-embedding",
+    });
+    await updateTheme(req as unknown as Request, res as unknown as Response);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(Theme.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
 describe("updateTheme コントローラー - 取り下げた論点の表示（issue #272）", () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -231,6 +231,7 @@ export const createTheme = async (req: Request, res: Response) => {
     tags,
     pipelineConfig,
     minContributors = null,
+    embeddingModel,
   } = parsedInput.value;
 
   if (!title) {
@@ -246,6 +247,7 @@ export const createTheme = async (req: Request, res: Response) => {
       tags: tags || [],
       pipelineConfig: pipelineConfig || {},
       minContributors,
+      embeddingModel,
     });
 
     const savedTheme = await theme.save();
@@ -287,6 +289,7 @@ export const updateTheme = async (req: Request, res: Response) => {
     pipelineConfig,
     minContributors,
     showWithdrawnQuestions,
+    embeddingModel,
   } = parsedInput.value;
 
   try {
@@ -328,6 +331,11 @@ export const updateTheme = async (req: Request, res: Response) => {
     // 取り下げの記録は設定に関係なく残るため、表示を切り替えても失われるものはない
     if (showWithdrawnQuestions !== undefined) {
       updateFields.showWithdrawnQuestions = showWithdrawnQuestions;
+    }
+    // 埋め込みモデル（issue #291）も、意見募集中・終了後に変えられる。
+    // 効くのは管理者向けの検索・クラスタ表示と重要論点の生成だけで、参加者の画面や投稿には影響しないため
+    if (embeddingModel !== undefined) {
+      updateFields.embeddingModel = embeddingModel;
     }
 
     // ロック中（draft 以外）は pipelineConfig/customPrompt/minContributors を更新対象から除外する

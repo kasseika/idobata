@@ -6,13 +6,16 @@
  */
 
 import type { Request, Response } from "express";
-import { DEFAULT_EMBEDDING_MODEL } from "../constants/pipelineStages.js";
+import {
+  ALLOWED_EMBEDDING_MODELS,
+  DEFAULT_EMBEDDING_MODEL,
+} from "../constants/pipelineStages.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import Problem from "../models/Problem.js";
 import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
-import Theme, { ALLOWED_EMBEDDING_MODELS } from "../models/Theme.js";
+import Theme from "../models/Theme.js";
 import {
   clusterVectors,
   generateEmbeddings,
