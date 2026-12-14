@@ -710,16 +710,16 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
                       {isDraftQuestion(question) ? (
-                        <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium">
+                        <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium whitespace-nowrap">
                           下書き
                         </span>
                       ) : isWithdrawnQuestion(question) ? (
                         <div className="flex flex-col items-start gap-1 whitespace-normal">
-                          <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium">
+                          <span className="px-3 py-1 bg-muted text-muted-foreground rounded-full text-sm font-medium whitespace-nowrap">
                             取り下げ済み
                           </span>
                           {question.withdrawal && (
-                            <p className="text-xs text-muted-foreground max-w-xs">
+                            <p className="text-xs text-muted-foreground min-w-[12rem] max-w-xs">
                               {formatWithdrawalDate(
                                 question.withdrawal.withdrawnAt
                               )}
@@ -728,7 +728,8 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({ themeId }) => {
                           )}
                         </div>
                       ) : (
-                        <span className="px-3 py-1 bg-success/20 text-success-foreground rounded-full text-sm font-medium">
+                        // 白に近い success-foreground では薄い緑の背景の上で読めないため、濃い緑の文字にする
+                        <span className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-medium whitespace-nowrap">
                           公開中
                         </span>
                       )}
