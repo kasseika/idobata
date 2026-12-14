@@ -13,7 +13,7 @@ import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import Problem from "../models/Problem.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
-import { regenerateQuestions } from "../services/questionRegenerationService.js";
+import { regenerateQuestions } from "../services/questionSetService.js";
 import { generateSharpQuestions } from "../workers/questionGenerator.js";
 
 // Controller to trigger the sharp question generation process
@@ -134,7 +134,7 @@ const triggerQuestionGenerationByTheme = async (
       case "inProgress":
         return res.status(409).json({
           message:
-            "このテーマの重要論点を生成中です。生成が終わってからやり直してください。",
+            "このテーマの重要論点の作り直し・公開・破棄のいずれかが進行中です。終わってからやり直してください。",
         });
       case "themeNotFound":
         return res.status(404).json({ message: "Theme not found" });

@@ -1,10 +1,8 @@
 /**
- * 下書きの重要論点の公開・削除サービス（issue #272）
+ * 下書きの重要論点の削除（issue #272・#293）
  *
- * 目的: 生成した重要論点を、管理者が確認してから公開できるようにする。公開前の論点は自由に整えられ、
- *       公開後の論点は参加者が見た・会話した可能性があるため削除させない。
- * 公開: 下書き（status: draft）の論点を公開中（published）にする。
- * 削除: 下書きの論点だけを、ひもづくデータとともに物理削除する。
+ * 目的: 論点のセットを作り直す・破棄するときに、下書きの論点を、ひもづくデータとともに物理削除する。
+ *       呼び出し元は questionSetService.ts（作り直し・下書きのセットの破棄）だけで、1件ずつ削除する API は無い。
  *   削除対象: 論点にひもづくリンク（QuestionLink）・レポート例（ReportExample）・討論分析（DebateAnalysis）・
  *             ダイジェスト（DigestDraft）・政策ドラフト（PolicyDraft）・ビジュアルレポート（QuestionVisualReport）、
  *             論点への「気になる」（Like）、論点本体（SharpQuestion）。
@@ -12,11 +10,10 @@
  *   削除しないもの: 論点にひもづくチャットスレッド（下書きは参加者に見せないため、通常は存在しない。
  *                   存在しても参加者の会話であり、抽出した課題・解決策の出どころのため残す）、
  *                   python-service（ChromaDB）の埋め込みベクトル（本文を含まず、削除APIがないため）。
- * 注意: 状態を持たない既存の論点は公開中として扱う（constants/questionStatuses.ts）。
+ * 注意: 公開中・取り下げた論点は、参加者が見た・会話した可能性があるため削除しない。
  *       削除では、まず論点に削除を始めた印（deletionStartedAt）を付けてから関連データを消し、論点本体は最後に消す。
- *       印の付いた論点は公開できないため、削除の途中で公開されて、公開した論点のデータが消えることはない。
- *       途中で失敗した場合は印の付いた論点が残るため、管理者が削除を再実行すれば残りを削除しきれる
- *       （テーマ削除 themeDeletionService.ts と同じ方針）。
+ *       印の付いた論点はまとめての公開の対象から外れる。途中で失敗した場合は印の付いた論点が残るため、
+ *       もう一度削除すれば残りを削除しきれる（テーマ削除 themeDeletionService.ts と同じ方針）。
  */
 
 import DebateAnalysis from "../models/DebateAnalysis.js";
@@ -29,85 +26,27 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 
 /**
- * 下書きの論点への操作の結果
- * - done: 公開した・削除した
- * - notFound: URL のテーマに属する論点が見つからない
- * - notDraft: 公開済みの論点のため、操作できない
- * - beingDeleted: 削除の途中の論点のため、公開できない
- */
-export type DraftQuestionOperationResult =
-  | "done"
-  | "notFound"
-  | "notDraft"
-  | "beingDeleted";
-
-/**
- * 条件付きの更新が論点に当たらなかった理由を調べる
- *
- * @returns 論点が無ければ notFound、下書き（削除の途中）なら beingDeleted、それ以外（公開中・取り下げ）は notDraft
- */
-const explainUnmatchedDraft = async (
-  themeId: string,
-  questionId: string
-): Promise<Exclude<DraftQuestionOperationResult, "done">> => {
-  // 別のテーマの論点を、URL のテーマ経由で操作できないようにする
-  const question = await SharpQuestion.findOne({ _id: questionId, themeId })
-    .select("status")
-    .lean();
-  if (!question) {
-    return "notFound";
-  }
-  // 下書きのまま当たらなかったのは、削除の途中の印があるため。それ以外（公開中・取り下げ）は下書きではない
-  return question.status === "draft" ? "beingDeleted" : "notDraft";
-};
-
-/**
- * テーマに属する下書きの論点を公開する
- *
- * 注意: 削除の途中の論点（deletionStartedAt がある）は公開しない。確認と更新を1回の条件付き更新で行い、
- *       削除と同時に成り立たないようにする。
- * @param themeId 論点が属するテーマのID（呼び出し側で ObjectId 形式であることを検証済みであること）
- * @param questionId 公開する論点のID（同上）
- * @returns 操作の結果
- */
-export const publishDraftQuestion = async (
-  themeId: string,
-  questionId: string
-): Promise<DraftQuestionOperationResult> => {
-  const { matchedCount } = await SharpQuestion.updateOne(
-    {
-      _id: questionId,
-      themeId,
-      status: "draft",
-      deletionStartedAt: { $exists: false },
-    },
-    { $set: { status: "published" } }
-  );
-  return matchedCount > 0 ? "done" : explainUnmatchedDraft(themeId, questionId);
-};
-
-/**
  * テーマに属する下書きの論点を、ひもづくデータとともに削除する
  *
- * 手順: 1. 下書きの論点に削除を始めた印を付ける（これ以降は公開できない。公開済みなら印を付けられず中止する）
+ * 手順: 1. 下書きの論点に削除を始めた印を付ける（下書きでなければ印を付けられず、何も消さない）
  *       2. ひもづくデータを削除する
  *       3. 論点本体を削除する
- * @param themeId 論点が属するテーマのID（呼び出し側で ObjectId 形式であることを検証済みであること）
- * @param questionId 削除する論点のID（同上）
- * @returns 操作の結果
+ * @param themeId 論点が属するテーマのID
+ * @param questionId 削除する論点のID
+ * @returns 削除したら true。下書きでない（その間に公開された等）・見つからない場合は false
  * @throws いずれかの削除に失敗した場合は、その例外をそのまま送出する（印の付いた論点本体は残る）
  */
 export const deleteDraftQuestionWithRelatedData = async (
   themeId: string,
   questionId: string
-): Promise<DraftQuestionOperationResult> => {
+): Promise<boolean> => {
   // 印がすでにあっても付け直す（途中で失敗した削除の再実行）
   const { matchedCount } = await SharpQuestion.updateOne(
     { _id: questionId, themeId, status: "draft" },
     { $set: { deletionStartedAt: new Date() } }
   );
   if (matchedCount === 0) {
-    return explainUnmatchedDraft(themeId, questionId);
+    return false;
   }
 
   const byQuestion = { questionId };
@@ -122,5 +61,5 @@ export const deleteDraftQuestionWithRelatedData = async (
   ]);
 
   await SharpQuestion.deleteOne({ _id: questionId, themeId });
-  return "done";
+  return true;
 };

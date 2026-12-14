@@ -1,7 +1,7 @@
 /**
  * 質問コントローラー
  *
- * 目的: 重要論点の詳細取得・下書きの公開と削除（issue #272）および各種レポート生成トリガーAPIを提供する。
+ * 目的: 重要論点の詳細取得・論点のセットのまとめての公開と破棄（issue #293）および各種レポート生成トリガーAPIを提供する。
  * 注意: 最小寄与人数 k が有効なテーマでは、k 人未満しか寄与していない重要論点を返さず、
  *       個々の課題文・解決策文も返さない（issue #146）。
  *       関連する課題・解決策には、リクエストした参加者（クエリの userId）自身の意見かどうかを isMine で付ける（issue #177）。
@@ -32,15 +32,10 @@ import {
 } from "../services/minContributorsService.js";
 import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
 import {
-  type DraftQuestionOperationResult,
-  deleteDraftQuestionWithRelatedData,
-} from "../services/questionDraftService.js";
-import {
-  type WithdrawalOnPublish,
-  publishDraftQuestionWithWithdrawals,
-} from "../services/questionPublicationService.js";
+  discardDraftSet,
+  publishDraftSet,
+} from "../services/questionSetService.js";
 import { getVisualReport as getQuestionVisualReport } from "../services/questionVisualReportGenerator.js";
-import { withdrawPublishedQuestion } from "../services/questionWithdrawalService.js";
 import { generateDebateAnalysisTask } from "../workers/debateAnalysisGenerator.js";
 import { generateDigestDraft } from "../workers/digestGenerator.js";
 import { generatePolicyDraft } from "../workers/policyGenerator.js";
@@ -576,245 +571,48 @@ export const getQuestionLikeCounts = async (req: Request, res: Response) => {
 };
 
 /**
- * 下書きの論点への操作の結果を、HTTP の応答に変える（issue #272）
- *
- * @param action - ログと応答の文言に使う操作名（publish / delete）
- */
-const respondToDraftOperation = (
-  res: Response,
-  result: DraftQuestionOperationResult,
-  action: "publish" | "delete"
-) => {
-  switch (result) {
-    case "done":
-      return res.status(200).json({
-        message:
-          action === "publish"
-            ? "Question published successfully"
-            : "Question deleted successfully",
-      });
-    case "notFound":
-      return res.status(404).json({ message: "Question not found" });
-    case "notDraft":
-      // 公開済みの論点は参加者が見た・会話した可能性があるため、公開し直しも削除もさせない
-      return res.status(409).json({
-        message:
-          action === "publish"
-            ? "この重要論点はすでに公開されています。"
-            : "公開済みの重要論点は削除できません。",
-      });
-    case "beingDeleted":
-      // 一部のデータを消した論点を参加者に見せないため、削除の途中の論点は公開させない
-      return res.status(409).json({
-        message: "この重要論点は削除の途中です。削除をやり直してください。",
-      });
-    default: {
-      const exhaustive: never = result;
-      return exhaustive;
-    }
-  }
-};
-
-/**
- * 下書きの論点を操作する管理者用 API のハンドラーを作る（issue #272）
- *
- * 注意: テーマ ID・論点 ID の形式を検証してから操作する。URL のテーマに属さない論点は 404 を返す。
- */
-const handleDraftOperation =
-  (
-    action: "publish" | "delete",
-    operate: (
-      themeId: string,
-      questionId: string
-    ) => Promise<DraftQuestionOperationResult>
-  ) =>
-  async (req: Request, res: Response) => {
-    const { themeId, questionId } = req.params;
-
-    if (!mongoose.Types.ObjectId.isValid(themeId)) {
-      return res.status(400).json({ message: "Invalid theme ID format" });
-    }
-    if (!mongoose.Types.ObjectId.isValid(questionId)) {
-      return res.status(400).json({ message: "Invalid question ID format" });
-    }
-
-    try {
-      return respondToDraftOperation(
-        res,
-        await operate(themeId, questionId),
-        action
-      );
-    } catch (error) {
-      console.error(
-        "Error during %s of question %s of theme %s:",
-        action,
-        questionId,
-        themeId,
-        error
-      );
-      return res.status(500).json({
-        message: `Error during ${action} of question`,
-        error: (error as Error).message,
-      });
-    }
-  };
-
-/**
  * 取り下げの理由を、前後の空白を除いて検証する
  *
- * @returns 1〜MAX_WITHDRAWAL_REASON_LENGTH 文字なら理由、そうでなければ null
+ * @returns 指定が無ければ null、1〜MAX_WITHDRAWAL_REASON_LENGTH 文字の文字列なら理由、それ以外は undefined
  */
-const parseWithdrawalReason = (rawReason: unknown): string | null => {
+const parseWithdrawalReason = (
+  rawReason: unknown
+): string | null | undefined => {
+  if (rawReason === undefined || rawReason === null) {
+    return null;
+  }
   const reason = typeof rawReason === "string" ? rawReason.trim() : "";
   return reason.length === 0 || reason.length > MAX_WITHDRAWAL_REASON_LENGTH
-    ? null
+    ? undefined
     : reason;
 };
 
-/** 取り下げの理由が不正なときの応答の文言 */
-const INVALID_WITHDRAWAL_REASON_MESSAGE = `取り下げの理由を1〜${MAX_WITHDRAWAL_REASON_LENGTH}文字で入力してください。`;
+/** 取り下げの理由が不正・不足しているときの応答の文言 */
+const INVALID_WITHDRAWAL_REASON_MESSAGE = `公開中の論点を取り下げる理由を1〜${MAX_WITHDRAWAL_REASON_LENGTH}文字で入力してください。`;
+
+/** 作り直し・公開・破棄のいずれかが進行中のときの応答の文言 */
+const QUESTION_SET_IN_PROGRESS_MESSAGE =
+  "このテーマの重要論点の作り直し・公開・破棄のいずれかが進行中です。終わってからやり直してください。";
 
 /**
- * 公開と同時に取り下げる論点の ID の一覧を検証する（issue #293）
+ * POST /api/themes/:themeId/questions/drafts/publish - 下書きのセットをまとめて公開する（管理者用、issue #293）
  *
- * @returns 指定が無ければ空の配列、重複のない ObjectId 形式の文字列の配列なら その配列、それ以外は null
+ * 目的: 作り直した論点のセットで、公開中の論点のセットをまとめて置き換える。
+ *       管理者が都合のよい論点だけを選んで公開・取り下げられないよう、論点を選ぶ入力は受け取らない。
+ * 入力: ボディの withdrawalReason（公開中の論点があるときは必須。前後の空白を除いて1〜MAX_WITHDRAWAL_REASON_LENGTH 文字）
+ * 応答: 200 公開した（publishedCount: 公開した数、withdrawnCount: 取り下げた数）/
+ *       400 入力が不正、または公開中の論点があるのに理由が無い / 404 テーマが無い /
+ *       409 下書きが無い、または作り直し・公開・破棄のいずれかが進行中
+ * 注意: 公開中のセットを取り下げてから下書きのセットを公開する（questionSetService.ts）。元に戻せない。
  */
-const parseWithdrawQuestionIds = (rawIds: unknown): string[] | null => {
-  if (rawIds === undefined) {
-    return [];
-  }
-  if (!Array.isArray(rawIds)) {
-    return null;
-  }
-  const ids = rawIds.filter(
-    (id): id is string =>
-      typeof id === "string" && mongoose.Types.ObjectId.isValid(id)
-  );
-  return ids.length === rawIds.length && new Set(ids).size === ids.length
-    ? ids
-    : null;
-};
-
-/**
- * POST /api/themes/:themeId/questions/:questionId/publish - 下書きの重要論点を公開する（管理者用、issue #272）
- *
- * 目的: 生成した論点を管理者が確認してから、参加者に見せられるようにする。
- *       論点を作り直したときは、古い公開中の論点を同じ操作でまとめて取り下げられる（issue #293）。
- * 入力: ボディの withdrawQuestionIds（任意。取り下げる公開中の論点の ID の配列）と
- *       withdrawalReason（withdrawQuestionIds が1件以上なら必須。前後の空白を除いて1〜MAX_WITHDRAWAL_REASON_LENGTH 文字）
- * 応答: 200 公開した（failedWithdrawalQuestionIds に取り下げに失敗した論点）/
- *       400 入力が不正、または取り下げる論点に URL のテーマの公開中の論点でないものがある（何も変えない）/
- *       404 URL のテーマに属する論点がない / 409 公開済み・削除の途中
- * 注意: 公開すると削除できなくなる。公開を先に行い、その後で取り下げる（questionPublicationService.ts）。
- */
-export const publishQuestion = async (req: Request, res: Response) => {
-  const { themeId, questionId } = req.params;
+export const publishDraftQuestions = async (req: Request, res: Response) => {
+  const { themeId } = req.params;
 
   if (!mongoose.Types.ObjectId.isValid(themeId)) {
     return res.status(400).json({ message: "Invalid theme ID format" });
   }
-  if (!mongoose.Types.ObjectId.isValid(questionId)) {
-    return res.status(400).json({ message: "Invalid question ID format" });
-  }
-  const withdrawQuestionIds = parseWithdrawQuestionIds(
-    req.body?.withdrawQuestionIds
-  );
-  if (!withdrawQuestionIds) {
-    return res.status(400).json({
-      message: "取り下げる重要論点の指定が正しくありません。",
-    });
-  }
-
-  let withdrawal: WithdrawalOnPublish | null = null;
-  if (withdrawQuestionIds.length > 0) {
-    const reason = parseWithdrawalReason(req.body?.withdrawalReason);
-    if (!reason) {
-      return res
-        .status(400)
-        .json({ message: INVALID_WITHDRAWAL_REASON_MESSAGE });
-    }
-    // protect・admin を通った後のため、管理者の ID は必ずある
-    const adminId = req.user?.id;
-    if (!adminId) {
-      return res.status(401).json({ message: "Not authorized" });
-    }
-    withdrawal = {
-      questionIds: withdrawQuestionIds,
-      reason,
-      withdrawnBy: new mongoose.Types.ObjectId(String(adminId)),
-    };
-  }
-
-  try {
-    const result = await publishDraftQuestionWithWithdrawals(
-      themeId,
-      questionId,
-      withdrawal
-    );
-    switch (result.kind) {
-      case "invalidWithdrawalTargets":
-        return res.status(400).json({
-          message:
-            "取り下げる重要論点に、このテーマの公開中の論点ではないものが含まれています。一覧を読み直してください。",
-        });
-      case "publishRejected":
-        return respondToDraftOperation(res, result.reason, "publish");
-      case "done":
-        return res.status(200).json({
-          message: "Question published successfully",
-          failedWithdrawalQuestionIds: result.failedWithdrawalQuestionIds,
-        });
-      default: {
-        const exhaustive: never = result;
-        return exhaustive;
-      }
-    }
-  } catch (error) {
-    console.error(
-      "Error during publish of question %s of theme %s:",
-      questionId,
-      themeId,
-      error
-    );
-    return res.status(500).json({
-      message: "Error during publish of question",
-      error: (error as Error).message,
-    });
-  }
-};
-
-/**
- * DELETE /api/themes/:themeId/questions/:questionId - 下書きの重要論点を削除する（管理者用、issue #272）
- *
- * 目的: 公開前の論点を、管理者が自由に整理できるようにする。
- * 内容: 論点と、論点にひもづくレポート類・「気になる」を物理削除する（deleteDraftQuestionWithRelatedData）。
- * 注意: 公開済みの論点（状態を持たない既存の論点を含む）は、参加者が見た可能性があるため 409 を返す。
- *       元に戻せない。確認ダイアログは管理画面で表示する。
- */
-export const deleteQuestion = handleDraftOperation(
-  "delete",
-  deleteDraftQuestionWithRelatedData
-);
-
-/**
- * POST /api/themes/:themeId/questions/:questionId/withdraw - 公開中の重要論点を取り下げる（管理者用、issue #272）
- *
- * 目的: 公開後の論点は削除させず、理由を書いて取り下げさせる。取り下げの記録（理由・日時・管理者）を残す。
- * 入力: ボディの reason（必須。前後の空白を除いて1〜MAX_WITHDRAWAL_REASON_LENGTH 文字）
- * 応答: 200 取り下げた / 400 入力が不正 / 404 URL のテーマに属する論点がない /
- *       409 下書き（削除で整理する）またはすでに取り下げ済み
- */
-export const withdrawQuestion = async (req: Request, res: Response) => {
-  const { themeId, questionId } = req.params;
-
-  if (!mongoose.Types.ObjectId.isValid(themeId)) {
-    return res.status(400).json({ message: "Invalid theme ID format" });
-  }
-  if (!mongoose.Types.ObjectId.isValid(questionId)) {
-    return res.status(400).json({ message: "Invalid question ID format" });
-  }
-  const reason = parseWithdrawalReason(req.body?.reason);
-  if (!reason) {
+  const reason = parseWithdrawalReason(req.body?.withdrawalReason);
+  if (reason === undefined) {
     return res.status(400).json({ message: INVALID_WITHDRAWAL_REASON_MESSAGE });
   }
   // protect・admin を通った後のため、管理者の ID は必ずある
@@ -824,28 +622,32 @@ export const withdrawQuestion = async (req: Request, res: Response) => {
   }
 
   try {
-    const result = await withdrawPublishedQuestion(
+    const result = await publishDraftSet(
       themeId,
-      questionId,
       reason,
       new mongoose.Types.ObjectId(String(adminId))
     );
-    switch (result) {
+    switch (result.kind) {
       case "done":
-        return res
-          .status(200)
-          .json({ message: "Question withdrawn successfully" });
-      case "notFound":
-        return res.status(404).json({ message: "Question not found" });
-      case "draft":
-        return res.status(409).json({
-          message:
-            "下書きの重要論点は取り下げられません。不要な下書きは削除してください。",
+        return res.status(200).json({
+          message: "Draft questions published successfully",
+          publishedCount: result.publishedCount,
+          withdrawnCount: result.withdrawnCount,
         });
-      case "alreadyWithdrawn":
+      case "reasonRequired":
+        return res
+          .status(400)
+          .json({ message: INVALID_WITHDRAWAL_REASON_MESSAGE });
+      case "noDrafts":
+        return res.status(409).json({
+          message: "公開する下書きがありません。一覧を読み直してください。",
+        });
+      case "inProgress":
         return res
           .status(409)
-          .json({ message: "この重要論点はすでに取り下げられています。" });
+          .json({ message: QUESTION_SET_IN_PROGRESS_MESSAGE });
+      case "themeNotFound":
+        return res.status(404).json({ message: "Theme not found" });
       default: {
         const exhaustive: never = result;
         return exhaustive;
@@ -853,13 +655,59 @@ export const withdrawQuestion = async (req: Request, res: Response) => {
     }
   } catch (error) {
     console.error(
-      "Error during withdrawal of question %s of theme %s:",
-      questionId,
+      "Error during publication of draft questions of theme %s:",
       themeId,
       error
     );
     return res.status(500).json({
-      message: "Error during withdrawal of question",
+      message: "Error during publication of draft questions",
+      error: (error as Error).message,
+    });
+  }
+};
+
+/**
+ * DELETE /api/themes/:themeId/questions/drafts - 下書きのセットをまとめて破棄する（管理者用、issue #293）
+ *
+ * 目的: 作り直した論点のセットを公開しないと決めたときに、まとめて捨てる。公開中のセットはそのまま残る。
+ * 内容: 下書きと、ひもづくレポート類・「気になる」を物理削除する（参加者の会話は残す。questionDraftService.ts）。
+ * 応答: 200 破棄した（discardedCount: 破棄した数）/ 400 テーマ ID の形式が不正 / 404 テーマが無い /
+ *       409 作り直し・公開・破棄のいずれかが進行中 / 500 削除に失敗した（もう一度実行すれば破棄しきれる）
+ */
+export const discardDraftQuestions = async (req: Request, res: Response) => {
+  const { themeId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(themeId)) {
+    return res.status(400).json({ message: "Invalid theme ID format" });
+  }
+
+  try {
+    const result = await discardDraftSet(themeId);
+    switch (result.kind) {
+      case "done":
+        return res.status(200).json({
+          message: "Draft questions discarded successfully",
+          discardedCount: result.discardedCount,
+        });
+      case "inProgress":
+        return res
+          .status(409)
+          .json({ message: QUESTION_SET_IN_PROGRESS_MESSAGE });
+      case "themeNotFound":
+        return res.status(404).json({ message: "Theme not found" });
+      default: {
+        const exhaustive: never = result;
+        return exhaustive;
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Error during discarding draft questions of theme %s:",
+      themeId,
+      error
+    );
+    return res.status(500).json({
+      message: "Error during discarding draft questions",
       error: (error as Error).message,
     });
   }

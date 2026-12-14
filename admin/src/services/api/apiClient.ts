@@ -8,6 +8,8 @@ import type {
   ClusteringResult,
   CreateUserPayload,
   CreditStatus,
+  DraftQuestionsDiscardResponse,
+  DraftQuestionsPublicationResponse,
   EmergencyUpdatePipelineConfigPayload,
   InitializeAdminResponse,
   LoginCredentials,
@@ -15,10 +17,8 @@ import type {
   OpenRouterUsage,
   OtherOpinions,
   PipelineStageDefault,
-  PublishQuestionResponse,
   Question,
   QuestionRegenerationResponse,
-  QuestionWithdrawalOnPublish,
   SetupStatusResponse,
   SiteConfig,
   SystemConfig,
@@ -340,62 +340,36 @@ export class ApiClient {
   }
 
   /**
-   * 下書きの重要論点を公開する（issue #272）
+   * 下書きのセットをまとめて公開する（issue #293）
    *
-   * 論点を作り直したときは、古い公開中の論点を同じ操作でまとめて取り下げられる（issue #293）。
-   * 注意: 公開すると参加者に表示され、削除できなくなる。公開中の論点を指定すると 409 になる。
-   *       取り下げる論点に、このテーマの公開中の論点でないものが1つでもあれば 400 になり、公開もされない。
-   *       公開した後の取り下げが一部失敗しても公開は戻らず、失敗した論点を failedWithdrawalQuestionIds で返す。
-   * @param withdrawal 公開と同時に取り下げる論点と理由。取り下げないときは省略する
+   * 公開中の論点のセットは、同じ理由でまとめて取り下げられる。論点を1件ずつ選んで公開・取り下げる API は無い。
+   * 注意: 公開中の論点があるときは理由が必須（無ければ 400）。下書きが無いとき・別の操作が進行中のときは 409。
+   *       元に戻せない。
+   * @param withdrawalReason 公開中の論点を取り下げる理由。公開中の論点が無いときは省略する
    */
-  async publishQuestion(
+  async publishDraftQuestions(
     themeId: string,
-    questionId: string,
-    withdrawal?: QuestionWithdrawalOnPublish
-  ): Promise<ApiResult<PublishQuestionResponse>> {
-    return this.request<PublishQuestionResponse>(
-      `/themes/${themeId}/questions/${questionId}/publish`,
-      withdrawal
-        ? {
-            method: "POST",
-            body: JSON.stringify({
-              withdrawQuestionIds: withdrawal.questionIds,
-              withdrawalReason: withdrawal.reason,
-            }),
-          }
-        : { method: "POST" }
+    withdrawalReason?: string
+  ): Promise<ApiResult<DraftQuestionsPublicationResponse>> {
+    return this.request<DraftQuestionsPublicationResponse>(
+      `/themes/${themeId}/questions/drafts/publish`,
+      withdrawalReason === undefined
+        ? { method: "POST" }
+        : { method: "POST", body: JSON.stringify({ withdrawalReason }) }
     );
   }
 
   /**
-   * 公開中の重要論点を、理由を書いて取り下げる（issue #272）
+   * 下書きのセットをまとめて破棄する（issue #293）
    *
-   * 注意: 論点と、ひもづくデータ・取り下げの記録は残る。理由は参加者にも表示される。
-   *       下書き・取り下げ済みの論点を指定すると 409 になる。
+   * 注意: 下書きと、ひもづくレポート類・「気になる」が削除され、元に戻せない。公開中の論点は残る。
+   *       別の操作が進行中のときは 409。
    */
-  async withdrawQuestion(
-    themeId: string,
-    questionId: string,
-    reason: string
-  ): Promise<ApiResult<{ message: string }>> {
-    return this.request<{ message: string }>(
-      `/themes/${themeId}/questions/${questionId}/withdraw`,
-      { method: "POST", body: JSON.stringify({ reason }) }
-    );
-  }
-
-  /**
-   * 下書きの重要論点を削除する（issue #272）
-   *
-   * 注意: 論点にひもづくレポート類・「気になる」も削除され、元に戻せない。
-   *       公開中の論点は削除できず、409 になる。
-   */
-  async deleteQuestion(
-    themeId: string,
-    questionId: string
-  ): Promise<ApiResult<{ message: string }>> {
-    return this.request<{ message: string }>(
-      `/themes/${themeId}/questions/${questionId}`,
+  async discardDraftQuestions(
+    themeId: string
+  ): Promise<ApiResult<DraftQuestionsDiscardResponse>> {
+    return this.request<DraftQuestionsDiscardResponse>(
+      `/themes/${themeId}/questions/drafts`,
       { method: "DELETE" }
     );
   }

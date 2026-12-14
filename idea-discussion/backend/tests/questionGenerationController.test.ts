@@ -12,12 +12,12 @@ import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("../services/questionRegenerationService.js", () => ({
+vi.mock("../services/questionSetService.js", () => ({
   regenerateQuestions: vi.fn(),
 }));
 
 import { triggerQuestionGenerationByTheme } from "../controllers/adminController.js";
-import { regenerateQuestions } from "../services/questionRegenerationService.js";
+import { regenerateQuestions } from "../services/questionSetService.js";
 
 const THEME_ID = "650000000000000000000001";
 

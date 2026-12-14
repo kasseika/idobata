@@ -54,8 +54,8 @@ export interface ITheme extends BaseDocument {
   showTransparency: boolean | null;
   /** 取り下げた重要論点を、参加者に読むだけの形で見せるか（issue #272）。既定は true */
   showWithdrawnQuestions: boolean;
-  /** 重要論点の生成中の印（生成を始めた時刻）。null は生成中でない（issue #293） */
-  questionGenerationStartedAt?: Date | null;
+  /** 重要論点のセットの操作中の印（操作を始めた時刻）。null は操作中でない（issue #293） */
+  questionSetLockedAt?: Date | null;
   /** クラスタリング結果 Map<stageId, Object> */
   clusteringResults: Map<string, object>;
   /** 最小寄与人数 k。null は無効。k 人以上が寄与した重要論点だけを表示する（draft のときだけ変更可） */

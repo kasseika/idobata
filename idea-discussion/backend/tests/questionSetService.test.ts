@@ -1,11 +1,11 @@
 /**
- * 重要論点の作り直し（issue #293）のテスト
+ * 重要論点の作り直し（questionSetService の regenerateQuestions、issue #293）のテスト
  *
  * 目的: 再生成で論点が積み上がらないよう、生成した論点で古い下書きを置き換えることを検証する。
  *       - 生成に成功したら、今回保存した論点以外の下書きを削除する。公開中・取り下げた論点には触れない
  *       - 生成に失敗したら、古い下書きを残す
- *       - 同じテーマで生成が進行中なら、2つ目の生成を断る。期限を過ぎた生成中の印は無いものとして扱う
- *       - 成功しても失敗しても、生成中の印を外す。印を外すのに失敗しても、生成の結果・元のエラーは変えない
+ *       - 同じテーマで論点のセットの操作が進行中なら、作り直しを断る。期限を過ぎた操作中の印は無いものとして扱う
+ *       - 成功しても失敗しても、操作中の印を外す。印を外すのに失敗しても、生成の結果・元のエラーは変えない
  *       - 削除するのは、この生成を始める前からあった下書きだけにする（期限切れの印で後から始まった生成の下書きを消さない）
  * 前提: テーマと重要論点のモデルは、メモリ上のデータを条件で検索・更新する簡易版に置き換える。
  *       論点の生成（LLM を使う）と、下書きの削除（ひもづくデータの削除）はモックする。
@@ -24,7 +24,7 @@ const fixtures = vi.hoisted(() => ({
   newDraftId: "650000000000000000000021",
 }));
 
-type StoredTheme = { _id: string; questionGenerationStartedAt?: Date | null };
+type StoredTheme = { _id: string; questionSetLockedAt?: Date | null };
 type StoredQuestion = {
   _id: string;
   themeId: string;
@@ -132,7 +132,7 @@ vi.mock("../services/questionDraftService.js", () => ({
         (question) =>
           !(question._id === questionId && question.themeId === themeId)
       );
-      return "done";
+      return true;
     }
   ),
 }));
@@ -140,9 +140,9 @@ vi.mock("../services/questionDraftService.js", () => ({
 import Theme from "../models/Theme.js";
 import { deleteDraftQuestionWithRelatedData } from "../services/questionDraftService.js";
 import {
-  QUESTION_GENERATION_LOCK_TTL_MS,
+  QUESTION_SET_LOCK_TTL_MS,
   regenerateQuestions,
-} from "../services/questionRegenerationService.js";
+} from "../services/questionSetService.js";
 import { generateSharpQuestions } from "../workers/questionGenerator.js";
 
 /** メモリ上に残っている論点の ID の一覧 */
@@ -153,7 +153,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // 前提: テーマには、古い下書き2件・公開中・状態を持たない既存の論点・取り下げた論点が1件ずつある。
   //       別のテーマにも下書きが1件ある。生成は進行中ではない
-  store.theme = { _id: fixtures.themeId, questionGenerationStartedAt: null };
+  store.theme = { _id: fixtures.themeId, questionSetLockedAt: null };
   // 既存の論点は、いずれもこの生成より前（2026年12月1日）に作られた
   const createdAt = new Date("2026-12-01T10:00:00+09:00");
   store.questions = [
@@ -244,9 +244,7 @@ describe("regenerateQuestions（作り直し）", () => {
 
   test("削除しようとした下書きが、その間に公開されていたら、数えずに残す", async () => {
     // 前提: 古い下書きの1件は、削除の直前に別の管理者が公開した
-    vi.mocked(deleteDraftQuestionWithRelatedData).mockResolvedValueOnce(
-      "notDraft"
-    );
+    vi.mocked(deleteDraftQuestionWithRelatedData).mockResolvedValueOnce(false);
 
     const result = await regenerateQuestions(fixtures.themeId);
 
@@ -257,7 +255,7 @@ describe("regenerateQuestions（作り直し）", () => {
     });
   });
 
-  test("生成に失敗したら、古い下書きを残して例外を投げ、生成中の印を外す", async () => {
+  test("生成に失敗したら、古い下書きを残して例外を投げ、操作中の印を外す", async () => {
     vi.mocked(generateSharpQuestions).mockRejectedValueOnce(
       new Error("重要論点を1件も保存できませんでした")
     );
@@ -267,10 +265,10 @@ describe("regenerateQuestions（作り直し）", () => {
     );
     expect(remainingQuestionIds()).toContain(fixtures.oldDraftId);
     expect(remainingQuestionIds()).toContain(fixtures.anotherOldDraftId);
-    expect(store.theme?.questionGenerationStartedAt).toBeNull();
+    expect(store.theme?.questionSetLockedAt).toBeNull();
   });
 
-  test("古い下書きの削除に失敗したら、例外を投げ、生成中の印を外す", async () => {
+  test("古い下書きの削除に失敗したら、例外を投げ、操作中の印を外す", async () => {
     vi.mocked(deleteDraftQuestionWithRelatedData).mockRejectedValueOnce(
       new Error("DB への接続が切れました")
     );
@@ -278,7 +276,7 @@ describe("regenerateQuestions（作り直し）", () => {
     await expect(regenerateQuestions(fixtures.themeId)).rejects.toThrow(
       "DB への接続が切れました"
     );
-    expect(store.theme?.questionGenerationStartedAt).toBeNull();
+    expect(store.theme?.questionSetLockedAt).toBeNull();
   });
 
   test("この生成を始めた後に、ほかの生成が保存した下書きは削除しない", async () => {
@@ -334,16 +332,16 @@ describe("regenerateQuestions（作り直し）", () => {
     );
   });
 
-  test("成功した後も、生成中の印を外す", async () => {
+  test("成功した後も、操作中の印を外す", async () => {
     await regenerateQuestions(fixtures.themeId);
 
-    expect(store.theme?.questionGenerationStartedAt).toBeNull();
+    expect(store.theme?.questionSetLockedAt).toBeNull();
   });
 
-  test("生成中の印を付けてから生成する（生成の間は印がある）", async () => {
+  test("操作中の印を付けてから生成する（生成の間は印がある）", async () => {
     let startedAtDuringGeneration: Date | null | undefined;
     vi.mocked(generateSharpQuestions).mockImplementationOnce(async () => {
-      startedAtDuringGeneration = store.theme?.questionGenerationStartedAt;
+      startedAtDuringGeneration = store.theme?.questionSetLockedAt;
       return [fixtures.newDraftId];
     });
 
@@ -354,28 +352,28 @@ describe("regenerateQuestions（作り直し）", () => {
 });
 
 describe("regenerateQuestions（同時実行）", () => {
-  test("期限内の生成中の印があれば、生成せずに inProgress を返し、印も下書きも変えない", async () => {
+  test("期限内の操作中の印があれば、生成せずに inProgress を返し、印も下書きも変えない", async () => {
     // 前提: 1分前に別の生成が始まっている
     const startedAt = new Date(Date.now() - 60 * 1000);
     store.theme = {
       _id: fixtures.themeId,
-      questionGenerationStartedAt: startedAt,
+      questionSetLockedAt: startedAt,
     };
 
     const result = await regenerateQuestions(fixtures.themeId);
 
     expect(result).toEqual({ kind: "inProgress" });
     expect(generateSharpQuestions).not.toHaveBeenCalled();
-    expect(store.theme.questionGenerationStartedAt).toBe(startedAt);
+    expect(store.theme.questionSetLockedAt).toBe(startedAt);
     expect(remainingQuestionIds()).toContain(fixtures.oldDraftId);
   });
 
-  test("期限を過ぎた生成中の印は無いものとして扱い、生成する", async () => {
+  test("期限を過ぎた操作中の印は無いものとして扱い、生成する", async () => {
     // 前提: 期限より1分前に始まった生成の印が、サーバーの停止などで残っている
     store.theme = {
       _id: fixtures.themeId,
-      questionGenerationStartedAt: new Date(
-        Date.now() - QUESTION_GENERATION_LOCK_TTL_MS - 60 * 1000
+      questionSetLockedAt: new Date(
+        Date.now() - QUESTION_SET_LOCK_TTL_MS - 60 * 1000
       ),
     };
 
