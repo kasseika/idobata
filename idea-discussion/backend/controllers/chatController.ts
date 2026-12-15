@@ -21,6 +21,7 @@ import { v4 as uuidv4 } from "uuid";
 import {
   OPINION_REACTION_MESSAGES,
   QUESTION_CHAT_INSTRUCTION,
+  buildThemeScopeInstruction,
 } from "../constants/defaultPrompts.js";
 import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
@@ -178,7 +179,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     // 理由: 渡すと、AI の応答を通じて他の参加者の意見が漏れるため。論点の文は k を満たすものだけ渡す。
     // テーマが見つからない場合も、k を確かめられないため隠す側に倒す。
     const theme = await Theme.findById(themeId)
-      .select("minContributors")
+      .select("minContributors title")
       .lean();
     const hidesOpinions = theme === null || hidesIndividualOpinions(theme);
 
@@ -668,6 +669,16 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     // Add the reference opinions as a system message
     if (referenceOpinions) {
       llmMessages.push({ role: "system", content: referenceOpinions });
+    }
+
+    // 話題をテーマの中に留める指示（「テーマを変える」ボタンの意味を含む。issue #264）は、
+    // テーマ単位で上書きできるプロンプトとは別に、常に加える。上書きしたプロンプトに書かれていないことがあるため。
+    // 参考資料・参考意見で示したテーマと重要論点の中から観点を選ばせるため、それらの後、会話履歴の直前に置く
+    if (theme !== null) {
+      llmMessages.push({
+        role: "system",
+        content: buildThemeScopeInstruction(theme.title),
+      });
     }
 
     // Add actual chat history

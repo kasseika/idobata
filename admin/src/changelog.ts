@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-15",
+    category: "fix",
+    description:
+      "参加者がチャットで「テーマを変える」を押したとき、AI がテーマと関係のない話題を提案することがあったのを直しました。開いているテーマの中で、まだ話していない観点（別の重要論点など）を提案するようになります。参加者がテーマの外の話題を書いた場合も、テーマに沿った話へ戻すよう促します。テーマごとにチャットのプロンプトを変えている場合も同じです。",
+  },
+  {
     date: "2026-12-14",
     category: "feature",
     description:
