@@ -8,8 +8,8 @@
  * 前提: 実際の Express ルーターをマウントし、認証と OpenRouter への問い合わせはモックする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   adminToken: "admin-token",
@@ -58,8 +58,10 @@ const createApp = () => {
   return app;
 };
 
-const getCreditStatus = (authorization?: string) => {
-  const req = request(createApp()).get("/api/system-config/credit-status");
+const getCreditStatus = async (authorization?: string) => {
+  const req = request(await listenOnLoopback(createApp())).get(
+    "/api/system-config/credit-status"
+  );
   return authorization ? req.set("Authorization", authorization) : req;
 };
 
@@ -104,8 +106,8 @@ describe("GET /api/system-config/usage", () => {
     nextResetAt: "2027-01-01T00:00:00.000Z",
   };
 
-  const getUsage = (authorization: string) =>
-    request(createApp())
+  const getUsage = async (authorization: string) =>
+    request(await listenOnLoopback(createApp()))
       .get("/api/system-config/usage")
       .set("Authorization", authorization);
 

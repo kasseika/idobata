@@ -12,8 +12,8 @@
  *       どのテーマも最小寄与人数 k は無効とし、k による非表示の影響を受けないようにする。
  */
 import express from "express";
-import request from "supertest";
 import { describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => {
   const activeThemeId = "65000000000000000000000a";
@@ -221,7 +221,9 @@ describe.each(singleQuestionEndpoints)(
       { label: "公開中（active）", themeId: fixtures.activeThemeId },
       { label: "受付終了（closed）", themeId: fixtures.closedThemeId },
     ])("参加者は、$label のテーマの論点を取得できる", async ({ themeId }) => {
-      const res = await request(app).get(path(themeId, questionIdIn(themeId)));
+      const res = await request(await listenOnLoopback(app)).get(
+        path(themeId, questionIdIn(themeId))
+      );
 
       expect(res.status).toBe(200);
     });
@@ -235,7 +237,7 @@ describe.each(singleQuestionEndpoints)(
     ])(
       "参加者が$label のテーマの論点を取得しようとすると 404 を返す",
       async ({ themeId }) => {
-        const res = await request(app).get(
+        const res = await request(await listenOnLoopback(app)).get(
           path(themeId, questionIdIn(themeId))
         );
 
@@ -245,7 +247,7 @@ describe.each(singleQuestionEndpoints)(
 
     test("準備中のテーマの論点 ID を、公開中のテーマの URL に付けて取得しようとすると 404 を返す", async () => {
       // 前提: URL のテーマは公開中だが、論点は準備中のテーマに属する
-      const res = await request(app).get(
+      const res = await request(await listenOnLoopback(app)).get(
         path(fixtures.activeThemeId, questionIdIn(fixtures.draftThemeId))
       );
 
@@ -254,7 +256,7 @@ describe.each(singleQuestionEndpoints)(
 
     test("別の公開中のテーマの論点 ID を URL に付けて取得しようとすると 404 を返す", async () => {
       // 前提: どちらのテーマも参加者に見せてよいが、論点は URL のテーマに属さない
-      const res = await request(app).get(
+      const res = await request(await listenOnLoopback(app)).get(
         path(fixtures.activeThemeId, questionIdIn(fixtures.closedThemeId))
       );
 
@@ -263,7 +265,7 @@ describe.each(singleQuestionEndpoints)(
 
     test("URL の themeId が大文字の16進数でも、そのテーマの論点として取得できる", async () => {
       // 前提: ObjectId の16進数は大文字・小文字を区別しない。DB からは小文字で返る
-      const res = await request(app).get(
+      const res = await request(await listenOnLoopback(app)).get(
         path(
           fixtures.activeThemeId.toUpperCase(),
           questionIdIn(fixtures.activeThemeId)
@@ -274,7 +276,7 @@ describe.each(singleQuestionEndpoints)(
     });
 
     test("管理者は、準備中のテーマの論点を取得できる", async () => {
-      const res = await request(app)
+      const res = await request(await listenOnLoopback(app))
         .get(path(fixtures.draftThemeId, questionIdIn(fixtures.draftThemeId)))
         .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
@@ -282,7 +284,7 @@ describe.each(singleQuestionEndpoints)(
     });
 
     test("下書きの論点（issue #272）は 404 を返す", async () => {
-      const res = await request(app).get(
+      const res = await request(await listenOnLoopback(app)).get(
         path(fixtures.activeThemeId, fixtures.draftQuestionId)
       );
 
@@ -290,7 +292,7 @@ describe.each(singleQuestionEndpoints)(
     });
 
     test("取り下げた論点（issue #272）は、読むだけのページのために取得できる", async () => {
-      const res = await request(app).get(
+      const res = await request(await listenOnLoopback(app)).get(
         path(fixtures.activeThemeId, fixtures.withdrawnQuestionId)
       );
 
@@ -298,7 +300,7 @@ describe.each(singleQuestionEndpoints)(
     });
 
     test("取り下げた論点を見せない設定のテーマでは、取り下げた論点に 404 を返す", async () => {
-      const res = await request(app).get(
+      const res = await request(await listenOnLoopback(app)).get(
         path(fixtures.hidesWithdrawnThemeId, fixtures.hiddenWithdrawnQuestionId)
       );
 
@@ -306,7 +308,7 @@ describe.each(singleQuestionEndpoints)(
     });
 
     test("無効なトークンを付けた場合は参加者として扱い、準備中のテーマの論点には 404 を返す", async () => {
-      const res = await request(app)
+      const res = await request(await listenOnLoopback(app))
         .get(path(fixtures.draftThemeId, questionIdIn(fixtures.draftThemeId)))
         .set("Authorization", "Bearer forged-token");
 
@@ -319,7 +321,9 @@ describe("GET /api/themes/:themeId/questions（テーマの論点一覧）", () 
   const path = (themeId: string) => `/api/themes/${themeId}/questions`;
 
   test("参加者は、公開中のテーマの論点一覧を取得できる", async () => {
-    const res = await request(app).get(path(fixtures.activeThemeId));
+    const res = await request(await listenOnLoopback(app)).get(
+      path(fixtures.activeThemeId)
+    );
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual([
@@ -335,14 +339,14 @@ describe("GET /api/themes/:themeId/questions（テーマの論点一覧）", () 
   ])(
     "参加者が$label のテーマの論点一覧を取得しようとすると 404 を返す",
     async ({ themeId }) => {
-      const res = await request(app).get(path(themeId));
+      const res = await request(await listenOnLoopback(app)).get(path(themeId));
 
       expect(res.status).toBe(404);
     }
   );
 
   test("管理者は、準備中のテーマの論点一覧を取得できる（管理画面が使う）", async () => {
-    const res = await request(app)
+    const res = await request(await listenOnLoopback(app))
       .get(path(fixtures.draftThemeId))
       .set("Authorization", `Bearer ${fixtures.adminToken}`);
 

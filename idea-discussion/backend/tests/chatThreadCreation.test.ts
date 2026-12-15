@@ -10,8 +10,8 @@
  * 前提: 実際の Express ルーターをマウントし、Mongoose モデルと LLM 呼び出しはモックする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   themeId: "650000000000000000000001",
@@ -141,7 +141,7 @@ describe("取得 API はスレッドを作らない", () => {
     );
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(`${basePath}/thread-by-question`)
       .query({ userId: fixtures.userId, questionId: fixtures.questionId });
 
@@ -155,7 +155,7 @@ describe("取得 API はスレッドを作らない", () => {
   test("テーマ全体のスレッドが無いとき、スレッドを作らず threadId: null と themeId を返す", async () => {
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(`${basePath}/thread`)
       .query({ userId: fixtures.userId });
 
@@ -170,7 +170,7 @@ describe("取得 API はスレッドを作らない", () => {
       createExistingThread() as never
     );
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(`${basePath}/thread`)
       .query({ userId: fixtures.userId });
 
@@ -187,12 +187,14 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
     );
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.userId,
-      message: "面談の時間が短いです",
-      context: "question",
-      questionId: fixtures.questionId,
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.userId,
+        message: "面談の時間が短いです",
+        context: "question",
+        questionId: fixtures.questionId,
+      });
 
     expect(res.status).toBe(200);
     expect(chatThreadMock.constructed).toHaveLength(1);
@@ -206,12 +208,14 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
     );
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.userId,
-      message: "面談の時間が短いです",
-      context: "question",
-      questionId: fixtures.questionId,
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.userId,
+        message: "面談の時間が短いです",
+        context: "question",
+        questionId: fixtures.questionId,
+      });
 
     expect(res.status).toBe(200);
     expect(chatThreadMock.constructed[0].questionId).toBeUndefined();
@@ -220,10 +224,12 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
   test("テーマ全体のチャットなら、questionId なしで作る", async () => {
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
 
-    await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.userId,
-      message: "研修の進め方について",
-    });
+    await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.userId,
+        message: "研修の進め方について",
+      });
 
     expect(chatThreadMock.constructed).toHaveLength(1);
     expect(chatThreadMock.constructed[0].questionId).toBeUndefined();
@@ -236,12 +242,14 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
     );
     vi.mocked(ChatThread.findOne).mockResolvedValue(existing as never);
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.userId,
-      message: "面談の時間が短いです",
-      context: "question",
-      questionId: fixtures.questionId,
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.userId,
+        message: "面談の時間が短いです",
+        context: "question",
+        questionId: fixtures.questionId,
+      });
 
     expect(res.status).toBe(200);
     expect(res.body.threadId).toBe(fixtures.threadId);
@@ -264,10 +272,12 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
       code: 11000,
     });
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.userId,
-      message: "研修の進め方について",
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.userId,
+        message: "研修の進め方について",
+      });
 
     expect(res.status).toBe(200);
     expect(res.body.threadId).toBe(fixtures.threadId);
@@ -280,10 +290,12 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
     chatThreadMock.saveBehavior.error = new Error("接続エラー");
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.userId,
-      message: "研修の進め方について",
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.userId,
+        message: "研修の進め方について",
+      });
 
     expect(res.status).toBe(500);
   });
@@ -293,10 +305,12 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
     vi.mocked(callLLM).mockRejectedValue(new LlmCreditLimitExceededError());
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.userId,
-      message: "研修の進め方について",
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.userId,
+        message: "研修の進め方について",
+      });
 
     // 検証: 画面側が「管理者にお問い合わせください」と案内できるよう、識別できるコードを返す
     expect(res.status).toBe(503);
@@ -304,7 +318,7 @@ describe("送信 API が threadId なしで呼ばれたとき", () => {
   });
 
   test("userId が文字列でない（クエリ演算子を含むオブジェクト）場合は 400 を返し、DB を検索しない", async () => {
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .post(`${basePath}/messages`)
       .send({
         userId: { $ne: null },
@@ -323,7 +337,7 @@ describe("下書きの重要論点（issue #272）", () => {
     );
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(`${basePath}/thread-by-question`)
       .query({ userId: fixtures.userId, questionId: fixtures.questionId });
 
@@ -336,12 +350,14 @@ describe("下書きの重要論点（issue #272）", () => {
     );
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.userId,
-      message: "面談の時間が短いです",
-      context: "question",
-      questionId: fixtures.questionId,
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.userId,
+        message: "面談の時間が短いです",
+        context: "question",
+        questionId: fixtures.questionId,
+      });
 
     expect(res.status).toBe(200);
     expect(chatThreadMock.constructed[0].questionId).toBeUndefined();
@@ -358,12 +374,14 @@ describe("取り下げた重要論点（issue #272）", () => {
     );
     vi.mocked(ChatThread.findOne).mockResolvedValue(null as never);
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId,
-      message: "面談の時間が短いです",
-      context: "question",
-      questionId: fixtures.questionId,
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId,
+        message: "面談の時間が短いです",
+        context: "question",
+        questionId: fixtures.questionId,
+      });
 
     expect(res.status).toBe(409);
     expect(chatThreadMock.constructed).toHaveLength(0);
@@ -382,11 +400,13 @@ describe("取り下げた重要論点（issue #272）", () => {
       questionQuery(fixtures.themeId, "withdrawn") as never
     );
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId,
-      threadId: fixtures.threadId,
-      message: "もう少し話したいです",
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId,
+        threadId: fixtures.threadId,
+        message: "もう少し話したいです",
+      });
 
     expect(res.status).toBe(409);
     expect(thread.save).not.toHaveBeenCalled();
@@ -404,11 +424,13 @@ describe("取り下げた重要論点（issue #272）", () => {
       questionQuery(fixtures.themeId, "published") as never
     );
 
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId,
-      threadId: fixtures.threadId,
-      message: "もう少し話したいです",
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId,
+        threadId: fixtures.threadId,
+        message: "もう少し話したいです",
+      });
 
     expect(res.status).toBe(200);
     expect(callLLM).toHaveBeenCalled();

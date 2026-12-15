@@ -13,8 +13,8 @@
  *       メモリ上の偽物（fakeDb）に置き換える。JWT の検証と管理者ユーザーの取得もモックする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 /** メモリ上の参考資料の行 */
 interface FakeThemeDocument {
@@ -247,8 +247,12 @@ const givenDocument = (
 };
 
 /** UTF-8 の Markdown 資料をアップロードする */
-const uploadMarkdown = (fileName: string, content: string, reason?: string) => {
-  const req = request(createApp())
+const uploadMarkdown = async (
+  fileName: string,
+  content: string,
+  reason?: string
+) => {
+  const req = request(await listenOnLoopback(createApp()))
     .post(documentsPath())
     .set("Authorization", adminAuth);
   if (reason !== undefined) {
@@ -269,7 +273,7 @@ describe("認可", () => {
   test("ログインしていなければ 401 を返し、資料を登録しない", async () => {
     givenTheme("draft");
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .post(documentsPath())
       .attach("file", Buffer.from("社外秘の資料", "utf8"), "メモ.txt");
 
@@ -280,7 +284,7 @@ describe("認可", () => {
   test("admin 以外のロール（editor）には 403 を返す", async () => {
     givenTheme("draft");
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(documentsPath())
       .set("Authorization", `Bearer ${fixtures.editorToken}`);
 
@@ -298,7 +302,7 @@ describe("GET 参考資料の一覧", () => {
       text: "別のテーマの資料です",
     });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(documentsPath())
       .set("Authorization", adminAuth);
 
@@ -315,7 +319,7 @@ describe("GET 参考資料の一覧", () => {
   });
 
   test("テーマが存在しなければ 404 を返す", async () => {
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(documentsPath(fixtures.missingThemeId))
       .set("Authorization", adminAuth);
 
@@ -323,7 +327,7 @@ describe("GET 参考資料の一覧", () => {
   });
 
   test("テーマIDの形式が不正なら 400 を返す", async () => {
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(documentsPath("不正なテーマID"))
       .set("Authorization", adminAuth);
 
@@ -358,7 +362,7 @@ describe("POST 参考資料の添付", () => {
   test("ファイルが添付されていなければ 400 を返す", async () => {
     givenTheme("draft");
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .post(documentsPath())
       .set("Authorization", adminAuth)
       .field("reason", "資料の追加");
@@ -380,7 +384,7 @@ describe("POST 参考資料の添付", () => {
   test("5MB を超えるファイルは 413 を返し、登録しない", async () => {
     givenTheme("draft");
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .post(documentsPath())
       .set("Authorization", adminAuth)
       .attach(
@@ -471,7 +475,7 @@ describe("PUT 参考資料のテキスト編集", () => {
       text: "担当者: 山田太郎\n在宅勤務は週2日まで",
     });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "  担当者: （削除）\r\n在宅勤務は週2日まで  " });
@@ -491,7 +495,7 @@ describe("PUT 参考資料のテキスト編集", () => {
       textRevision: 3,
     });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週3日まで" });
@@ -507,7 +511,7 @@ describe("PUT 参考資料のテキスト編集", () => {
       textRevision: 3,
     });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週2日まで" });
@@ -521,7 +525,7 @@ describe("PUT 参考資料のテキスト編集", () => {
     const doc = givenDocument({ text: "在宅勤務は週2日まで" });
     const longText = "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS);
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: longText });
@@ -534,7 +538,7 @@ describe("PUT 参考資料のテキスト編集", () => {
     givenTheme("draft");
     const doc = givenDocument({ text: "在宅勤務は週2日まで" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "   " });
@@ -548,7 +552,7 @@ describe("PUT 参考資料のテキスト編集", () => {
     givenDocument({ text: "あ".repeat(MAX_THEME_DOCUMENT_TOTAL_CHARS - 10) });
     const doc = givenDocument({ text: "十文字の短い資料です" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "十一文字の短い資料です" });
@@ -564,7 +568,7 @@ describe("PUT 参考資料のテキスト編集", () => {
       text: "別のテーマの資料の本文",
     });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "書き換えたい内容" });
@@ -577,7 +581,7 @@ describe("PUT 参考資料のテキスト編集", () => {
     givenTheme("draft");
     const doc = givenDocument({ _id: "65000000000000000000abcd" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id.toUpperCase()}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週3日まで" });
@@ -596,7 +600,7 @@ describe("PUT 参考資料のテキスト編集", () => {
       }),
     } as never);
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "古い本文をもとに書き換えた本文" });
@@ -609,7 +613,7 @@ describe("PUT 参考資料のテキスト編集", () => {
     givenTheme("active");
     const doc = givenDocument({ text: "在宅勤務は週2日まで" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週3日まで", reason: "規程の改定を反映" });
@@ -631,7 +635,7 @@ describe("PUT 参考資料のテキスト編集", () => {
     givenTheme("active");
     const doc = givenDocument({ text: "在宅勤務は週2日まで" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週3日まで" });
@@ -644,7 +648,7 @@ describe("PUT 参考資料のテキスト編集", () => {
     givenTheme("active");
     const doc = givenDocument({ text: "在宅勤務は週2日まで" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週2日まで", reason: "念のため保存" });
@@ -678,7 +682,7 @@ describe("active のテーマで変更履歴の保存に失敗したとき", () 
     givenTheme("active");
     const doc = givenDocument({ text: "在宅勤務は週2日まで" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週3日まで", reason: "規程の改定を反映" });
@@ -696,7 +700,7 @@ describe("active のテーマで変更履歴の保存に失敗したとき", () 
       text: "古い就業規則の本文",
     });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .delete(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ reason: "古い規程を参照させないため" });
@@ -718,7 +722,7 @@ describe("DELETE 参考資料の削除", () => {
     givenTheme("draft");
     const doc = givenDocument();
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .delete(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth);
 
@@ -731,7 +735,7 @@ describe("DELETE 参考資料の削除", () => {
     givenTheme("active");
     givenDocument();
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .delete(`${documentsPath()}/${fakeDb.documents[0]._id}`)
       .set("Authorization", adminAuth);
 
@@ -743,7 +747,7 @@ describe("DELETE 参考資料の削除", () => {
     givenTheme("active");
     const doc = givenDocument({ text: "古い就業規則の本文" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .delete(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ reason: "古い規程を参照させないため" });
@@ -764,7 +768,7 @@ describe("DELETE 参考資料の削除", () => {
   test("存在しない資料の削除は 404 を返す", async () => {
     givenTheme("draft");
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .delete(`${documentsPath()}/650000000000000000009999`)
       .set("Authorization", adminAuth);
 
@@ -829,7 +833,7 @@ describe("ソースガイド（issue #200）", () => {
       sourceGuideRevision: 3,
     });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週3日まで" });
@@ -855,7 +859,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus,
       });
 
-      await request(createApp())
+      await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}`)
         .set("Authorization", adminAuth)
         .send({ text: "在宅勤務は週3日まで" });
@@ -877,7 +881,7 @@ describe("ソースガイド（issue #200）", () => {
       sourceGuideRevision: 3,
     });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .put(`${documentsPath()}/${doc._id}`)
       .set("Authorization", adminAuth)
       .send({ text: "在宅勤務は週3日まで", reason: "規程の改定を反映" });
@@ -912,7 +916,7 @@ describe("ソースガイド（issue #200）", () => {
     givenTheme("draft");
     givenDocument({ sourceGuide: readyGuide, sourceGuideStatus: "ready" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(documentsPath())
       .set("Authorization", adminAuth);
 
@@ -927,7 +931,7 @@ describe("ソースガイド（issue #200）", () => {
     // 3万字の資料は、全文を1回で読ませる
     givenDocument({ text: "あ".repeat(30_000), sourceGuideStatus: "none" });
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(documentsPath())
       .set("Authorization", adminAuth);
 
@@ -970,7 +974,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "generating",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(generatePath())
         .set("Authorization", adminAuth);
 
@@ -1003,7 +1007,7 @@ describe("ソースガイド（issue #200）", () => {
       givenTheme("draft");
       givenDocument({ sourceGuide: readyGuide, sourceGuideStatus: "ready" });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(generatePath())
         .set("Authorization", adminAuth);
 
@@ -1015,7 +1019,7 @@ describe("ソースガイド（issue #200）", () => {
       givenTheme("closed");
       givenDocument({ sourceGuideStatus: "none" });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(generatePath())
         .set("Authorization", adminAuth);
 
@@ -1031,7 +1035,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "none",
       });
 
-      await request(createApp())
+      await request(await listenOnLoopback(createApp()))
         .post(generatePath())
         .set("Authorization", adminAuth);
 
@@ -1057,7 +1061,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "ready",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send({
@@ -1080,7 +1084,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "failed",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send(editedGuide);
@@ -1096,7 +1100,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "ready",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send({ ...editedGuide, reason: "申請の期限を要約に加えるため" });
@@ -1124,7 +1128,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "ready",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send(editedGuide);
@@ -1143,7 +1147,7 @@ describe("ソースガイド（issue #200）", () => {
         new Error("変更履歴の保存に失敗しました")
       );
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send({ ...editedGuide, reason: "申請の期限を要約に加えるため" });
@@ -1171,7 +1175,7 @@ describe("ソースガイド（issue #200）", () => {
         }),
       } as never);
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send(editedGuide);
@@ -1205,7 +1209,7 @@ describe("ソースガイド（issue #200）", () => {
         }
       );
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send({ ...editedGuide, reason: "申請の期限を要約に加えるため" });
@@ -1221,7 +1225,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "generating",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send(editedGuide);
@@ -1245,7 +1249,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "ready",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send(body);
@@ -1261,7 +1265,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "ready",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send({ ...editedGuide, reason: "終了後に直したい" });
@@ -1276,7 +1280,7 @@ describe("ソースガイド（issue #200）", () => {
       // 準備: DB に sourceGuide・sourceGuideStatus の項目自体がない
       const doc = givenDocument();
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
         .set("Authorization", adminAuth);
 
@@ -1289,7 +1293,7 @@ describe("ソースガイド（issue #200）", () => {
       givenTheme("draft");
       const doc = givenDocument();
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .put(`${documentsPath()}/${doc._id}/source-guide`)
         .set("Authorization", adminAuth)
         .send({ summary: "在宅勤務の規程です。", topics: ["在宅勤務"] });
@@ -1302,7 +1306,7 @@ describe("ソースガイド（issue #200）", () => {
       givenTheme("draft");
       givenDocument();
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .get(documentsPath())
         .set("Authorization", adminAuth);
 
@@ -1322,7 +1326,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "ready",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
         .set("Authorization", adminAuth);
 
@@ -1344,7 +1348,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "ready",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
         .set("Authorization", adminAuth);
 
@@ -1358,7 +1362,7 @@ describe("ソースガイド（issue #200）", () => {
         givenTheme("active");
         const doc = givenDocument({ sourceGuide: null, sourceGuideStatus });
 
-        const res = await request(createApp())
+        const res = await request(await listenOnLoopback(createApp()))
           .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
           .set("Authorization", adminAuth);
 
@@ -1374,7 +1378,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "generating",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
         .set("Authorization", adminAuth);
 
@@ -1389,7 +1393,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "failed",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
         .set("Authorization", adminAuth);
 
@@ -1404,7 +1408,7 @@ describe("ソースガイド（issue #200）", () => {
         sourceGuideStatus: "failed",
       });
 
-      const res = await request(createApp())
+      const res = await request(await listenOnLoopback(createApp()))
         .post(`${documentsPath()}/${doc._id}/source-guide/regenerate`)
         .set("Authorization", adminAuth);
 

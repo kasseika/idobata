@@ -11,8 +11,8 @@
  *       ここでは「k を満たさない論点」を固定してモックする。
  */
 import express from "express";
-import request from "supertest";
 import { describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   themeId: "650000000000000000000001",
@@ -130,7 +130,9 @@ const likeCountsPath = `/api/themes/${fixtures.themeId}/questions/like-counts`;
 describe("GET /api/themes/:themeId/questions/like-counts", () => {
   test("ログインしていない利用者には 401 を返し、件数を返さない", async () => {
     // 前提: Authorization ヘッダーを付けない（参加者のリクエスト）
-    const response = await request(app).get(likeCountsPath);
+    const response = await request(await listenOnLoopback(app)).get(
+      likeCountsPath
+    );
 
     // 検証: 認証エラーになり、件数を含まない
     expect(response.status).toBe(401);
@@ -139,7 +141,7 @@ describe("GET /api/themes/:themeId/questions/like-counts", () => {
 
   test("管理者には、表示している論点ごとの「気になる」の数を返す", async () => {
     // 前提: 管理者のトークンで呼ぶ
-    const response = await request(app)
+    const response = await request(await listenOnLoopback(app))
       .get(likeCountsPath)
       .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
@@ -153,7 +155,7 @@ describe("GET /api/themes/:themeId/questions/like-counts", () => {
 
   test("k を満たさず非表示の論点は、「気になる」が付いていても数を返さない", async () => {
     // 前提: hiddenQuestionId には「気になる」が2件あるが、k を満たさない
-    const response = await request(app)
+    const response = await request(await listenOnLoopback(app))
       .get(likeCountsPath)
       .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
@@ -165,7 +167,7 @@ describe("GET /api/themes/:themeId/questions/like-counts", () => {
   });
 
   test("テーマ ID の形式が不正なら 400 を返す", async () => {
-    const response = await request(app)
+    const response = await request(await listenOnLoopback(app))
       .get("/api/themes/not-an-object-id/questions/like-counts")
       .set("Authorization", `Bearer ${fixtures.adminToken}`);
 

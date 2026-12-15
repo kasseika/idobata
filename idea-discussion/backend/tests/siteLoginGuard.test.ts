@@ -7,8 +7,8 @@
  *       ガードは server.ts と同じく /api にマウントし、その後ろに参加者向けの API を置く。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   // トークンは Authorization ヘッダに載せるため ASCII にする
@@ -99,7 +99,9 @@ describe("ポータルのログイン必須ガード（/api）", () => {
     test("トークンなしで参加者向けの API を呼べること", async () => {
       setRequireLogin(false);
 
-      const response = await request(app).get("/api/themes");
+      const response = await request(await listenOnLoopback(app)).get(
+        "/api/themes"
+      );
 
       expect(response.status).toBe(200);
       expect(response.body.message).toBe(reachedMessage);
@@ -109,7 +111,9 @@ describe("ポータルのログイン必須ガード（/api）", () => {
       // 前提: SiteConfig の既定値は requireLogin: false
       mocks.siteConfigFindOne.mockResolvedValue(null);
 
-      const response = await request(app).get("/api/themes");
+      const response = await request(await listenOnLoopback(app)).get(
+        "/api/themes"
+      );
 
       expect(response.status).toBe(200);
     });
@@ -121,14 +125,16 @@ describe("ポータルのログイン必須ガード（/api）", () => {
     });
 
     test("トークンなしで参加者向けの API を呼ぶと 401 になること", async () => {
-      const response = await request(app).get("/api/themes");
+      const response = await request(await listenOnLoopback(app)).get(
+        "/api/themes"
+      );
 
       expect(response.status).toBe(401);
       expect(response.body.message).not.toBe(reachedMessage);
     });
 
     test("不正なトークンでは 401 になること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .get("/api/themes")
         .set("Authorization", "Bearer forged-token");
 
@@ -136,7 +142,7 @@ describe("ポータルのログイン必須ガード（/api）", () => {
     });
 
     test("削除済みのアカウントのトークンでは 401 になること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .get("/api/themes")
         .set("Authorization", `Bearer ${fixtures.deletedUserToken}`);
 
@@ -144,7 +150,7 @@ describe("ポータルのログイン必須ガード（/api）", () => {
     });
 
     test("有効なトークンがあれば、参加者向けの API を呼べること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .get("/api/themes")
         .set("Authorization", `Bearer ${fixtures.viewerToken}`);
 
@@ -153,19 +159,25 @@ describe("ポータルのログイン必須ガード（/api）", () => {
     });
 
     test("ログイン API はトークンなしで呼べること", async () => {
-      const response = await request(app).post("/api/auth/login");
+      const response = await request(await listenOnLoopback(app)).post(
+        "/api/auth/login"
+      );
 
       expect(response.status).toBe(200);
     });
 
     test("ログイン前の画面が判定に使うサイト設定の取得は、トークンなしで呼べること", async () => {
-      const response = await request(app).get("/api/site-config");
+      const response = await request(await listenOnLoopback(app)).get(
+        "/api/site-config"
+      );
 
       expect(response.status).toBe(200);
     });
 
     test("サイト設定の更新は、取得と違ってトークンなしでは 401 になること", async () => {
-      const response = await request(app).put("/api/site-config");
+      const response = await request(await listenOnLoopback(app)).put(
+        "/api/site-config"
+      );
 
       expect(response.status).toBe(401);
     });
@@ -175,7 +187,9 @@ describe("ポータルのログイン必須ガード（/api）", () => {
     // 前提: 設定が分からないまま通すと、ログイン必須の設定をすり抜けてしまう
     mocks.siteConfigFindOne.mockRejectedValue(new Error("DB に接続できません"));
 
-    const response = await request(app).get("/api/themes");
+    const response = await request(await listenOnLoopback(app)).get(
+      "/api/themes"
+    );
 
     expect(response.status).toBe(500);
     expect(response.body.message).not.toBe(reachedMessage);

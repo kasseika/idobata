@@ -13,8 +13,8 @@
  *       コントローラーまで到達したかどうかは、モックが 200 を返すかどうかで判定する。
  */
 import express from "express";
-import request from "supertest";
 import { describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => {
   const activeThemeId = "650000000000000000000001";
@@ -165,11 +165,13 @@ app.use("/api/likes", likeRoutes);
 const adminHeader = { Authorization: `Bearer ${fixtures.adminToken}` };
 
 describe("POST /api/themes/:themeId/chat/messages（チャット投稿）", () => {
-  const post = (themeId: string) =>
-    request(app).post(`/api/themes/${themeId}/chat/messages`).send({
-      userId: "participant-1",
-      message: "評価面談の進め方に困っています",
-    });
+  const post = async (themeId: string) =>
+    request(await listenOnLoopback(app))
+      .post(`/api/themes/${themeId}/chat/messages`)
+      .send({
+        userId: "participant-1",
+        message: "評価面談の進め方に困っています",
+      });
 
   test("公開中（active）のテーマには投稿できる", async () => {
     expect((await post(fixtures.activeThemeId)).status).toBe(200);
@@ -197,8 +199,8 @@ describe("POST /api/themes/:themeId/chat/messages（チャット投稿）", () =
 });
 
 describe("POST /api/likes/:targetType/:targetId（いいね）", () => {
-  const post = (targetType: string, targetId: string) =>
-    request(app)
+  const post = async (targetType: string, targetId: string) =>
+    request(await listenOnLoopback(app))
       .post(`/api/likes/${targetType}/${targetId}`)
       .send({ userId: "participant-1" });
 
@@ -249,8 +251,8 @@ describe("POST /api/likes/:targetType/:targetId（いいね）", () => {
 });
 
 describe("POST /api/themes/:themeId/import/generic（管理者の取り込み）", () => {
-  const post = (themeId: string) =>
-    request(app)
+  const post = async (themeId: string) =>
+    request(await listenOnLoopback(app))
       .post(`/api/themes/${themeId}/import/generic`)
       .set(adminHeader)
       .send({ sourceType: "manual", content: "社員アンケートの自由記述です" });
@@ -287,7 +289,10 @@ describe("読み取り API の公開状態の制限", () => {
     ["受付終了（closed）", fixtures.closedThemeId],
   ])("参加者は %s のテーマを読み取れる", async (_label, themeId) => {
     for (const path of paths(themeId)) {
-      expect((await request(app).get(path)).status, path).toBe(200);
+      expect(
+        (await request(await listenOnLoopback(app)).get(path)).status,
+        path
+      ).toBe(200);
     }
   });
 
@@ -298,16 +303,24 @@ describe("読み取り API の公開状態の制限", () => {
     "参加者が %s のテーマを読み取ろうとすると 404 を返す",
     async (_label, themeId) => {
       for (const path of paths(themeId)) {
-        expect((await request(app).get(path)).status, path).toBe(404);
+        expect(
+          (await request(await listenOnLoopback(app)).get(path)).status,
+          path
+        ).toBe(404);
       }
     }
   );
 
   test("管理者は準備中のテーマも読み取れる", async () => {
     for (const path of paths(fixtures.draftThemeId)) {
-      expect((await request(app).get(path).set(adminHeader)).status, path).toBe(
-        200
-      );
+      expect(
+        (
+          await request(await listenOnLoopback(app))
+            .get(path)
+            .set(adminHeader)
+        ).status,
+        path
+      ).toBe(200);
     }
   });
 });

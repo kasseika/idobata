@@ -10,8 +10,8 @@
  * 前提: 作り直しのサービスはモックする。認可はルーター側で行うため、ここではハンドラーだけをマウントする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 vi.mock("../services/questionSetService.js", () => ({
   regenerateQuestions: vi.fn(),
@@ -30,8 +30,10 @@ app.post(
 );
 
 /** 生成 API を呼ぶ */
-const postGenerate = (themeId: string) =>
-  request(app).post(`/api/themes/${themeId}/generate-questions`);
+const postGenerate = async (themeId: string) =>
+  request(await listenOnLoopback(app)).post(
+    `/api/themes/${themeId}/generate-questions`
+  );
 
 beforeEach(() => {
   vi.clearAllMocks();

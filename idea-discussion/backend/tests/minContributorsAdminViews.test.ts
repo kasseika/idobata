@@ -13,8 +13,8 @@
  *       JWT の検証（authService）と管理者ユーザーの取得（AdminUser）、Theme・SharpQuestion もモックする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   trainingThemeId: "650000000000000000000001", // k=5 の研修テーマ
@@ -146,8 +146,11 @@ const rawContentEndpoints = (themeId: string, questionId: string) =>
   ] as const;
 
 /** 管理者のトークンでリクエストを送る */
-const sendAsAdmin = (endpoint: { method: "get" | "post"; path: string }) =>
-  request(createApp())
+const sendAsAdmin = async (endpoint: {
+  method: "get" | "post";
+  path: string;
+}) =>
+  request(await listenOnLoopback(createApp()))
     [endpoint.method](endpoint.path)
     .set("Authorization", `Bearer ${fixtures.adminToken}`);
 

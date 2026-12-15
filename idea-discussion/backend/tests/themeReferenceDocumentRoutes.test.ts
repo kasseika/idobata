@@ -14,8 +14,8 @@
  *       Mongoose モデルと JWT の検証はモックする。
  */
 import express from "express";
-import request from "supertest";
 import { describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   themeIds: {
@@ -142,8 +142,10 @@ describe("テーマの公開状態", () => {
     async (status) => {
       const themeId = fixtures.themeIds[status];
 
-      const listRes = await request(createApp()).get(listPath(themeId));
-      const detailRes = await request(createApp()).get(
+      const listRes = await request(await listenOnLoopback(createApp())).get(
+        listPath(themeId)
+      );
+      const detailRes = await request(await listenOnLoopback(createApp())).get(
         detailPath(themeId, readyDocumentId(themeId))
       );
 
@@ -158,8 +160,10 @@ describe("テーマの公開状態", () => {
     async (status) => {
       const themeId = fixtures.themeIds[status];
 
-      const listRes = await request(createApp()).get(listPath(themeId));
-      const detailRes = await request(createApp()).get(
+      const listRes = await request(await listenOnLoopback(createApp())).get(
+        listPath(themeId)
+      );
+      const detailRes = await request(await listenOnLoopback(createApp())).get(
         detailPath(themeId, readyDocumentId(themeId))
       );
 
@@ -171,7 +175,7 @@ describe("テーマの公開状態", () => {
   test("管理者は draft のテーマの資料も読める（公開前の確認のため）", async () => {
     const themeId = fixtures.themeIds.draft;
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(listPath(themeId))
       .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
@@ -179,10 +183,10 @@ describe("テーマの公開状態", () => {
   });
 
   test("存在しないテーマは 404、テーマIDの形式が不正なら 400", async () => {
-    const missingRes = await request(createApp()).get(
+    const missingRes = await request(await listenOnLoopback(createApp())).get(
       listPath(fixtures.missingThemeId)
     );
-    const invalidRes = await request(createApp()).get(
+    const invalidRes = await request(await listenOnLoopback(createApp())).get(
       listPath("不正なテーマID")
     );
 
@@ -195,7 +199,9 @@ describe("GET 一覧", () => {
   test("資料名・形式・文字数・更新日時と、生成済みのソースガイドだけを返し、本文と内部情報は返さない", async () => {
     const themeId = fixtures.themeIds.active;
 
-    const res = await request(createApp()).get(listPath(themeId));
+    const res = await request(await listenOnLoopback(createApp())).get(
+      listPath(themeId)
+    );
 
     expect(res.body.documents).toEqual([
       {
@@ -223,7 +229,7 @@ describe("GET 1件の取得", () => {
   test("本文を含めて返し、内部情報は返さない", async () => {
     const themeId = fixtures.themeIds.active;
 
-    const res = await request(createApp()).get(
+    const res = await request(await listenOnLoopback(createApp())).get(
       detailPath(themeId, readyDocumentId(themeId))
     );
 
@@ -247,7 +253,7 @@ describe("GET 1件の取得", () => {
   test("URL のテーマに属さない資料は 404", async () => {
     const otherThemeDocumentId = readyDocumentId(fixtures.themeIds.closed);
 
-    const res = await request(createApp()).get(
+    const res = await request(await listenOnLoopback(createApp())).get(
       detailPath(fixtures.themeIds.active, otherThemeDocumentId)
     );
 
@@ -255,7 +261,7 @@ describe("GET 1件の取得", () => {
   });
 
   test("資料IDの形式が不正なら 404", async () => {
-    const res = await request(createApp()).get(
+    const res = await request(await listenOnLoopback(createApp())).get(
       detailPath(fixtures.themeIds.active, "不正な資料ID")
     );
 
