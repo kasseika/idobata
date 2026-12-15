@@ -13,8 +13,8 @@
  */
 
 import express, { type Request, type Response } from "express";
-import supertest from "supertest";
 import { describe, expect, it } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 /**
  * デフォルト制限（100KB）のテスト用Expressアプリを生成する
@@ -85,7 +85,7 @@ describe("ボディパーサーのサイズ制限", () => {
     it("100KB以下のJSONペイロードが正常に処理される", async () => {
       // 50KBのペイロード
       const payload = generateJsonPayload(50 * 1024);
-      const response = await supertest(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/test")
         .set("Content-Type", "application/json")
         .send(JSON.stringify(payload));
@@ -97,7 +97,7 @@ describe("ボディパーサーのサイズ制限", () => {
     it("100KBを超えるJSONペイロードが413エラーを返す", async () => {
       // 200KBのペイロード（100KBを超える）
       const payload = generateJsonPayload(200 * 1024);
-      const response = await supertest(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/test")
         .set("Content-Type", "application/json")
         .send(JSON.stringify(payload));
@@ -112,7 +112,7 @@ describe("ボディパーサーのサイズ制限", () => {
     it("1MBのJSONペイロードが正常に処理される", async () => {
       // 1MBのペイロード
       const payload = generateJsonPayload(1 * 1024 * 1024);
-      const response = await supertest(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/import")
         .set("Content-Type", "application/json")
         .send(JSON.stringify(payload));
@@ -124,7 +124,7 @@ describe("ボディパーサーのサイズ制限", () => {
     it("5MBのJSONペイロードが正常に処理される", async () => {
       // 5MBのペイロード（10MB制限内）
       const payload = generateJsonPayload(5 * 1024 * 1024);
-      const response = await supertest(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/import")
         .set("Content-Type", "application/json")
         .send(JSON.stringify(payload));
@@ -136,7 +136,7 @@ describe("ボディパーサーのサイズ制限", () => {
     it("10MBを超えるJSONペイロードが413エラーを返す", async () => {
       // 11MBのペイロード（10MBを超える）
       const payload = generateJsonPayload(11 * 1024 * 1024);
-      const response = await supertest(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/import")
         .set("Content-Type", "application/json")
         .send(JSON.stringify(payload));
@@ -154,7 +154,7 @@ describe("ボディパーサーのサイズ制限", () => {
     it("router.use(express.json())が先に実行されると1MBのペイロードでも413エラーになる", async () => {
       // 1MBのペイロード（本来は10MB制限のルートなので通るべきだが、誤ったパターンでは413になる）
       const payload = generateJsonPayload(1 * 1024 * 1024);
-      const response = await supertest(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/import")
         .set("Content-Type", "application/json")
         .send(JSON.stringify(payload));

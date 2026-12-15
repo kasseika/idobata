@@ -5,12 +5,12 @@
  *       あわせて、API全体に掛ける IP ごとのレート制限が、上限を超えると 429 を返すことを確かめる。
  */
 import express from "express";
-import request from "supertest";
 import { describe, expect, test } from "vitest";
 import {
   createRateLimiters,
   parseRateLimitConfig,
 } from "../middleware/rateLimiters.js";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 describe("parseRateLimitConfig", () => {
   test("環境変数がないときは既定の上限値を使う", () => {
@@ -75,11 +75,11 @@ describe("API全体のレート制限", () => {
   test("同じIPからのリクエストが上限を超えると 429 を返す", async () => {
     const app = createApp();
     for (let i = 0; i < 3; i++) {
-      const res = await request(app).get("/api/themes");
+      const res = await request(await listenOnLoopback(app)).get("/api/themes");
       expect(res.status).toBe(200);
     }
 
-    const res = await request(app).get("/api/themes");
+    const res = await request(await listenOnLoopback(app)).get("/api/themes");
 
     expect(res.status).toBe(429);
     expect(res.body.message).toBe(
@@ -88,7 +88,9 @@ describe("API全体のレート制限", () => {
   });
 
   test("上限と残り回数を RateLimit ヘッダで返す", async () => {
-    const res = await request(createApp()).get("/api/themes");
+    const res = await request(await listenOnLoopback(createApp())).get(
+      "/api/themes"
+    );
 
     expect(res.headers.ratelimit).toContain("r=2");
     expect(res.headers["ratelimit-policy"]).toContain("q=3");

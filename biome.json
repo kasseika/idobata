@@ -38,5 +38,25 @@
       "trailingCommas": "es5",
       "semicolons": "always"
     }
-  }
+  },
+  "overrides": [
+    {
+      "include": ["idea-discussion/backend/tests/**"],
+      "ignore": ["idea-discussion/backend/tests/helpers/loopbackServer.ts"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "supertest": "supertest は直接使わず、tests/helpers/loopbackServer.ts の listenOnLoopback と request を使ってください（issue #279, #261: macOS で別のプロセスに届くことがあるため）"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

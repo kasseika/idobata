@@ -10,8 +10,8 @@
  *       JWT の検証（authService）と管理者ユーザーの取得（AdminUser）もモックする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   themeId: "650000000000000000000001",
@@ -190,11 +190,13 @@ const injectedOpinion = {
 };
 
 /** 指定した API に、任意の Authorization ヘッダを付けてリクエストを送る */
-const send = (
+const send = async (
   endpoint: (typeof protectedEndpoints)[number],
   authorization?: string
 ) => {
-  const req = request(createApp())[endpoint.method](endpoint.path);
+  const req = request(await listenOnLoopback(createApp()))[endpoint.method](
+    endpoint.path
+  );
   if (authorization) req.set("Authorization", authorization);
   return endpoint.method === "post" ? req.send(injectedOpinion) : req;
 };
@@ -258,14 +260,18 @@ describe("書き込み・生成系APIの管理者認可", () => {
 
 describe("参加者向けの公開APIは、認可を付けた後も認証なしで呼べる", () => {
   test("論点の一覧 GET /questions は認証なしで処理まで到達する", async () => {
-    const res = await request(createApp()).get(`${themePath}/questions`);
+    const res = await request(await listenOnLoopback(createApp())).get(
+      `${themePath}/questions`
+    );
 
     expect(res.status).toBe(202);
     expect(res.body.message).toBe(reachedControllerMessage);
   });
 
   test("埋め込み系ルーターと同じパスに後からマウントされた公開ルートは、認証なしで呼べる", async () => {
-    const res = await request(createApp()).get(`${themePath}/public-summary`);
+    const res = await request(await listenOnLoopback(createApp())).get(
+      `${themePath}/public-summary`
+    );
 
     expect(res.status).toBe(200);
     expect(res.body.message).toBe("公開の要約です");

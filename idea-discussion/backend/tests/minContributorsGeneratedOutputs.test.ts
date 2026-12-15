@@ -11,8 +11,8 @@
  *       寄与人数の判定（selectVisibleQuestions）は「研修テーマの hiddenQuestionId だけが k を満たさない」としてモックする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   trainingThemeId: "650000000000000000000001", // k=5 の研修テーマ
@@ -124,15 +124,19 @@ const generationPaths = [
 ];
 
 /** 管理者のトークンで生成を始める */
-const startGeneration = (themeId: string, questionId: string, path: string) =>
-  request(createApp())
+const startGeneration = async (
+  themeId: string,
+  questionId: string,
+  path: string
+) =>
+  request(await listenOnLoopback(createApp()))
     .post(`/api/themes/${themeId}/questions/${questionId}/${path}`)
     .set("Authorization", `Bearer ${fixtures.adminToken}`)
     .send({});
 
 /** ビジュアルレポートを取得する（認証なしの公開 API） */
-const fetchVisualReport = (themeId: string, questionId: string) =>
-  request(createApp()).get(
+const fetchVisualReport = async (themeId: string, questionId: string) =>
+  request(await listenOnLoopback(createApp())).get(
     `/api/themes/${themeId}/questions/${questionId}/visual-report`
   );
 

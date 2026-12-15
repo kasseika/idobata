@@ -18,8 +18,8 @@
  *       レポート類の生成を始めるコントローラーはモックし、到達したかどうかだけを見る。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   themeId: "650000000000000000000001",
@@ -276,15 +276,15 @@ const questionPath = (themeId: string, questionId: string, suffix = "") =>
   `/api/themes/${themeId}/questions/${questionId}${suffix}`;
 
 /** 下書きのセットのまとめての公開を、管理者として呼ぶ */
-const publishDrafts = (body: Record<string, unknown> = {}) =>
-  request(app)
+const publishDrafts = async (body: Record<string, unknown> = {}) =>
+  request(await listenOnLoopback(app))
     .post(`/api/themes/${fixtures.themeId}/questions/drafts/publish`)
     .set("Authorization", `Bearer ${fixtures.adminToken}`)
     .send(body);
 
 /** 下書きのセットのまとめての破棄を、管理者として呼ぶ */
-const discardDrafts = () =>
-  request(app)
+const discardDrafts = async () =>
+  request(await listenOnLoopback(app))
     .delete(`/api/themes/${fixtures.themeId}/questions/drafts`)
     .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
@@ -521,7 +521,7 @@ describe("POST /api/themes/:themeId/questions/drafts/publish（issue #293）", (
   test("ログインしていない利用者には 401 を返し、何も変えない", async () => {
     const before = statusById();
 
-    const response = await request(app)
+    const response = await request(await listenOnLoopback(app))
       .post(`/api/themes/${fixtures.themeId}/questions/drafts/publish`)
       .send({ withdrawalReason: reason });
 
@@ -530,7 +530,7 @@ describe("POST /api/themes/:themeId/questions/drafts/publish（issue #293）", (
   });
 
   test("テーマ ID の形式が不正なら 400 を返す", async () => {
-    const response = await request(app)
+    const response = await request(await listenOnLoopback(app))
       .post("/api/themes/not-an-object-id/questions/drafts/publish")
       .set("Authorization", `Bearer ${fixtures.adminToken}`)
       .send({ withdrawalReason: reason });
@@ -602,7 +602,7 @@ describe("DELETE /api/themes/:themeId/questions/drafts（issue #293）", () => {
   });
 
   test("ログインしていない利用者には 401 を返し、何も破棄しない", async () => {
-    const response = await request(app).delete(
+    const response = await request(await listenOnLoopback(app)).delete(
       `/api/themes/${fixtures.themeId}/questions/drafts`
     );
 
@@ -623,7 +623,7 @@ describe("下書き・取り下げた論点でのレポート類の生成", () =
       "/generate-report",
       "/generate-debate-analysis",
     ]) {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .post(questionPath(fixtures.themeId, questionId, suffix))
         .set("Authorization", `Bearer ${fixtures.adminToken}`);
 
@@ -633,7 +633,7 @@ describe("下書き・取り下げた論点でのレポート類の生成", () =
 
   test("公開中の論点では、これまでどおり生成を始める", async () => {
     // 生成を断る仕組みが、公開中の論点を通すことの確認（上のテストが生成の到達を検知できることを示す）
-    const response = await request(app)
+    const response = await request(await listenOnLoopback(app))
       .post(
         questionPath(
           fixtures.themeId,

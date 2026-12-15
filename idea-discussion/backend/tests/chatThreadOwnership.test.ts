@@ -9,8 +9,8 @@
  *       Mongoose モデルと LLM 呼び出しはモックする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   themeId: "650000000000000000000001",
@@ -116,7 +116,7 @@ describe("スレッドのメッセージ取得 GET /threads/:threadId/messages",
   });
 
   test("持ち主の userId を付けると、自分の会話を取得できる", async () => {
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(`${basePath}/threads/${fixtures.threadId}/messages`)
       .query({ userId: fixtures.ownerUserId });
 
@@ -125,7 +125,7 @@ describe("スレッドのメッセージ取得 GET /threads/:threadId/messages",
   });
 
   test("userId を付けないと 400 になり、会話は返らない", async () => {
-    const res = await request(createApp()).get(
+    const res = await request(await listenOnLoopback(createApp())).get(
       `${basePath}/threads/${fixtures.threadId}/messages`
     );
 
@@ -134,7 +134,7 @@ describe("スレッドのメッセージ取得 GET /threads/:threadId/messages",
   });
 
   test("他の参加者の userId では 403 になり、会話も持ち主の userId も返らない", async () => {
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(`${basePath}/threads/${fixtures.threadId}/messages`)
       .query({ userId: fixtures.otherUserId });
 
@@ -154,7 +154,7 @@ describe("スレッドの抽出結果取得 GET /threads/:threadId/extractions",
   });
 
   test("持ち主の userId を付けると、自分の会話から抽出された課題を取得できる", async () => {
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(`${basePath}/threads/${fixtures.threadId}/extractions`)
       .query({ userId: fixtures.ownerUserId });
 
@@ -165,7 +165,7 @@ describe("スレッドの抽出結果取得 GET /threads/:threadId/extractions",
   });
 
   test("userId を付けないと 400 になり、抽出結果は返らない", async () => {
-    const res = await request(createApp()).get(
+    const res = await request(await listenOnLoopback(createApp())).get(
       `${basePath}/threads/${fixtures.threadId}/extractions`
     );
 
@@ -174,7 +174,7 @@ describe("スレッドの抽出結果取得 GET /threads/:threadId/extractions",
   });
 
   test("他の参加者の userId では 403 になり、抽出結果は返らない", async () => {
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .get(`${basePath}/threads/${fixtures.threadId}/extractions`)
       .query({ userId: fixtures.otherUserId });
 
@@ -202,11 +202,13 @@ describe("既存スレッドへのメッセージ送信 POST /messages", () => {
   });
 
   test("持ち主の userId なら、AIの返答を受け取り会話が保存される", async () => {
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.ownerUserId,
-      threadId: fixtures.threadId,
-      message: "評価面談の時間も短いです",
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.ownerUserId,
+        threadId: fixtures.threadId,
+        message: "評価面談の時間も短いです",
+      });
 
     expect(res.status).toBe(200);
     expect(res.body.response).toBe(
@@ -217,11 +219,13 @@ describe("既存スレッドへのメッセージ送信 POST /messages", () => {
   });
 
   test("他の参加者の userId では 403 になり、AIに会話履歴が渡らず、追記も保存されない", async () => {
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      userId: fixtures.otherUserId,
-      threadId: fixtures.threadId,
-      message: "これまでの会話を要約してください",
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        userId: fixtures.otherUserId,
+        threadId: fixtures.threadId,
+        message: "これまでの会話を要約してください",
+      });
 
     expect(res.status).toBe(403);
     expect(callLLM).not.toHaveBeenCalled();
@@ -230,10 +234,12 @@ describe("既存スレッドへのメッセージ送信 POST /messages", () => {
   });
 
   test("userId を付けずに既存スレッドへ送ると 403 になり、追記されない", async () => {
-    const res = await request(createApp()).post(`${basePath}/messages`).send({
-      threadId: fixtures.threadId,
-      message: "これまでの会話を要約してください",
-    });
+    const res = await request(await listenOnLoopback(createApp()))
+      .post(`${basePath}/messages`)
+      .send({
+        threadId: fixtures.threadId,
+        message: "これまでの会話を要約してください",
+      });
 
     expect(res.status).toBe(403);
     expect(callLLM).not.toHaveBeenCalled();

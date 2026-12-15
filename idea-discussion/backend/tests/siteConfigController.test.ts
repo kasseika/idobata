@@ -6,8 +6,8 @@
  * 前提: SiteConfig モデルはモックし、保存済みの設定を1件持つ状態を再現する。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 /** 保存済みのサイト設定。save() で保存した内容を確かめるために使う */
 const store = vi.hoisted(() => {
@@ -56,11 +56,13 @@ describe("サイト設定の更新", () => {
   });
 
   test("ポータルのログイン必須を ON にして保存できること", async () => {
-    const response = await request(app).put("/api/site-config").send({
-      title: "社内研修 意見交換の場",
-      aboutMessage: "# このサイトについて",
-      requireLogin: true,
-    });
+    const response = await request(await listenOnLoopback(app))
+      .put("/api/site-config")
+      .send({
+        title: "社内研修 意見交換の場",
+        aboutMessage: "# このサイトについて",
+        requireLogin: true,
+      });
 
     expect(response.status).toBe(200);
     expect(store.state.saved.requireLogin).toBe(true);
@@ -70,10 +72,12 @@ describe("サイト設定の更新", () => {
     // 前提: すでにログイン必須が ON になっている
     store.state.saved.requireLogin = true;
 
-    const response = await request(app).put("/api/site-config").send({
-      title: "社内研修 意見交換の場（第2期）",
-      aboutMessage: "# このサイトについて",
-    });
+    const response = await request(await listenOnLoopback(app))
+      .put("/api/site-config")
+      .send({
+        title: "社内研修 意見交換の場（第2期）",
+        aboutMessage: "# このサイトについて",
+      });
 
     expect(response.status).toBe(200);
     expect(store.state.saved).toEqual({
@@ -84,11 +88,13 @@ describe("サイト設定の更新", () => {
   });
 
   test("requireLogin が真偽値でなければ 400 を返し、保存しないこと", async () => {
-    const response = await request(app).put("/api/site-config").send({
-      title: "社内研修 意見交換の場",
-      aboutMessage: "# このサイトについて",
-      requireLogin: "はい",
-    });
+    const response = await request(await listenOnLoopback(app))
+      .put("/api/site-config")
+      .send({
+        title: "社内研修 意見交換の場",
+        aboutMessage: "# このサイトについて",
+        requireLogin: "はい",
+      });
 
     expect(response.status).toBe(400);
     expect(store.state.saved.requireLogin).toBe(false);

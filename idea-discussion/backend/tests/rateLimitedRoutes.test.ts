@@ -13,8 +13,8 @@
  *       別のIPからのリクエストは、trust proxy を有効にして X-Forwarded-For で再現する。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => {
   // ルーターの読み込み前に上限値を小さくする
@@ -255,8 +255,8 @@ beforeEach(() => {
 
 describe("ログイン POST /api/auth/login", () => {
   /** 間違ったパスワードでログインを試す */
-  const tryWrongPassword = (app: express.Express) =>
-    request(app)
+  const tryWrongPassword = async (app: express.Express) =>
+    request(await listenOnLoopback(app))
       .post("/api/auth/login")
       .send({ email: "admin@example.com", password: "推測したパスワード" });
 
@@ -286,10 +286,12 @@ describe("ログイン POST /api/auth/login", () => {
     const app = await createApp();
 
     for (let i = 0; i < 5; i++) {
-      const res = await request(app).post("/api/auth/login").send({
-        email: "admin@example.com",
-        password: fixtures.correctPassword,
-      });
+      const res = await request(await listenOnLoopback(app))
+        .post("/api/auth/login")
+        .send({
+          email: "admin@example.com",
+          password: fixtures.correctPassword,
+        });
       expect(res.status).toBe(200);
     }
   });
@@ -299,11 +301,15 @@ describe("初期管理者の作成 POST /api/auth/initialize", () => {
   test("同じIPからの失敗が上限を超えると 429 を返す", async () => {
     const app = await createApp();
     for (let i = 0; i < 3; i++) {
-      const res = await request(app).post("/api/auth/initialize").send({});
+      const res = await request(await listenOnLoopback(app))
+        .post("/api/auth/initialize")
+        .send({});
       expect(res.status).toBe(403);
     }
 
-    const res = await request(app).post("/api/auth/initialize").send({});
+    const res = await request(await listenOnLoopback(app))
+      .post("/api/auth/initialize")
+      .send({});
 
     expect(res.status).toBe(429);
   });
@@ -314,8 +320,14 @@ describe("チャット送信 POST /api/themes/:themeId/chat/messages", () => {
    * 指定した参加者として、チャットにメッセージを送る。
    * ip を指定すると、そのIPからの送信として扱う（指定しなければテスト実行環境のIP）。
    */
-  const sendMessage = (app: express.Express, userId?: string, ip?: string) => {
-    const req = request(app).post(`${themePath}/chat/messages`);
+  const sendMessage = async (
+    app: express.Express,
+    userId?: string,
+    ip?: string
+  ) => {
+    const req = request(await listenOnLoopback(app)).post(
+      `${themePath}/chat/messages`
+    );
     if (ip) req.set("X-Forwarded-For", ip);
     return req.send({
       userId,
@@ -406,12 +418,12 @@ describe("チャット送信 POST /api/themes/:themeId/chat/messages", () => {
 });
 
 /** 指定した管理者のトークンで、管理者専用のルートを呼ぶ */
-const callAs = (
+const callAs = async (
   app: express.Express,
   endpoint: { method: "get" | "post"; path: string },
   token: string
 ) =>
-  request(app)
+  request(await listenOnLoopback(app))
     [endpoint.method](endpoint.path)
     .set("Authorization", `Bearer ${token}`);
 
@@ -480,7 +492,9 @@ describe("管理者専用の生成系ルート", () => {
     const app = await createApp();
 
     for (let i = 0; i < 4; i++) {
-      const res = await request(app).post(`${themePath}/generate-questions`);
+      const res = await request(await listenOnLoopback(app)).post(
+        `${themePath}/generate-questions`
+      );
       expect(res.status).toBe(401);
     }
   });
@@ -547,22 +561,24 @@ describe("参加者の書き込み（表示名・プロフィール画像・い�
   const writeEndpoints = [
     {
       name: "表示名の変更 PUT /api/users/:userId",
-      send: (app: express.Express, userId: string) =>
-        request(app)
+      send: async (app: express.Express, userId: string) =>
+        request(await listenOnLoopback(app))
           .put(`/api/users/${encodeURIComponent(userId)}`)
           .send({ displayName: "営業部 佐藤" }),
     },
     {
       name: "プロフィール画像の登録 POST /api/users/:userId/profile-image",
-      send: (app: express.Express, userId: string) =>
-        request(app).post(
+      send: async (app: express.Express, userId: string) =>
+        request(await listenOnLoopback(app)).post(
           `/api/users/${encodeURIComponent(userId)}/profile-image`
         ),
     },
     {
       name: "いいねの切り替え POST /api/likes/:targetType/:targetId",
-      send: (app: express.Express, userId: string) =>
-        request(app).post(likePath).send({ userId }),
+      send: async (app: express.Express, userId: string) =>
+        request(await listenOnLoopback(app))
+          .post(likePath)
+          .send({ userId }),
     },
   ];
 
@@ -597,7 +613,7 @@ describe("参加者の書き込み（表示名・プロフィール画像・い�
   test("参加者の情報の取得 GET /api/users/:userId は、書き込みの上限に数えない", async () => {
     const app = await createApp();
     for (let i = 0; i < 3; i++) {
-      const res = await request(app).get(
+      const res = await request(await listenOnLoopback(app)).get(
         `/api/users/${encodeURIComponent(participant)}`
       );
       expect(res.status).toBe(200);

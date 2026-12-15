@@ -7,8 +7,8 @@
  * 前提: 実際のルーター（ボディパーサーを含む）を使い、コントローラーは到達したことだけを返すモックにする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   // トークンは Authorization ヘッダに載せるため ASCII にする
@@ -86,7 +86,7 @@ describe("POST /api/themes/import のボディの大きさ", () => {
       })),
     };
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .post("/api/themes/import")
       .set("Authorization", `Bearer ${fixtures.adminToken}`)
       .send(exportFile);

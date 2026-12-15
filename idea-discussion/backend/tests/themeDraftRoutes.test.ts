@@ -13,8 +13,8 @@
  *       JWT の検証と管理者ユーザーの取得もモックする。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 const fixtures = vi.hoisted(() => ({
   themeId: "650000000000000000000001",
@@ -147,8 +147,11 @@ const validDraftOutput = {
 const untitledCurrent = { title: "無題のテーマ", description: "", tags: [] };
 
 /** 下書きを頼む。フォームの内容（current）を指定しなければ、作った直後の内容を送る */
-const postDraft = (body: Record<string, unknown> = {}, themeId?: string) =>
-  request(createApp())
+const postDraft = async (
+  body: Record<string, unknown> = {},
+  themeId?: string
+) =>
+  request(await listenOnLoopback(createApp()))
     .post(`/api/themes/${themeId ?? fixtures.themeId}/draft`)
     .set("Authorization", adminAuth)
     .send({ current: untitledCurrent, ...body });
@@ -484,7 +487,7 @@ describe("POST /api/themes/:themeId/draft（テーマの情報から下書きを
   test("管理者でなければ 403 を返し、AI を呼ばない", async () => {
     givenDocument("就業規則.md", "在宅勤務は週2日まで認められています。", 0);
 
-    const res = await request(createApp())
+    const res = await request(await listenOnLoopback(createApp()))
       .post(`/api/themes/${fixtures.themeId}/draft`)
       .set("Authorization", editorAuth)
       .send({});

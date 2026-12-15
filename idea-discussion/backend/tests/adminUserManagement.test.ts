@@ -9,8 +9,8 @@
  *       protect は実物のため、削除したユーザーのトークンが使えなくなることも確かめられる。
  */
 import express from "express";
-import request from "supertest";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { listenOnLoopback, request } from "./helpers/loopbackServer.js";
 
 /** 偽の AdminUser が保持する1人分のデータ */
 type StoredUser = {
@@ -264,7 +264,7 @@ describe("管理者ユーザーの管理 API", () => {
 
   describe("GET /api/auth/users（一覧）", () => {
     test("admin には、作成日時の古い順にユーザーの一覧が返り、パスワードは含まれないこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .get("/api/auth/users")
         .set(asOfficeAdmin);
 
@@ -298,13 +298,17 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("editor には 403 を返すこと", async () => {
-      const response = await request(app).get("/api/auth/users").set(asEditor);
+      const response = await request(await listenOnLoopback(app))
+        .get("/api/auth/users")
+        .set(asEditor);
 
       expect(response.status).toBe(403);
     });
 
     test("トークンがなければ 401 を返すこと", async () => {
-      const response = await request(app).get("/api/auth/users");
+      const response = await request(await listenOnLoopback(app)).get(
+        "/api/auth/users"
+      );
 
       expect(response.status).toBe(401);
     });
@@ -312,7 +316,9 @@ describe("管理者ユーザーの管理 API", () => {
     test("ポータル閲覧用（viewer）には 403 を返すこと", async () => {
       addPortalViewer();
 
-      const response = await request(app).get("/api/auth/users").set(asViewer);
+      const response = await request(await listenOnLoopback(app))
+        .get("/api/auth/users")
+        .set(asViewer);
 
       expect(response.status).toBe(403);
     });
@@ -320,7 +326,7 @@ describe("管理者ユーザーの管理 API", () => {
 
   describe("POST /api/auth/users（作成）", () => {
     test("ポータル閲覧用（viewer）のユーザーを作成できること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/api/auth/users")
         .set(asOfficeAdmin)
         .send({
@@ -336,7 +342,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("役割を省略すると editor として作成されること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/api/auth/users")
         .set(asOfficeAdmin)
         .send({
@@ -350,7 +356,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("役割が admin / editor / viewer 以外なら 400 を返し、作成しないこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .post("/api/auth/users")
         .set(asOfficeAdmin)
         .send({
@@ -367,7 +373,7 @@ describe("管理者ユーザーの管理 API", () => {
 
   describe("PUT /api/auth/users/:id（更新）", () => {
     test("名前・メールアドレス・役割を更新でき、更新後のユーザーが返ること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.editorId}`)
         .set(asOfficeAdmin)
         .send({
@@ -395,7 +401,7 @@ describe("管理者ユーザーの管理 API", () => {
     test("パスワードを送ると、save() を通して新しいパスワードが保存されること", async () => {
       // 前提: ハッシュ化は AdminUser の pre("save") フックで行うため、
       //       更新クエリ（findByIdAndUpdate 等）ではなく save() で保存する必要がある
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.editorId}`)
         .set(asOfficeAdmin)
         .send({
@@ -412,7 +418,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("パスワードが空文字なら、パスワードは変わらないこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.editorId}`)
         .set(asOfficeAdmin)
         .send({
@@ -429,7 +435,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("ほかのユーザーと同じメールアドレスにすると 400 を返し、更新しないこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.editorId}`)
         .set(asOfficeAdmin)
         .send({ name: "広報 鈴木", email: "SATO@example.com", role: "editor" });
@@ -442,7 +448,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("自分のメールアドレスのまま更新しても、重複とみなさないこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.officeAdminId}`)
         .set(asOfficeAdmin)
         .send({
@@ -458,7 +464,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("名前またはメールアドレスが空なら 400 を返すこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.editorId}`)
         .set(asOfficeAdmin)
         .send({ name: "", email: "suzuki@example.com", role: "editor" });
@@ -468,7 +474,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("役割が admin / editor 以外なら 400 を返すこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.editorId}`)
         .set(asOfficeAdmin)
         .send({
@@ -483,7 +489,7 @@ describe("管理者ユーザーの管理 API", () => {
 
     test("自分自身を editor に変更しようとすると 400 を返し、役割は変わらないこと", async () => {
       // 前提: 管理者が2人いるため最後の admin ではないが、うっかり権限を失うのを防ぐ
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.officeAdminId}`)
         .set(asOfficeAdmin)
         .send({
@@ -498,7 +504,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("editor をポータル閲覧用（viewer）に変更できること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.editorId}`)
         .set(asOfficeAdmin)
         .send({
@@ -513,7 +519,7 @@ describe("管理者ユーザーの管理 API", () => {
 
     test("自分自身を viewer に変更しようとすると 400 を返し、役割は変わらないこと", async () => {
       // 前提: viewer への変更も admin 権限を失う降格にあたる
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.officeAdminId}`)
         .set(asOfficeAdmin)
         .send({
@@ -532,7 +538,7 @@ describe("管理者ユーザーの管理 API", () => {
       waitForBothRequestsBeforeCounting();
 
       await Promise.all([
-        request(app)
+        request(await listenOnLoopback(app))
           .put(`/api/auth/users/${fixtures.secondAdminId}`)
           .set(asOfficeAdmin)
           .send({
@@ -540,7 +546,7 @@ describe("管理者ユーザーの管理 API", () => {
             email: "sato@example.com",
             role: "viewer",
           }),
-        request(app)
+        request(await listenOnLoopback(app))
           .put(`/api/auth/users/${fixtures.officeAdminId}`)
           .set(asSecondAdmin)
           .send({
@@ -559,7 +565,7 @@ describe("管理者ユーザーの管理 API", () => {
       waitForBothRequestsBeforeCounting();
 
       const [byTanaka, bySato] = await Promise.all([
-        request(app)
+        request(await listenOnLoopback(app))
           .put(`/api/auth/users/${fixtures.secondAdminId}`)
           .set(asOfficeAdmin)
           .send({
@@ -567,7 +573,7 @@ describe("管理者ユーザーの管理 API", () => {
             email: "sato@example.com",
             role: "editor",
           }),
-        request(app)
+        request(await listenOnLoopback(app))
           .put(`/api/auth/users/${fixtures.officeAdminId}`)
           .set(asSecondAdmin)
           .send({
@@ -591,7 +597,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("admin が2人以上いれば、ほかの admin を editor に変更できること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.secondAdminId}`)
         .set(asOfficeAdmin)
         .send({
@@ -619,7 +625,7 @@ describe("管理者ユーザーの管理 API", () => {
         return doc;
       });
 
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.secondAdminId}`)
         .set(asOfficeAdmin)
         .send({
@@ -635,7 +641,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("存在しないユーザーなら 404 を返すこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.missingUserId}`)
         .set(asOfficeAdmin)
         .send({ name: "誰か", email: "someone@example.com", role: "editor" });
@@ -644,7 +650,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("ID の形式が不正なら 404 を返すこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put("/api/auth/users/not-an-object-id")
         .set(asOfficeAdmin)
         .send({ name: "誰か", email: "someone@example.com", role: "editor" });
@@ -653,7 +659,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("editor には 403 を返し、更新しないこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .put(`/api/auth/users/${fixtures.editorId}`)
         .set(asEditor)
         .send({
@@ -669,7 +675,7 @@ describe("管理者ユーザーの管理 API", () => {
 
   describe("DELETE /api/auth/users/:id（削除）", () => {
     test("ほかのユーザーを削除でき、削除されたユーザーのトークンは使えなくなること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .delete(`/api/auth/users/${fixtures.editorId}`)
         .set(asOfficeAdmin);
 
@@ -677,12 +683,14 @@ describe("管理者ユーザーの管理 API", () => {
       expect(findStored(fixtures.editorId)).toBeUndefined();
 
       // 削除された鈴木さんのトークン（有効期限内）でも、API を使えない
-      const meResponse = await request(app).get("/api/auth/me").set(asEditor);
+      const meResponse = await request(await listenOnLoopback(app))
+        .get("/api/auth/me")
+        .set(asEditor);
       expect(meResponse.status).toBe(401);
     });
 
     test("自分自身は削除できず 400 を返すこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .delete(`/api/auth/users/${fixtures.officeAdminId}`)
         .set(asOfficeAdmin);
 
@@ -697,10 +705,10 @@ describe("管理者ユーザーの管理 API", () => {
       waitForBothRequestsBeforeCounting();
 
       const [byTanaka, bySato] = await Promise.all([
-        request(app)
+        request(await listenOnLoopback(app))
           .delete(`/api/auth/users/${fixtures.secondAdminId}`)
           .set(asOfficeAdmin),
-        request(app)
+        request(await listenOnLoopback(app))
           .delete(`/api/auth/users/${fixtures.officeAdminId}`)
           .set(asSecondAdmin),
       ]);
@@ -720,7 +728,7 @@ describe("管理者ユーザーの管理 API", () => {
 
     test("自分の ID を大文字で指定しても、自分自身は削除できないこと", async () => {
       // 前提: ObjectId は大文字・小文字を区別せずに同じユーザーを指す
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .delete(`/api/auth/users/${fixtures.officeAdminId.toUpperCase()}`)
         .set(asOfficeAdmin);
 
@@ -730,7 +738,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("admin が2人以上いれば、ほかの admin を削除できること", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .delete(`/api/auth/users/${fixtures.secondAdminId}`)
         .set(asOfficeAdmin);
 
@@ -739,7 +747,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("存在しないユーザーなら 404 を返すこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .delete(`/api/auth/users/${fixtures.missingUserId}`)
         .set(asOfficeAdmin);
 
@@ -747,7 +755,7 @@ describe("管理者ユーザーの管理 API", () => {
     });
 
     test("editor には 403 を返し、削除しないこと", async () => {
-      const response = await request(app)
+      const response = await request(await listenOnLoopback(app))
         .delete(`/api/auth/users/${fixtures.secondAdminId}`)
         .set(asEditor);
 
