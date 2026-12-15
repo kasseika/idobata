@@ -21,23 +21,26 @@ const createApp = () => {
   return app;
 };
 
-/** 前のテストで起動したサーバー（テストの後に閉じられたかを次のテストで確かめる） */
-let serverFromPreviousTest: http.Server | undefined;
-
 describe("listenOnLoopback", () => {
-  test("サーバーを 127.0.0.1 で待ち受けた状態で返すこと", async () => {
-    const server = await listenOnLoopback(createApp());
-    serverFromPreviousTest = server;
+  describe("起動したサーバー", () => {
+    /** このテストで起動したサーバー（テストの後に閉じられたかを afterAll で確かめる） */
+    let startedServer: http.Server | undefined;
 
-    expect(server.listening).toBe(true);
-    expect(server.address()).toMatchObject({
-      address: "127.0.0.1",
-      family: "IPv4",
+    // ヘルパーの afterEach（サーバーを閉じる）の後に実行される
+    afterAll(() => {
+      expect(startedServer?.listening).toBe(false);
     });
-  });
 
-  test("前のテストで起動したサーバーは、テストの後に閉じられていること", () => {
-    expect(serverFromPreviousTest?.listening).toBe(false);
+    test("127.0.0.1 で待ち受けた状態で返し、テストの後に閉じられること", async () => {
+      const server = await listenOnLoopback(createApp());
+      startedServer = server;
+
+      expect(server.listening).toBe(true);
+      expect(server.address()).toMatchObject({
+        address: "127.0.0.1",
+        family: "IPv4",
+      });
+    });
   });
 
   test("返したサーバーへのリクエストは、テスト対象のアプリに届くこと", async () => {
