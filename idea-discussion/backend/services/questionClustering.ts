@@ -240,7 +240,7 @@ export const parseClusterQuestions = (
 };
 
 /** 散布図の記録（issue #301）。保存するのは ID と座標だけで、意見の文は表示のときに読む */
-export interface ClusterMapRecord {
+interface ClusterMapRecord {
   /** 意見ごとの座標と、属するクラスタの label（python-service の座標の順） */
   points: { problemId: string; x: number; y: number; label: number }[];
   /** クラスタごとの意見の件数・異なる書き手の人数・作った論点（論点にしなかったクラスタは null） */

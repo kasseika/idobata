@@ -35,7 +35,7 @@ type ClusterQuestionView =
     };
 
 /** 管理画面に返す散布図 */
-export interface ClusterMapView {
+interface ClusterMapView {
   createdAt: Date;
   embeddingModel: string;
   threshold: IQuestionClusterMap["threshold"];

@@ -305,7 +305,7 @@ export interface Question {
 }
 
 /** 散布図のクラスタから作った論点の、いまの状態（issue #301） */
-export type ClusterMapQuestion =
+type ClusterMapQuestion =
   /** 下限に届かず、論点にしなかった */
   | { kind: "none" }
   /** 論点を作ったが、その後に破棄された */

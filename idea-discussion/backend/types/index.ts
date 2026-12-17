@@ -421,7 +421,7 @@ export interface IOtherOpinions extends BaseDocument {
 }
 
 /** 散布図の意見の点（issue #301） */
-export interface IQuestionClusterMapPoint {
+interface IQuestionClusterMapPoint {
   problemId: Types.ObjectId;
   x: number;
   y: number;
@@ -430,7 +430,7 @@ export interface IQuestionClusterMapPoint {
 }
 
 /** 散布図のクラスタ（issue #301） */
-export interface IQuestionClusterMapCluster {
+interface IQuestionClusterMapCluster {
   label: number;
   problemCount: number;
   writerCount: number;

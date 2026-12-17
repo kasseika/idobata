@@ -198,7 +198,10 @@ const QuestionClusterMapBody: FC<{ state: LoadState }> = ({ state }) => {
                   {`${entry.cluster.problemCount}件`}
                 </td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                  {`${entry.cluster.writerCount}人`}
+                  {/* 書き手が分からない意見（インポート由来など）は人数に数えないため、0 人は「分からない」を表す */}
+                  {entry.cluster.writerCount > 0
+                    ? `${entry.cluster.writerCount}人`
+                    : "不明"}
                 </td>
               </tr>
             ))}

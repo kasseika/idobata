@@ -126,6 +126,25 @@ describe("QuestionClusterMapSection", () => {
     );
   });
 
+  test("書き手が分からない意見（インポート由来など）だけのまとまりは、書き手を「0人」ではなく「不明」と出す", async () => {
+    vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(
+      ok({
+        ...busTownMap,
+        clusters: busTownMap.clusters.map((cluster) => ({
+          ...cluster,
+          writerCount: 0,
+        })),
+      })
+    );
+
+    render(<QuestionClusterMapSection themeId={themeId} reloadKey={0} />);
+
+    const table = await screen.findByRole("table");
+    const [firstRow] = within(table).getAllByRole("row").slice(1);
+    expect(firstRow).toHaveTextContent("不明");
+    expect(firstRow).not.toHaveTextContent("0人");
+  });
+
   test("書き手の人数で数えるテーマでは、論点にしなかった理由を書き手の人数で示す", async () => {
     vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(
       ok({ ...busTownMap, threshold: { kind: "writers", min: 5 } })

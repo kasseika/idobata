@@ -5,7 +5,7 @@
  *       どの意見がどのまとまりに入り、どのまとまりが論点になったかを見られるようにする（広聴AIの散布図にならう）。
  * 仕様:
  *   - いま残っている論点のまとまりは、意見の多い順に「論点1」「論点2」…と番号を付け、決まった順の色で描く。
- *     まとまりの中心に番号を添え、色だけに頼らない
+ *     まとまりの上（中心の真上、いちばん上の点のさらに上）に番号の札を添え、色だけに頼らない。札で点を隠さないため
  *   - 論点にしなかったまとまりと、論点を作ったが破棄されたまとまりは、灰色で描く（先に描き、色の点の下にする）
  *   - 点にカーソルを合わせると、意見の文とまとまりを出す
  *   - 座標は縦横を同じ縮尺で描く（UMAP の距離の比を崩さないため）。軸の目盛りは描かない（軸そのものに意味が無いため）
@@ -46,12 +46,13 @@ const PLOT_PADDING = 28;
 const POINT_RADIUS = 5;
 const POINT_RING_WIDTH = 1.5;
 
-/** まとまりの中心に添える番号の札の大きさ */
+/** まとまりの上に添える番号の札の大きさと、いちばん上の点との間隔 */
 const BADGE_WIDTH = 44;
 const BADGE_HEIGHT = 20;
+const BADGE_GAP = 4;
 
 /** 散布図と凡例で共有する、まとまりごとの表示 */
-export interface ClusterLegendEntry {
+interface ClusterLegendEntry {
   cluster: ClusterMapCluster;
   /** いま残っている論点のまとまりの名前（「論点1」など）。それ以外は null */
   name: string | null;
@@ -140,7 +141,8 @@ const QuestionClusterScatterPlot: FC<QuestionClusterScatterPlotProps> = ({
     ...projectedPoints.filter((point) => point.isQuestion),
   ];
 
-  // 論点のまとまりの中心（点の平均）に番号の札を置く
+  // 論点のまとまりの中心（点の平均）の真上、いちばん上の点より上に番号の札を置く。
+  // 図の上端からはみ出す場合は、上端に収める
   const badges = entries.flatMap((entry) => {
     const members = projectedPoints.filter(
       (point) => point.label === entry.cluster.label
@@ -150,8 +152,11 @@ const QuestionClusterScatterPlot: FC<QuestionClusterScatterPlotProps> = ({
     }
     const centerX =
       members.reduce((sum, point) => sum + point.px, 0) / members.length;
-    const centerY =
-      members.reduce((sum, point) => sum + point.py, 0) / members.length;
+    const topY = Math.min(...members.map((point) => point.py));
+    const centerY = Math.max(
+      BADGE_HEIGHT / 2,
+      topY - POINT_RADIUS - BADGE_GAP - BADGE_HEIGHT / 2
+    );
     return [{ name: entry.name, color: entry.color, centerX, centerY }];
   });
 
@@ -160,7 +165,7 @@ const QuestionClusterScatterPlot: FC<QuestionClusterScatterPlotProps> = ({
   const hoveredEntry = hovered ? entryByLabel.get(hovered.label) : undefined;
 
   return (
-    <div className="relative">
+    <div className="relative max-w-3xl">
       <svg
         role="img"
         aria-label={`意見 ${clusterMap.points.length} 件の散布図。まとまりごとの内容は下の表にあります`}
