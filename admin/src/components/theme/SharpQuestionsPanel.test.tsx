@@ -51,6 +51,7 @@ vi.mock("../../services/api/apiClient", () => ({
   apiClient: {
     getQuestionsByTheme: vi.fn(),
     getQuestionLikeCounts: vi.fn(),
+    getQuestionClusterMap: vi.fn(),
     generateQuestions: vi.fn(),
     generateVisualReport: vi.fn(),
     generateDebateAnalysis: vi.fn(),
@@ -126,6 +127,8 @@ beforeEach(() => {
   vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
     ok([workStyleQuestion, evaluationQuestion])
   );
+  // 散布図の記録は無い（LLM 方式で作った論点だけ）。散布図のセクションの中身は QuestionClusterMapSection.test.tsx で検証する
+  vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(ok(null));
 });
 
 describe("SharpQuestionsPanel の重要論点一覧の「気になる」", () => {
@@ -1130,6 +1133,48 @@ describe("SharpQuestionsPanel の生成方法の選択（issue #296）", () => {
       expect(screen.getByRole("combobox", { name: "生成方法" })).toHaveValue(
         "llm"
       )
+    );
+  });
+});
+
+describe("SharpQuestionsPanel の意見の散布図（issue #301）", () => {
+  beforeEach(() => {
+    vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(ok({}));
+  });
+
+  test("論点の一覧の下に、テーマの意見の散布図のセクションを表示する", async () => {
+    renderPanel("clustering");
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "意見の散布図（クラスタリング方式）",
+      })
+    ).toBeInTheDocument();
+    expect(apiClient.getQuestionClusterMap).toHaveBeenCalledWith(theme._id);
+  });
+
+  test("論点を生成して一覧を読み直したら、散布図も読み直す", async () => {
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(ok([]));
+    vi.mocked(apiClient.generateQuestions).mockResolvedValue(
+      ok({
+        message: "Sharp questions regenerated successfully.",
+        savedCount: 2,
+        replacedDraftCount: 0,
+      })
+    );
+    const user = userEvent.setup();
+    renderPanel("clustering");
+    await waitFor(() =>
+      expect(apiClient.getQuestionClusterMap).toHaveBeenCalledTimes(1)
+    );
+
+    // 前提: 最初の一覧の読み込みでは、散布図を1回だけ読む
+    expect(apiClient.getQuestionClusterMap).toHaveBeenCalledTimes(1);
+
+    await user.click(await findEnabledGenerateButton("生成する"));
+
+    await waitFor(() =>
+      expect(apiClient.getQuestionClusterMap).toHaveBeenCalledTimes(2)
     );
   });
 });
