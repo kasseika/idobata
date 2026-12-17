@@ -78,6 +78,7 @@ vi.mock("../controllers/adminController.js", () => ({
 vi.mock("../controllers/questionController.js", () => ({
   getQuestionDetails: respondOk(),
   getQuestionLikeCounts: respondOk(),
+  getQuestionClusterMap: respondOk(),
   getQuestionsByTheme: respondOk(),
   publishDraftQuestions: respondOk(),
   discardDraftQuestions: respondOk(),

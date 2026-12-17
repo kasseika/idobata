@@ -53,6 +53,7 @@ vi.mock("../models/PipelineConfigChangeLog.js", () => ({
   default: modelMock(),
 }));
 vi.mock("../models/ThemeDocument.js", () => ({ default: modelMock() }));
+vi.mock("../models/QuestionClusterMap.js", () => ({ default: modelMock() }));
 vi.mock("../models/ThemeDocumentChangeLog.js", () => ({
   default: modelMock(),
 }));
@@ -67,6 +68,7 @@ import OtherOpinions from "../models/OtherOpinions.js";
 import PipelineConfigChangeLog from "../models/PipelineConfigChangeLog.js";
 import PolicyDraft from "../models/PolicyDraft.js";
 import Problem from "../models/Problem.js";
+import QuestionClusterMap from "../models/QuestionClusterMap.js";
 import QuestionLink from "../models/QuestionLink.js";
 import QuestionVisualReport from "../models/QuestionVisualReport.js";
 import ReportExample from "../models/ReportExample.js";
@@ -120,6 +122,10 @@ describe("deleteTheme の関連データ削除", () => {
     });
     // テーマの参考資料（issue #200）
     expect(ThemeDocument.deleteMany).toHaveBeenCalledWith({
+      themeId: ids.themeId,
+    });
+    // 重要論点の散布図の記録（課題の ID と座標を持つ。issue #301）
+    expect(QuestionClusterMap.deleteMany).toHaveBeenCalledWith({
       themeId: ids.themeId,
     });
     // 重要論点にひもづくデータ

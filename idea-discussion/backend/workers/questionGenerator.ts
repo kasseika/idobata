@@ -9,6 +9,7 @@
  *         論点を1つ作る（ステージ question_generation_cluster）。下限は、テーマに最小寄与人数 k があれば
  *         書き手 k 人（書き手の特定を防ぐため。issue #146）、無ければ意見 DEFAULT_MIN_OPINIONS 件
  *         （インポートした意見も数える）。論点の sourceProblemIds にクラスタの課題を記録する。
+ *         論点を保存できたら、散布図の記録（意見ごとの座標・クラスタ・作った論点）を保存する（issue #301）。
  * 注意: 生成後、各論点に対して linkQuestionToAllItems を非同期でトリガーする（どちらの方式でも同じ）。
  *       新しい論点は下書き（status: draft）として保存し、管理者が公開するまで参加者に見せない（issue #272）。
  *       クラスタリングの方式で論点を作れなかったとき（python-service の失敗、課題が少ない、
@@ -27,6 +28,7 @@ import { isValidMinContributors } from "../constants/minContributors.js";
 import { DEFAULT_EMBEDDING_MODEL } from "../constants/pipelineStages.js";
 import { DEFAULT_QUESTION_GENERATION_METHOD } from "../constants/questionGenerationMethods.js";
 import Problem from "../models/Problem.js";
+import QuestionClusterMap from "../models/QuestionClusterMap.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Theme from "../models/Theme.js";
 import { clusterProblems } from "../services/embedding/embeddingService.js";
@@ -38,6 +40,7 @@ import {
   CLUSTER_QUESTIONS_SCHEMA,
   type CandidateThreshold,
   DEFAULT_MIN_OPINIONS,
+  buildClusterMap,
   firstSentence,
   parseClusterQuestions,
   selectClusterCandidates,
@@ -343,20 +346,30 @@ async function generateQuestionsFromClusters(
 
   // 4. 候補ごとの論点を、根拠の課題とともに下書きで保存する
   const savedIds: string[] = [];
+  const questionIdByLabel = new Map<number, string>();
   for (const candidate of candidates) {
     const question = questions.get(candidate.label);
     if (!question) {
       continue;
     }
-    savedIds.push(
-      await saveDraftQuestion(themeId, {
-        questionText: question.question,
-        tagLine: question.tagLine,
-        tags: question.tags,
-        sourceProblemIds: candidate.problemIds,
-      })
-    );
+    const savedId = await saveDraftQuestion(themeId, {
+      questionText: question.question,
+      tagLine: question.tagLine,
+      tags: question.tags,
+      sourceProblemIds: candidate.problemIds,
+    });
+    savedIds.push(savedId);
+    questionIdByLabel.set(candidate.label, savedId);
   }
+
+  // 5. 散布図の記録を保存する（issue #301）。論点を1件も保存できなかったときは、ここに来ない
+  await QuestionClusterMap.create({
+    themeId,
+    embeddingModel,
+    seed: clustering.seed,
+    threshold,
+    ...buildClusterMap(clustering, authorIdByProblemId, questionIdByLabel),
+  });
   console.log(
     `[QuestionGenerator] Successfully processed ${savedIds.length} clustered questions (new or existing).`
   );

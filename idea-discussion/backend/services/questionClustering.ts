@@ -6,6 +6,8 @@
  *       - firstSentence: 課題文の最初の1文を切り出す
  *       - selectClusterCandidates: 下限（書き手の人数か意見の件数）を満たすクラスタを論点の候補にし、代表的な意見を選ぶ
  *       - parseClusterQuestions: LLM の応答を検証し、候補ごとの論点を取り出す
+ *       - buildClusterMap: 散布図のために、意見ごとの座標とクラスタ、クラスタごとの件数・書き手の人数・
+ *         作った論点を1つの記録にまとめる（issue #301）
  * 注意: 書き手は resolveAuthorIds（最小寄与人数 k と同じ物差し）で求めたものを受け取る。
  *       書き手が分からない課題（インポート由来など）は、書き手の人数に数えない。
  */
@@ -26,6 +28,13 @@ const SENTENCE_END = "。";
 export interface ProblemCluster {
   label: number;
   memberIds: string[];
+}
+
+/** python-service が返す、意見ごとの2次元の座標（クラスタ分けに使った UMAP の座標。issue #301） */
+export interface ProblemCoordinate {
+  id: string;
+  x: number;
+  y: number;
 }
 
 /**
@@ -68,6 +77,20 @@ export const firstSentence = (text: string): string => {
 };
 
 /**
+ * 課題の異なる書き手の人数を数える（書き手が分からない課題は数えない）
+ */
+const countWriters = (
+  problemIds: string[],
+  authorIdByProblemId: Map<string, string>
+): number =>
+  new Set(
+    problemIds.flatMap((id) => {
+      const authorId = authorIdByProblemId.get(id);
+      return authorId === undefined ? [] : [authorId];
+    })
+  ).size;
+
+/**
  * クラスタから、下限を満たすものを論点の候補にする
  *
  * @param clusters - python-service が返したクラスタ（memberIds は重心に近い順）
@@ -86,14 +109,9 @@ export const selectClusterCandidates = (
 ): ClusterCandidate[] => {
   const candidates: ClusterCandidate[] = [];
   for (const cluster of clusters) {
-    const writers = new Set(
-      cluster.memberIds.flatMap((id) => {
-        const authorId = authorIdByProblemId.get(id);
-        return authorId === undefined ? [] : [authorId];
-      })
-    );
+    const writerCount = countWriters(cluster.memberIds, authorIdByProblemId);
     const size =
-      threshold.kind === "writers" ? writers.size : cluster.memberIds.length;
+      threshold.kind === "writers" ? writerCount : cluster.memberIds.length;
     if (size < threshold.min) {
       continue;
     }
@@ -117,7 +135,7 @@ export const selectClusterCandidates = (
     candidates.push({
       label: cluster.label,
       problemIds: cluster.memberIds,
-      writerCount: writers.size,
+      writerCount,
       representativeIds,
     });
   }
@@ -219,4 +237,59 @@ export const parseClusterQuestions = (
     throw new Error(`論点が無い候補があります: ${missing.join(", ")}`);
   }
   return questions;
+};
+
+/** 散布図の記録（issue #301）。保存するのは ID と座標だけで、意見の文は表示のときに読む */
+export interface ClusterMapRecord {
+  /** 意見ごとの座標と、属するクラスタの label（python-service の座標の順） */
+  points: { problemId: string; x: number; y: number; label: number }[];
+  /** クラスタごとの意見の件数・異なる書き手の人数・作った論点（論点にしなかったクラスタは null） */
+  clusters: {
+    label: number;
+    problemCount: number;
+    writerCount: number;
+    questionId: string | null;
+  }[];
+}
+
+/**
+ * クラスタリングの結果と作った論点から、散布図の記録を作る
+ *
+ * @param clustering - python-service が返したクラスタと、意見ごとの座標
+ * @param authorIdByProblemId - 課題 ID → 書き手。書き手が分からない課題はエントリを持たない
+ * @param questionIdByLabel - 論点にしたクラスタの label → 保存した論点の ID
+ * @throws 座標の無い意見や、どのクラスタにも属さない座標がある場合（python-service の応答の不整合）
+ * 注意: 書き手の人数は、論点の候補を選ぶときと同じ数え方（countWriters）にする。
+ */
+export const buildClusterMap = (
+  clustering: { clusters: ProblemCluster[]; coordinates: ProblemCoordinate[] },
+  authorIdByProblemId: Map<string, string>,
+  questionIdByLabel: Map<number, string>
+): ClusterMapRecord => {
+  const labelByProblemId = new Map(
+    clustering.clusters.flatMap((cluster) =>
+      cluster.memberIds.map((id) => [id, cluster.label] as const)
+    )
+  );
+  if (labelByProblemId.size !== clustering.coordinates.length) {
+    throw new Error(
+      `クラスタの意見の件数（${labelByProblemId.size}）と座標の件数（${clustering.coordinates.length}）が合いません`
+    );
+  }
+  const points = clustering.coordinates.map(({ id, x, y }) => {
+    const label = labelByProblemId.get(id);
+    if (label === undefined) {
+      throw new Error(`どのクラスタにも属さない座標があります: ${id}`);
+    }
+    return { problemId: id, x, y, label };
+  });
+  return {
+    points,
+    clusters: clustering.clusters.map((cluster) => ({
+      label: cluster.label,
+      problemCount: cluster.memberIds.length,
+      writerCount: countWriters(cluster.memberIds, authorIdByProblemId),
+      questionId: questionIdByLabel.get(cluster.label) ?? null,
+    })),
+  };
 };

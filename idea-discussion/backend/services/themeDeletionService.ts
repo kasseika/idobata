@@ -7,7 +7,8 @@
  * 削除対象: チャットスレッド・課題・解決策・インポート項目・重要論点、重要論点にひもづく
  *           リンク・政策ドラフト・ダイジェスト・討論分析・ビジュアルレポート・レポート例、
  *           課題・解決策・重要論点へのいいね、その他の意見（OtherOpinions）、
- *           テーマの参考資料（ThemeDocument。issue #200）、テーマ本体。
+ *           テーマの参考資料（ThemeDocument。issue #200）、重要論点の散布図の記録（QuestionClusterMap。issue #301）、
+ *           テーマ本体。
  * 削除しないもの: 設定変更の監査ログ（PipelineConfigChangeLog・ThemeDocumentChangeLog。参加者のデータではないため）、
  *                 python-service（ChromaDB）の埋め込みベクトル（本文を含まず、削除APIがないため）、
  *                 ユーザー（表示名。テーマをまたいで使われるため）。
@@ -23,6 +24,7 @@ import Like from "../models/Like.js";
 import OtherOpinions from "../models/OtherOpinions.js";
 import PolicyDraft from "../models/PolicyDraft.js";
 import Problem from "../models/Problem.js";
+import QuestionClusterMap from "../models/QuestionClusterMap.js";
 import QuestionLink from "../models/QuestionLink.js";
 import QuestionVisualReport from "../models/QuestionVisualReport.js";
 import ReportExample from "../models/ReportExample.js";
@@ -69,6 +71,7 @@ export const deleteThemeWithRelatedData = async (
     SharpQuestion.deleteMany(byTheme),
     OtherOpinions.deleteMany(byTheme),
     ThemeDocument.deleteMany(byTheme),
+    QuestionClusterMap.deleteMany(byTheme),
   ]);
 
   await Theme.findByIdAndDelete(themeId);

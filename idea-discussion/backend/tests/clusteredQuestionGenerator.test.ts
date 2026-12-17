@@ -8,6 +8,7 @@
  *       - 候補ごとの代表の意見を1回の LLM 呼び出しで渡し、論点を下書きとして保存する
  *       - 論点の sourceProblemIds に、クラスタに属する課題を記録する
  *       - LLM の応答が候補と合わなければ、1件も保存しない
+ *       - 論点を保存できたら、散布図の記録（意見ごとの座標・クラスタ・作った論点）を保存する（issue #301）
  *       - 論点を作れなかったときは例外を投げ、管理画面に失敗を伝える。管理者が対処できる理由
  *         （条件を満たすクラスタが無い、課題が少ない、python-service に接続できない、最小寄与人数が不正）は
  *         QuestionGenerationError にし、管理画面に理由を表示できるようにする（issue #296）
@@ -83,6 +84,9 @@ vi.mock("../models/SharpQuestion.js", () => ({
     }),
   },
 }));
+vi.mock("../models/QuestionClusterMap.js", () => ({
+  default: { create: vi.fn().mockResolvedValue({}) },
+}));
 vi.mock("../services/embedding/embeddingService.js", () => ({
   clusterProblems: vi.fn(),
 }));
@@ -103,6 +107,7 @@ vi.mock("../workers/linkingWorker.js", () => ({
 }));
 
 import { AxiosError, type AxiosResponse } from "axios";
+import QuestionClusterMap from "../models/QuestionClusterMap.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import { clusterProblems } from "../services/embedding/embeddingService.js";
 import { callLLM } from "../services/llmService.js";
@@ -129,6 +134,14 @@ const TWO_CLUSTERS = {
       label: 1,
       memberIds: ["650000000000000000000104", "650000000000000000000105"],
     },
+  ],
+  // 散布図のための意見ごとの座標（課題の順）
+  coordinates: [
+    { id: "650000000000000000000101", x: 1.25, y: 3.5 },
+    { id: "650000000000000000000102", x: 1.5, y: 3 },
+    { id: "650000000000000000000103", x: 2, y: 3.25 },
+    { id: "650000000000000000000104", x: -4, y: -1 },
+    { id: "650000000000000000000105", x: -3.5, y: -1.5 },
   ],
 };
 
@@ -215,6 +228,36 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow();
   });
 
+  test("論点を保存したら、散布図の記録（座標・クラスタ・作った論点・生成の条件）を保存する（issue #301）", async () => {
+    // 前提: 意見3件以上の本数の話題（label 0）だけが論点になり、ID 650000000000000000000011 で保存される
+    await generateSharpQuestions(THEME_ID);
+
+    expect(QuestionClusterMap.create).toHaveBeenCalledTimes(1);
+    expect(QuestionClusterMap.create).toHaveBeenCalledWith({
+      themeId: THEME_ID,
+      embeddingModel: "openai/text-embedding-3-small",
+      seed: 0,
+      threshold: { kind: "opinions", min: 3 },
+      points: [
+        { problemId: "650000000000000000000101", x: 1.25, y: 3.5, label: 0 },
+        { problemId: "650000000000000000000102", x: 1.5, y: 3, label: 0 },
+        { problemId: "650000000000000000000103", x: 2, y: 3.25, label: 0 },
+        { problemId: "650000000000000000000104", x: -4, y: -1, label: 1 },
+        { problemId: "650000000000000000000105", x: -3.5, y: -1.5, label: 1 },
+      ],
+      clusters: [
+        {
+          label: 0,
+          problemCount: 3,
+          writerCount: 3,
+          questionId: "650000000000000000000011",
+        },
+        // 意見が2件で下限に届かず、論点にしなかったクラスタ
+        { label: 1, problemCount: 2, writerCount: 2, questionId: null },
+      ],
+    });
+  });
+
   test("テーマに埋め込みモデルの設定が無ければ、既定のモデルを使う", async () => {
     themeFindById.mockResolvedValue({
       questionGenerationMethod: "clustering",
@@ -299,6 +342,8 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow();
 
     expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
+    // 論点が無い散布図は作らない
+    expect(QuestionClusterMap.create).not.toHaveBeenCalled();
   });
 
   test("最小寄与人数の設定が無ければ、書き手が分からない課題（インポート由来）だけでも論点を作る", async () => {
@@ -346,6 +391,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
           memberIds: ["650000000000000000000104", "650000000000000000000105"],
         },
       ],
+      coordinates: TWO_CLUSTERS.coordinates,
     });
 
     const generation = generateSharpQuestions(THEME_ID);

@@ -1,0 +1,235 @@
+/**
+ * 重要論点の散布図を管理画面に返すサービスのテスト（issue #301）
+ *
+ * 目的: getLatestClusterMap が次のように動くことを確かめる。
+ *       - テーマの論点が1件でも残っている記録のうち、最新のものを選ぶ
+ *       - クラスタごとに、作った論点の文と状態を添える。論点にしなかったクラスタと、
+ *         作ったが破棄された論点のクラスタを区別する。状態を持たない既存の論点は公開中として扱う
+ *       - 意見の点に、課題文の最初の1文を添える。課題が削除されていれば文は null にする
+ *       - 最小寄与人数 k が有効なテーマでは、課題の文を読まず、点に文も課題の ID も付けない（issue #146）
+ *       - 記録が無ければ null、テーマが無ければ themeNotFound を返す
+ * 前提: Mongoose のモデルはモックする。課題・論点は架空のものを使う。
+ */
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+const ids = vi.hoisted(() => ({
+  themeId: "650000000000000000000001",
+  busQuestionId: "650000000000000000000011",
+  fareQuestionId: "650000000000000000000012",
+  busProblem1: "650000000000000000000101",
+  busProblem2: "650000000000000000000102",
+  fareProblem: "650000000000000000000103",
+  smallTopicProblem: "650000000000000000000104",
+}));
+
+/** Mongoose のクエリを模したオブジェクト。select・sort・lean を連鎖させても同じ値を返す */
+const queryResolvingTo = (value: unknown) => {
+  const query = {
+    select: () => query,
+    sort: () => query,
+    lean: () => query,
+    // biome-ignore lint/suspicious/noThenProperty: Mongoose のクエリは thenable なので再現する
+    then: (resolve: (value: unknown) => unknown) => resolve(value),
+  };
+  return query;
+};
+
+const mocks = vi.hoisted(() => ({
+  themeFindById: vi.fn(),
+  questionFind: vi.fn(),
+  mapFindOne: vi.fn(),
+  problemFind: vi.fn(),
+}));
+
+vi.mock("../models/Theme.js", () => ({
+  default: {
+    findById: (...args: unknown[]) =>
+      queryResolvingTo(mocks.themeFindById(...args)),
+  },
+}));
+vi.mock("../models/SharpQuestion.js", () => ({
+  default: {
+    find: (...args: unknown[]) => queryResolvingTo(mocks.questionFind(...args)),
+  },
+}));
+vi.mock("../models/QuestionClusterMap.js", () => ({
+  default: {
+    findOne: (...args: unknown[]) =>
+      queryResolvingTo(mocks.mapFindOne(...args)),
+  },
+}));
+vi.mock("../models/Problem.js", () => ({
+  default: {
+    find: (...args: unknown[]) => queryResolvingTo(mocks.problemFind(...args)),
+  },
+}));
+
+import { getLatestClusterMap } from "../services/questionClusterMapService.js";
+
+const CREATED_AT = new Date("2026-12-01T10:00:00Z");
+
+/** 保存済みの記録: 本数の話題（論点あり）・運賃の話題（論点を作ったが破棄済み）・小さな話題（論点にしなかった） */
+const STORED_MAP = {
+  themeId: ids.themeId,
+  embeddingModel: "openai/text-embedding-3-small",
+  seed: 0,
+  threshold: { kind: "opinions", min: 2 },
+  createdAt: CREATED_AT,
+  points: [
+    { problemId: ids.busProblem1, x: 1, y: 2, label: 0 },
+    { problemId: ids.busProblem2, x: 1.5, y: 2.5, label: 0 },
+    { problemId: ids.fareProblem, x: -3, y: 0, label: 1 },
+    { problemId: ids.smallTopicProblem, x: 4, y: -2, label: 2 },
+  ],
+  clusters: [
+    {
+      label: 0,
+      problemCount: 2,
+      writerCount: 2,
+      questionId: ids.busQuestionId,
+    },
+    {
+      label: 1,
+      problemCount: 1,
+      writerCount: 1,
+      questionId: ids.fareQuestionId,
+    },
+    { label: 2, problemCount: 1, writerCount: 1, questionId: null },
+  ],
+};
+
+describe("getLatestClusterMap", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.themeFindById.mockReturnValue({ minContributors: null });
+    // 残っている論点は本数の論点だけ（状態を持たない既存の論点）。運賃の論点は破棄された
+    mocks.questionFind.mockReturnValue([
+      {
+        _id: ids.busQuestionId,
+        questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+      },
+    ]);
+    mocks.mapFindOne.mockReturnValue(STORED_MAP);
+    mocks.problemFind.mockReturnValue([
+      {
+        _id: ids.busProblem1,
+        statement:
+          "バスの本数が少なく通院に困る。この課題は、ユーザーが通院の話をした際に述べたものである。",
+      },
+      { _id: ids.busProblem2, statement: "夕方の便がなく買い物に行けない。" },
+      { _id: ids.fareProblem, statement: "運賃が高く通学の負担が重い。" },
+      // smallTopicProblem は削除された
+    ]);
+  });
+
+  test("テーマの論点が残っている記録のうち、最新のものを探す", async () => {
+    await getLatestClusterMap(ids.themeId);
+
+    const [condition] = mocks.mapFindOne.mock.calls[0];
+    expect(condition).toEqual({
+      themeId: ids.themeId,
+      "clusters.questionId": { $in: [ids.busQuestionId] },
+    });
+  });
+
+  test("クラスタに、論点の文と状態を添え、論点にしなかったクラスタと破棄された論点を区別する", async () => {
+    const result = await getLatestClusterMap(ids.themeId);
+
+    expect(result).toMatchObject({
+      kind: "found",
+      map: {
+        createdAt: CREATED_AT,
+        embeddingModel: "openai/text-embedding-3-small",
+        threshold: { kind: "opinions", min: 2 },
+        opinionTextsHidden: false,
+        clusters: [
+          {
+            label: 0,
+            problemCount: 2,
+            writerCount: 2,
+            // 状態を持たない既存の論点は公開中として扱う
+            question: {
+              kind: "exists",
+              id: ids.busQuestionId,
+              questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+              status: "published",
+            },
+          },
+          {
+            label: 1,
+            problemCount: 1,
+            writerCount: 1,
+            question: { kind: "deleted" },
+          },
+          {
+            label: 2,
+            problemCount: 1,
+            writerCount: 1,
+            question: { kind: "none" },
+          },
+        ],
+      },
+    });
+  });
+
+  test("意見の点に課題文の最初の1文を添え、削除された課題の文は null にする。課題の ID は返さない", async () => {
+    const result = await getLatestClusterMap(ids.themeId);
+
+    expect(result.kind === "found" && result.map?.points).toEqual([
+      { x: 1, y: 2, label: 0, text: "バスの本数が少なく通院に困る。" },
+      { x: 1.5, y: 2.5, label: 0, text: "夕方の便がなく買い物に行けない。" },
+      { x: -3, y: 0, label: 1, text: "運賃が高く通学の負担が重い。" },
+      { x: 4, y: -2, label: 2, text: null },
+    ]);
+  });
+
+  test("下書きの論点は、状態を下書きとして返す", async () => {
+    mocks.questionFind.mockReturnValue([
+      {
+        _id: ids.busQuestionId,
+        questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+        status: "draft",
+      },
+    ]);
+
+    const result = await getLatestClusterMap(ids.themeId);
+
+    expect(
+      result.kind === "found" && result.map?.clusters[0].question
+    ).toMatchObject({ kind: "exists", status: "draft" });
+  });
+
+  test("最小寄与人数 k が有効なテーマでは、課題の文を読まず、点には座標とクラスタだけを返す", async () => {
+    mocks.themeFindById.mockReturnValue({ minContributors: 5 });
+
+    const result = await getLatestClusterMap(ids.themeId);
+
+    expect(mocks.problemFind).not.toHaveBeenCalled();
+    expect(result.kind === "found" && result.map?.opinionTextsHidden).toBe(
+      true
+    );
+    expect(result.kind === "found" && result.map?.points).toEqual([
+      { x: 1, y: 2, label: 0, text: null },
+      { x: 1.5, y: 2.5, label: 0, text: null },
+      { x: -3, y: 0, label: 1, text: null },
+      { x: 4, y: -2, label: 2, text: null },
+    ]);
+  });
+
+  test("論点が残っている記録が無ければ、記録なしを返す", async () => {
+    mocks.mapFindOne.mockReturnValue(null);
+
+    await expect(getLatestClusterMap(ids.themeId)).resolves.toEqual({
+      kind: "found",
+      map: null,
+    });
+  });
+
+  test("テーマが無ければ themeNotFound を返す", async () => {
+    mocks.themeFindById.mockReturnValue(null);
+
+    await expect(getLatestClusterMap(ids.themeId)).resolves.toEqual({
+      kind: "themeNotFound",
+    });
+  });
+});
