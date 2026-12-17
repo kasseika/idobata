@@ -4,6 +4,7 @@
 目的: 課題の文をクラスタに分ける処理が、はっきり分かれた話題を正しく分けること、
       種を固定すれば結果が変わらないこと、各クラスタの意見を重心に近い順に返すこと、
       件数が少なすぎるときは 400 を返すことを確かめる（issue #277）。
+      散布図のために、クラスタ分けに使った2次元の座標を意見ごとに返すことも確かめる（issue #301）。
 前提: 埋め込みは外部 API を呼ばず、3つの塊からなる架空の点に差し替える。
 """
 
@@ -54,7 +55,7 @@ class TestClusterForQuestions:
         """はっきり分かれた3つの話題を、3つのクラスタに分ける（件数 60 の推奨数は 4 なので個数を指定する）"""
         points, truth = build_blobs()
 
-        groups = cluster_for_questions(points, n_clusters=3, seed=0)
+        groups = cluster_for_questions(points, n_clusters=3, seed=0).groups
 
         assert len(groups) == 3
         assert adjusted_rand_score(truth, labels_from(groups, len(points))) == 1.0
@@ -63,7 +64,7 @@ class TestClusterForQuestions:
         """どの意見も、ちょうど1つのクラスタに入る"""
         points, _ = build_blobs()
 
-        groups = cluster_for_questions(points, n_clusters=4, seed=0)
+        groups = cluster_for_questions(points, n_clusters=4, seed=0).groups
 
         assert sorted(i for group in groups for i in group) == list(range(len(points)))
 
@@ -81,10 +82,35 @@ class TestClusterForQuestions:
         # 最初の塊の1件を、塊の外側へずらす（重心から最も遠くなる）
         points[0] = points[0] + np.eye(1, 16, 5)[0] * 6
 
-        groups = cluster_for_questions(points, n_clusters=3, seed=0)
+        groups = cluster_for_questions(points, n_clusters=3, seed=0).groups
 
         first_topic = next(group for group in groups if 1 in group)
         assert first_topic[-1] == 0
+
+    def test_returns_2d_coordinates_for_every_item(self):
+        """散布図のために、意見ごとの2次元の座標（有限の数）を入力と同じ順で返す"""
+        points, _ = build_blobs()
+
+        result = cluster_for_questions(points, n_clusters=3, seed=0)
+
+        assert len(result.coordinates) == len(points)
+        assert all(
+            len(xy) == 2 and all(np.isfinite(v) for v in xy)
+            for xy in result.coordinates
+        )
+
+    def test_items_of_same_cluster_are_placed_close_together(self):
+        """座標はクラスタ分けに使ったものなので、どの意見も、自分のクラスタの中心に最も近い"""
+        points, _ = build_blobs()
+
+        result = cluster_for_questions(points, n_clusters=3, seed=0)
+
+        coords = np.array(result.coordinates)
+        centers = [coords[group].mean(axis=0) for group in result.groups]
+        for label, group in enumerate(result.groups):
+            for i in group:
+                distances = [np.linalg.norm(coords[i] - c) for c in centers]
+                assert int(np.argmin(distances)) == label
 
 
 @pytest.fixture
@@ -130,6 +156,14 @@ class TestClusterQuestionsEndpoint:
         assert body["nClusters"] == 3
         assert body["seed"] == 0
         member_sets = sorted(sorted(c["memberIds"]) for c in body["clusters"])
+        # 散布図のための座標を、入力と同じ順で意見ごとに返す（issue #301）
+        assert [point["id"] for point in body["coordinates"]] == [
+            item["id"] for item in items
+        ]
+        assert all(
+            isinstance(point["x"], float) and isinstance(point["y"], float)
+            for point in body["coordinates"]
+        )
         assert member_sets == sorted(
             sorted(f"problem-{i}" for i in range(t * 10, t * 10 + 10)) for t in range(3)
         )

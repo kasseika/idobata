@@ -6,9 +6,13 @@
       埋め込みを長さ1に正規化 → UMAP（2次元）→ KMeans で細かく分ける → 細かいクラスタの重心を
       Ward 法で目的の個数に統合する。
 個数: 件数 n から max(2, min(10, round(n^(1/3))))（広聴AIの推奨式と同じ）。
+座標: クラスタ分けに使った UMAP の2次元の座標を、散布図のために意見ごとに返す（issue #301）。
+      図のまとまりと論点のまとまりが一致するよう、表示用に別の次元削減はしない。
 注意: - 乱数の種を受け取り、UMAP と KMeans の両方に渡す。種が同じなら結果は変わらない。
       - 比較の実験（experiments/question_clustering）も、この関数を使う。
 """
+
+from typing import NamedTuple
 
 import numpy as np
 from scipy.cluster.hierarchy import fcluster, linkage
@@ -59,6 +63,15 @@ def reduce_with_umap(embeddings: np.ndarray, dimensions: int, seed: int) -> np.n
     return reducer.fit_transform(embeddings)
 
 
+class QuestionClustering(NamedTuple):
+    """重要論点のためのクラスタリングの結果"""
+
+    # クラスタごとの、意見の位置（入力の順番）。重心に近い順
+    groups: list[list[int]]
+    # 意見ごとの2次元の座標 (x, y)。入力と同じ順。クラスタ分けに使った UMAP の座標
+    coordinates: list[tuple[float, float]]
+
+
 def cluster_kouchou(embeddings: np.ndarray, n_clusters: int, seed: int) -> np.ndarray:
     """
     UMAP（2次元）→ KMeans で細かく分け、その重心を Ward 法で n_clusters 個に統合する。
@@ -66,6 +79,14 @@ def cluster_kouchou(embeddings: np.ndarray, n_clusters: int, seed: int) -> np.nd
     細かいクラスタの数は n_clusters の2乗（件数と上限を超えない）とする。
     戻り値は、入力と同じ順のクラスタ番号（0 から n_clusters - 1）。
     """
+    labels, _ = cluster_kouchou_with_coordinates(embeddings, n_clusters, seed)
+    return labels
+
+
+def cluster_kouchou_with_coordinates(
+    embeddings: np.ndarray, n_clusters: int, seed: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """cluster_kouchou と同じ手順で分け、クラスタ番号と、分けるのに使った2次元の座標を返す"""
     coords = reduce_with_umap(normalize(embeddings), dimensions=2, seed=seed)
     fine = max(
         n_clusters,
@@ -73,26 +94,29 @@ def cluster_kouchou(embeddings: np.ndarray, n_clusters: int, seed: int) -> np.nd
     )
     kmeans = KMeans(n_clusters=fine, random_state=seed, n_init="auto").fit(coords)
     if fine == n_clusters:
-        return kmeans.labels_
+        return kmeans.labels_, coords
     # 細かいクラスタの重心が、統合後のどのクラスタに入るか（fcluster は1から数える）
     center_to_cluster = fcluster(
         linkage(kmeans.cluster_centers_, method="ward"),
         t=n_clusters,
         criterion="maxclust",
     )
-    return center_to_cluster[kmeans.labels_] - 1
+    return center_to_cluster[kmeans.labels_] - 1, coords
 
 
 def cluster_for_questions(
     embeddings: np.ndarray, n_clusters: int, seed: int
-) -> list[list[int]]:
+) -> QuestionClustering:
     """
     埋め込みをクラスタに分け、クラスタごとに、意見の位置（入力の順番）を重心に近い順に並べて返す。
+    あわせて、意見ごとの2次元の座標（クラスタ分けに使ったもの）を入力と同じ順で返す。
 
     重心への近さはコサイン類似度で測る。類似度が同じときは入力の順を保つ。
     空のクラスタは返さない。
     """
-    labels = cluster_kouchou(embeddings, n_clusters=n_clusters, seed=seed)
+    labels, coords = cluster_kouchou_with_coordinates(
+        embeddings, n_clusters=n_clusters, seed=seed
+    )
     unit = normalize(embeddings)
     groups = []
     for label in sorted(set(labels.tolist())):
@@ -100,4 +124,7 @@ def cluster_for_questions(
         centroid = unit[indices].mean(axis=0)
         order = np.argsort(-(unit[indices] @ centroid), kind="stable")
         groups.append(indices[order].tolist())
-    return groups
+    return QuestionClustering(
+        groups=groups,
+        coordinates=[(float(x), float(y)) for x, y in coords],
+    )
