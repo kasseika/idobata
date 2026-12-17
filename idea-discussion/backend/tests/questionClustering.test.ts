@@ -274,5 +274,19 @@ describe("buildClusterMap", () => {
         new Map()
       )
     ).toThrow();
+    // 件数は合っていても、同じ意見の座標が2つあり、別の意見の座標が無い
+    expect(() =>
+      buildClusterMap(
+        {
+          clusters,
+          coordinates: [
+            ...coordinates.slice(0, 4),
+            { id: "problem-本数1", x: 0, y: 0 },
+          ],
+        },
+        authorIds,
+        new Map()
+      )
+    ).toThrow();
   });
 });

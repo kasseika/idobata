@@ -258,7 +258,7 @@ interface ClusterMapRecord {
  * @param clustering - python-service が返したクラスタと、意見ごとの座標
  * @param authorIdByProblemId - 課題 ID → 書き手。書き手が分からない課題はエントリを持たない
  * @param questionIdByLabel - 論点にしたクラスタの label → 保存した論点の ID
- * @throws 座標の無い意見や、どのクラスタにも属さない座標がある場合（python-service の応答の不整合）
+ * @throws 座標の無い意見や、どのクラスタにも属さない座標、同じ意見の座標が2つある場合（python-service の応答の不整合）
  * 注意: 書き手の人数は、論点の候補を選ぶときと同じ数え方（countWriters）にする。
  */
 export const buildClusterMap = (
@@ -271,9 +271,14 @@ export const buildClusterMap = (
       cluster.memberIds.map((id) => [id, cluster.label] as const)
     )
   );
-  if (labelByProblemId.size !== clustering.coordinates.length) {
+  const coordinateIds = new Set(clustering.coordinates.map(({ id }) => id));
+  // 件数だけでなく ID の重なりも確かめ、同じ意見の座標が2つあって別の意見の座標が無い応答を受け付けない
+  if (
+    labelByProblemId.size !== clustering.coordinates.length ||
+    coordinateIds.size !== clustering.coordinates.length
+  ) {
     throw new Error(
-      `クラスタの意見の件数（${labelByProblemId.size}）と座標の件数（${clustering.coordinates.length}）が合いません`
+      `クラスタの意見と座標が1対1に対応しません（意見 ${labelByProblemId.size} 件・座標 ${clustering.coordinates.length} 件・座標の意見 ${coordinateIds.size} 件）`
     );
   }
   const points = clustering.coordinates.map(({ id, x, y }) => {
