@@ -62,6 +62,7 @@ const CLUSTER_MAP = {
         kind: "exists",
         id: "650000000000000000000011",
         questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+        tagLine: "通院に使えるバスの便",
         status: "draft",
       },
     },

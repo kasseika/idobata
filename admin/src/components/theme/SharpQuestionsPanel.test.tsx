@@ -29,6 +29,10 @@
  *       - 方式を変えるとテーマに保存し、保存が終わるまで生成ボタンを押せないこと（前の方式で作り直さないため）
  *       - 保存に失敗したら、エラーを表示して選択を元に戻すこと
  *       - 管理者が対処できる理由で生成できなかったとき（422）は、サーバーが返した理由を表示すること
+ *   意見の散布図の置き場所（issue #301・#277）: 散布図を、下書きを公開するかを判断する材料として置くことを検証する。
+ *       - 下書きがあるときは「下書きの確認」の中に出すこと
+ *       - 下書きが無いときは、論点の一覧の下に閉じた形で置くこと
+ *       - 論点を生成して一覧を読み直したら、散布図も読み直すこと
  *   テーマの切り替え: 前のテーマの応答や再読み込みで、新しいテーマの一覧を上書きしないことを検証する。
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
@@ -42,6 +46,7 @@ import { apiClient } from "../../services/api/apiClient";
 import { ApiError, ApiErrorType } from "../../services/api/apiError";
 import type {
   Question,
+  QuestionClusterMap,
   QuestionGenerationMethod,
   Theme,
 } from "../../services/api/types";
@@ -1137,20 +1142,70 @@ describe("SharpQuestionsPanel の生成方法の選択（issue #296）", () => {
   });
 });
 
-describe("SharpQuestionsPanel の意見の散布図（issue #301）", () => {
+describe("SharpQuestionsPanel の意見の散布図（issue #301・#277）", () => {
   beforeEach(() => {
     vi.mocked(apiClient.getQuestionLikeCounts).mockResolvedValue(ok({}));
   });
 
-  test("論点の一覧の下に、テーマの意見の散布図のセクションを表示する", async () => {
+  /** 下書きの論点（在宅と出社）を作ったときの散布図の記録 */
+  const draftClusterMap: QuestionClusterMap = {
+    createdAt: "2026-11-10T09:00:00.000Z",
+    embeddingModel: "openai/text-embedding-3-small",
+    threshold: { kind: "opinions", min: 3 },
+    opinionTextsHidden: false,
+    clusters: [
+      {
+        label: 0,
+        problemCount: 3,
+        writerCount: 3,
+        question: {
+          kind: "exists",
+          id: workStyleQuestion._id,
+          questionText: workStyleQuestion.questionText,
+          tagLine: "在宅と出社の両立",
+          status: "draft",
+        },
+      },
+    ],
+    points: [
+      { x: 0, y: 0, label: 0, text: "出社日が急に決まって困る。" },
+      { x: 1, y: 0, label: 0, text: "在宅だと相談しにくい。" },
+      { x: 0, y: 1, label: 0, text: "通勤の時間がもったいない。" },
+    ],
+  };
+
+  test("下書きがあるとき、公開を判断する「下書きの確認」の中に、下書きのまとまりの散布図を出す", async () => {
+    // 前提: 一覧に下書き（在宅と出社）と公開中の論点がある
+    vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(
+      ok(draftClusterMap)
+    );
     renderPanel("clustering");
 
+    const draftReview = await screen.findByRole("region", {
+      name: "下書きの確認",
+    });
     expect(
-      await screen.findByRole("heading", {
-        name: "意見の散布図（クラスタリング方式）",
-      })
+      await within(draftReview).findByRole("img", { name: /散布図/ })
     ).toBeInTheDocument();
     expect(apiClient.getQuestionClusterMap).toHaveBeenCalledWith(theme._id);
+  });
+
+  test("下書きが無いとき、論点の一覧の下に、閉じた形で散布図を置く", async () => {
+    // 前提: 一覧には公開中の論点だけがある
+    vi.mocked(apiClient.getQuestionsByTheme).mockResolvedValue(
+      ok([evaluationQuestion])
+    );
+    renderPanel("clustering");
+
+    const heading = await screen.findByRole("heading", {
+      name: "意見の散布図（クラスタリング方式）",
+    });
+    const details = heading.closest("details");
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    expect(
+      screen.queryByRole("region", { name: "下書きの確認" })
+    ).not.toBeInTheDocument();
   });
 
   test("論点を生成して一覧を読み直したら、散布図も読み直す", async () => {

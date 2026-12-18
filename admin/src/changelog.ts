@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-18",
+    category: "improvement",
+    description:
+      "クラスタリング方式で作った重要論点の下書きを、公開する前に散布図で確かめやすくしました。散布図は「下書きの確認」の中に、意見のまとまりの一覧と並べて表示します。まとまりには論点の見出しを表題として付けます。一覧でまとまりを選ぶと、散布図でそのまとまりを強調し、そのまとまりの意見を並べるので、下書きの文が意見に合っているかや、論点にならなかったまとまりを確かめられます（最小寄与人数を設定したテーマでは意見の文を表示しません）。下書きが無いときは、散布図は論点の一覧の下に、閉じた形で置きます。",
+  },
+  {
     date: "2026-12-17",
     category: "feature",
     description:
