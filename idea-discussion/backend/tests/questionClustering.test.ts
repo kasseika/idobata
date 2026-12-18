@@ -6,10 +6,13 @@
  *       - selectClusterCandidates: 下限（書き手の人数か意見の件数）に満たないクラスタを外し、
  *         代表的な意見を書き手が重ならないように選ぶ
  *       - parseClusterQuestions: LLM の応答に、候補ごとにちょうど1つの論点があることを検証する
+ *       - buildClusterMap: 散布図のために、意見ごとの座標とクラスタ、クラスタごとの件数・書き手の人数・
+ *         作った論点を1つの記録にまとめる（issue #301）
  * 前提: DB・LLM は使わない。課題 ID と書き手は架空のものを使う。
  */
 import { describe, expect, test } from "vitest";
 import {
+  buildClusterMap,
   firstSentence,
   parseClusterQuestions,
   selectClusterCandidates,
@@ -192,5 +195,98 @@ describe("parseClusterQuestions", () => {
 
   test("questions 配列が無い応答は例外にする", () => {
     expect(() => parseClusterQuestions({ result: [] }, [0])).toThrow();
+  });
+});
+
+describe("buildClusterMap", () => {
+  /** 本数の話題（2件・2人）と、運賃の話題（3件・書き手は1人と、分からない1件） */
+  const clusters = [
+    { label: 0, memberIds: ["problem-本数1", "problem-本数2"] },
+    {
+      label: 1,
+      memberIds: ["problem-運賃1", "problem-運賃2", "problem-インポート"],
+    },
+  ];
+  const coordinates = [
+    { id: "problem-本数1", x: 1.5, y: 2.5 },
+    { id: "problem-運賃1", x: -3, y: 0.25 },
+    { id: "problem-本数2", x: 1.75, y: 2 },
+    { id: "problem-運賃2", x: -2.5, y: 0.5 },
+    { id: "problem-インポート", x: -2.75, y: 1 },
+  ];
+  const authorIds = new Map([
+    ["problem-本数1", "user-山田"],
+    ["problem-本数2", "user-佐藤"],
+    ["problem-運賃1", "user-鈴木"],
+    ["problem-運賃2", "user-鈴木"],
+  ]);
+
+  test("意見ごとに、座標と属するクラスタを座標の順で記録する", () => {
+    const map = buildClusterMap(
+      { clusters, coordinates },
+      authorIds,
+      new Map()
+    );
+
+    expect(map.points).toEqual([
+      { problemId: "problem-本数1", x: 1.5, y: 2.5, label: 0 },
+      { problemId: "problem-運賃1", x: -3, y: 0.25, label: 1 },
+      { problemId: "problem-本数2", x: 1.75, y: 2, label: 0 },
+      { problemId: "problem-運賃2", x: -2.5, y: 0.5, label: 1 },
+      { problemId: "problem-インポート", x: -2.75, y: 1, label: 1 },
+    ]);
+  });
+
+  test("クラスタごとに、意見の件数・異なる書き手の人数・作った論点を記録する（論点にしなかったクラスタは null）", () => {
+    const map = buildClusterMap(
+      { clusters, coordinates },
+      authorIds,
+      new Map([[0, "question-本数"]])
+    );
+
+    expect(map.clusters).toEqual([
+      {
+        label: 0,
+        problemCount: 2,
+        writerCount: 2,
+        questionId: "question-本数",
+      },
+      // 同じ書き手の2件は1人と数え、書き手が分からない意見は人数に数えない
+      { label: 1, problemCount: 3, writerCount: 1, questionId: null },
+    ]);
+  });
+
+  test("座標が無い意見や、どのクラスタにも無い座標があれば、python-service の応答の不整合として例外にする", () => {
+    expect(() =>
+      buildClusterMap(
+        { clusters, coordinates: coordinates.slice(1) },
+        authorIds,
+        new Map()
+      )
+    ).toThrow();
+    expect(() =>
+      buildClusterMap(
+        {
+          clusters,
+          coordinates: [...coordinates, { id: "problem-迷子", x: 0, y: 0 }],
+        },
+        authorIds,
+        new Map()
+      )
+    ).toThrow();
+    // 件数は合っていても、同じ意見の座標が2つあり、別の意見の座標が無い
+    expect(() =>
+      buildClusterMap(
+        {
+          clusters,
+          coordinates: [
+            ...coordinates.slice(0, 4),
+            { id: "problem-本数1", x: 0, y: 0 },
+          ],
+        },
+        authorIds,
+        new Map()
+      )
+    ).toThrow();
   });
 });

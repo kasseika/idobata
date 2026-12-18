@@ -9,7 +9,10 @@ import axios from "axios";
 import dotenv from "dotenv";
 import { DEFAULT_EMBEDDING_MODEL } from "../../constants/pipelineStages.js";
 import { getOpenRouterApiKey } from "../apiKeyService.js";
-import type { ProblemCluster } from "../questionClustering.js";
+import type {
+  ProblemCluster,
+  ProblemCoordinate,
+} from "../questionClustering.js";
 
 dotenv.config();
 
@@ -220,6 +223,8 @@ interface ProblemClusteringResponse {
   seed: number;
   /** クラスタごとの課題 ID（重心に近い順） */
   clusters: ProblemCluster[];
+  /** 散布図のための、意見ごとの2次元の座標（入力の順。issue #301） */
+  coordinates: ProblemCoordinate[];
 }
 
 /**

@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-17",
+    category: "feature",
+    description:
+      "クラスタリング方式で重要論点を作ったとき、テーマ編集の「重要論点」タブで、意見を点で並べた散布図を見られるようになりました。内容の近い意見が近くに並び、どのまとまりが論点になったか、どのまとまりが人数・件数の下限に届かず論点にならなかったかを、色と表で確かめられます。点にカーソルを合わせると意見の文を表示します（最小寄与人数を設定したテーマでは表示しません）。散布図は、これから論点を作り直したときから表示されます。",
+  },
+  {
     date: "2026-12-15",
     category: "fix",
     description:

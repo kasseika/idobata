@@ -18,6 +18,7 @@ import type {
   OtherOpinions,
   PipelineStageDefault,
   Question,
+  QuestionClusterMap,
   QuestionRegenerationResponse,
   SetupStatusResponse,
   SiteConfig,
@@ -337,6 +338,20 @@ export class ApiClient {
       `/themes/${themeId}/questions/like-counts`
     );
     return result.map((response) => response.likeCounts);
+  }
+
+  /**
+   * クラスタリング方式で重要論点を作ったときの、意見の散布図を取得する（管理者用。issue #301）
+   *
+   * 論点が残っている記録が無ければ null を返す。
+   */
+  async getQuestionClusterMap(
+    themeId: string
+  ): Promise<ApiResult<QuestionClusterMap | null>> {
+    const result = await this.request<{
+      clusterMap: QuestionClusterMap | null;
+    }>(`/themes/${themeId}/questions/cluster-map`);
+    return result.map((response) => response.clusterMap);
   }
 
   /**

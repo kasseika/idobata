@@ -31,6 +31,7 @@ import {
   selectVisibleQuestions,
 } from "../services/minContributorsService.js";
 import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
+import { getLatestClusterMap } from "../services/questionClusterMapService.js";
 import {
   discardDraftSet,
   publishDraftSet,
@@ -565,6 +566,44 @@ export const getQuestionLikeCounts = async (req: Request, res: Response) => {
     );
     return res.status(500).json({
       message: "Error fetching question like counts",
+      error: (error as Error).message,
+    });
+  }
+};
+
+/**
+ * クラスタリング方式で重要論点を作ったときの、意見の散布図を返す（管理者用。issue #301）
+ *
+ * 内容: { clusterMap: 散布図 | null } を返す。論点が残っている記録が無ければ null。
+ * 注意: 最小寄与人数 k が有効なテーマでは、意見の文を含めない（services/questionClusterMapService.ts）。
+ */
+export const getQuestionClusterMap = async (req: Request, res: Response) => {
+  const { themeId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(themeId)) {
+    return res.status(400).json({ message: "Invalid theme ID format" });
+  }
+
+  try {
+    const result = await getLatestClusterMap(themeId);
+    switch (result.kind) {
+      case "themeNotFound":
+        return res.status(404).json({ message: "Theme not found" });
+      case "found":
+        return res.status(200).json({ clusterMap: result.map });
+      default: {
+        const exhaustive: never = result;
+        return exhaustive;
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Error fetching question cluster map for theme %s:",
+      themeId,
+      error
+    );
+    return res.status(500).json({
+      message: "Error fetching question cluster map",
       error: (error as Error).message,
     });
   }

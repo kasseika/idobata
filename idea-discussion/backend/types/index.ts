@@ -420,6 +420,35 @@ export interface IOtherOpinions extends BaseDocument {
   version: number;
 }
 
+/** 散布図の意見の点（issue #301） */
+interface IQuestionClusterMapPoint {
+  problemId: Types.ObjectId;
+  x: number;
+  y: number;
+  /** 属するクラスタの label */
+  label: number;
+}
+
+/** 散布図のクラスタ（issue #301） */
+interface IQuestionClusterMapCluster {
+  label: number;
+  problemCount: number;
+  writerCount: number;
+  /** このクラスタから作った論点。下限に届かず論点にしなかったクラスタは null */
+  questionId: Types.ObjectId | null;
+}
+
+/** クラスタリング方式で重要論点を作ったときの、意見の散布図の記録（issue #301） */
+export interface IQuestionClusterMap extends BaseDocument {
+  themeId: Types.ObjectId;
+  embeddingModel: string;
+  seed: number;
+  /** 論点にする下限（書き手の人数か意見の件数） */
+  threshold: { kind: "writers" | "opinions"; min: number };
+  points: IQuestionClusterMapPoint[];
+  clusters: IQuestionClusterMapCluster[];
+}
+
 // =====================
 // QuestionVisualReport
 // =====================

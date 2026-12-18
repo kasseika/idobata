@@ -521,10 +521,20 @@ class QuestionCluster(BaseModel):
     memberIds: List[str]
 
 
+class QuestionCoordinate(BaseModel):
+    """散布図のための、意見ごとの2次元の座標（クラスタ分けに使った UMAP の座標。issue #301）"""
+
+    id: str
+    x: float
+    y: float
+
+
 class QuestionClusteringResponse(BaseModel):
     nClusters: int
     seed: int
     clusters: List[QuestionCluster]
+    # 入力と同じ順
+    coordinates: List[QuestionCoordinate]
 
 
 @app.post("/api/questions/cluster", response_model=QuestionClusteringResponse)
@@ -533,6 +543,7 @@ async def cluster_questions(request: QuestionClusteringRequest, http_request: Re
     課題の文をその場で埋め込み（ChromaDB には保存しない）、重要論点のためのクラスタに分ける。
 
     個数は件数から推奨式で決め、乱数の種はリクエストの値を使う。
+    散布図のため、クラスタ分けに使った2次元の座標も意見ごとに返す（issue #301）。
     件数が MIN_ITEMS_FOR_CLUSTERING 未満なら、埋め込みを呼ばずに 400 を返す。
     """
     if len(request.items) < MIN_ITEMS_FOR_CLUSTERING:
@@ -549,7 +560,7 @@ async def cluster_questions(request: QuestionClusteringRequest, http_request: Re
     n_clusters = recommended_cluster_count(len(request.items))
     # UMAP・KMeans は CPU を使う同期処理で、初回は numba のコンパイルにも時間がかかる。
     # イベントループを止めてほかのリクエスト（埋め込み・検索）を待たせないよう、スレッドで実行する
-    groups = await run_in_threadpool(
+    result = await run_in_threadpool(
         cluster_for_questions,
         np.array(embeddings),
         n_clusters=n_clusters,
@@ -563,6 +574,10 @@ async def cluster_questions(request: QuestionClusteringRequest, http_request: Re
                 label=label,
                 memberIds=[request.items[i].id for i in indices],
             )
-            for label, indices in enumerate(groups)
+            for label, indices in enumerate(result.groups)
+        ],
+        coordinates=[
+            QuestionCoordinate(id=item.id, x=x, y=y)
+            for item, (x, y) in zip(request.items, result.coordinates, strict=True)
         ],
     )

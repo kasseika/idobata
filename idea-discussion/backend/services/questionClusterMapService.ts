@@ -1,0 +1,148 @@
+/**
+ * 重要論点の散布図を管理画面に返すサービス（issue #301）
+ *
+ * 目的: クラスタリング方式で重要論点を作ったときの記録（QuestionClusterMap）を、管理画面で
+ *       広聴AIのような散布図を描ける形にして返す。
+ * 仕様:
+ *   - テーマの論点が1件でも残っている記録のうち、最新のものを返す。下書きのセットを破棄した後は、
+ *     公開中のセットを作ったときの記録に戻る
+ *   - クラスタごとに、作った論点の文と状態を添える。論点にしなかったクラスタ（none）と、
+ *     作ったが破棄された論点のクラスタ（deleted）を区別する。状態を持たない既存の論点は公開中として扱う
+ *   - 意見の点には、座標・クラスタ・課題文の最初の1文を返す。課題の ID は返さない
+ * 注意: 最小寄与人数 k が有効なテーマでは、管理者にも個々の課題文を返さない（issue #146）。
+ *       課題の文を読まず、点の text を null にする。
+ */
+import { hidesIndividualOpinions } from "../constants/minContributors.js";
+import type { QuestionStatus } from "../constants/questionStatuses.js";
+import Problem from "../models/Problem.js";
+import QuestionClusterMap from "../models/QuestionClusterMap.js";
+import SharpQuestion from "../models/SharpQuestion.js";
+import Theme from "../models/Theme.js";
+import type { IQuestionClusterMap } from "../types/index.js";
+import { firstSentence } from "./questionClustering.js";
+
+/** クラスタから作った論点の、いまの状態 */
+type ClusterQuestionView =
+  /** 下限に届かず、論点にしなかった */
+  | { kind: "none" }
+  /** 論点を作ったが、その後に破棄された */
+  | { kind: "deleted" }
+  | {
+      kind: "exists";
+      id: string;
+      questionText: string;
+      status: QuestionStatus;
+    };
+
+/** 管理画面に返す散布図 */
+interface ClusterMapView {
+  createdAt: Date;
+  embeddingModel: string;
+  threshold: IQuestionClusterMap["threshold"];
+  /** k が有効なテーマで、意見の文を返していないとき true */
+  opinionTextsHidden: boolean;
+  clusters: {
+    label: number;
+    problemCount: number;
+    writerCount: number;
+    question: ClusterQuestionView;
+  }[];
+  /** text は課題文の最初の1文。k が有効なテーマ・削除された課題では null */
+  points: { x: number; y: number; label: number; text: string | null }[];
+}
+
+type ClusterMapResult =
+  | { kind: "themeNotFound" }
+  /** 論点が残っている記録が無ければ map は null */
+  | { kind: "found"; map: ClusterMapView | null };
+
+/**
+ * テーマの最新の散布図を返す
+ *
+ * @param themeId - テーマの ID（呼び出し側で ObjectId 形式であることを検証済みであること）
+ */
+export const getLatestClusterMap = async (
+  themeId: string
+): Promise<ClusterMapResult> => {
+  const theme = await Theme.findById(themeId).select("minContributors").lean();
+  if (!theme) {
+    return { kind: "themeNotFound" };
+  }
+
+  const questions = await SharpQuestion.find({ themeId })
+    .select("_id questionText status")
+    .lean();
+  const map = await QuestionClusterMap.findOne({
+    themeId,
+    "clusters.questionId": { $in: questions.map((question) => question._id) },
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+  if (!map) {
+    return { kind: "found", map: null };
+  }
+
+  const questionById = new Map(
+    questions.map((question) => [String(question._id), question])
+  );
+  const toQuestionView = (
+    questionId: IQuestionClusterMap["clusters"][number]["questionId"]
+  ): ClusterQuestionView => {
+    if (questionId === null) {
+      return { kind: "none" };
+    }
+    const question = questionById.get(String(questionId));
+    if (!question) {
+      return { kind: "deleted" };
+    }
+    return {
+      kind: "exists",
+      id: String(question._id),
+      questionText: question.questionText,
+      // 状態を持たない既存の論点は公開中として扱う（constants/questionStatuses.ts）
+      status: question.status ?? "published",
+    };
+  };
+
+  const opinionTextsHidden = hidesIndividualOpinions(theme);
+  const textByProblemId = opinionTextsHidden
+    ? new Map<string, string>()
+    : await readFirstSentences(map.points.map((point) => point.problemId));
+
+  return {
+    kind: "found",
+    map: {
+      createdAt: map.createdAt,
+      embeddingModel: map.embeddingModel,
+      threshold: map.threshold,
+      opinionTextsHidden,
+      clusters: map.clusters.map((cluster) => ({
+        label: cluster.label,
+        problemCount: cluster.problemCount,
+        writerCount: cluster.writerCount,
+        question: toQuestionView(cluster.questionId),
+      })),
+      points: map.points.map((point) => ({
+        x: point.x,
+        y: point.y,
+        label: point.label,
+        text: textByProblemId.get(String(point.problemId)) ?? null,
+      })),
+    },
+  };
+};
+
+/** 課題 ID → 課題文の最初の1文（削除された課題はエントリを持たない） */
+const readFirstSentences = async (
+  problemIds: IQuestionClusterMap["points"][number]["problemId"][]
+): Promise<Map<string, string>> => {
+  const problems = await Problem.find({ _id: { $in: problemIds } })
+    .select("statement")
+    .lean();
+  return new Map(
+    problems.map((problem) => [
+      String(problem._id),
+      firstSentence(problem.statement),
+    ])
+  );
+};

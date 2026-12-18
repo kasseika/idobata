@@ -13,6 +13,8 @@
  * - 下書き・取り下げた論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できない
  * - 生成方法（LLM 方式・クラスタリング方式）を生成ボタンのそばで選び、テーマに保存する（issue #296）。
  *   保存が終わるまでは生成ボタンを押させない（前の方式で作り直さないため）
+ * - 一覧の下に、クラスタリング方式で作ったときの意見の散布図を表示する（issue #301）。
+ *   論点一覧を読み直すたびに、散布図も読み直す
  *
  * 注意: ここでの操作は API をすぐに呼び出す。テーマ設定のフォームの保存とは関係しない。
  */
@@ -32,6 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import QuestionClusterMapSection from "./QuestionClusterMapSection";
 
 interface SharpQuestionsPanelProps {
   /** 重要論点を扱うテーマの ID */
@@ -155,6 +158,8 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
   // 表示中のテーマの論点一覧を読み込めたか。読み込めるまでは生成ボタンを押させない
   // （下書きの数を確かめずに、確認なしで作り直さないため。issue #293）
   const [hasLoadedQuestions, setHasLoadedQuestions] = useState(false);
+  // 論点一覧の読み込みが成功した回数。散布図を読み直す合図にする（issue #301）
+  const [questionsLoadCount, setQuestionsLoadCount] = useState(0);
   const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
   const [isGeneratingReports, setIsGeneratingReports] = useState<
     Record<string, boolean>
@@ -235,6 +240,7 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
 
     setQuestions(result.value);
     setHasLoadedQuestions(true);
+    setQuestionsLoadCount((count) => count + 1);
     setIsLoadingQuestions(false);
     await fetchLikeCounts(themeId, requestId);
   };
@@ -1024,6 +1030,14 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* 論点一覧を読み込めてから表示し、一覧を読み直すたびに散布図も読み直す */}
+      {questionsLoadCount > 0 && (
+        <QuestionClusterMapSection
+          themeId={themeId}
+          reloadKey={questionsLoadCount}
+        />
+      )}
 
       {/* 下書きのセットのまとめての公開・破棄の確認ダイアログ（issue #293） */}
       <Dialog

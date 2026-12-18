@@ -304,6 +304,44 @@ export interface Question {
   updatedAt: string;
 }
 
+/** 散布図のクラスタから作った論点の、いまの状態（issue #301） */
+type ClusterMapQuestion =
+  /** 下限に届かず、論点にしなかった */
+  | { kind: "none" }
+  /** 論点を作ったが、その後に破棄された */
+  | { kind: "deleted" }
+  | {
+      kind: "exists";
+      id: string;
+      questionText: string;
+      status: NonNullable<Question["status"]>;
+    };
+
+/** 散布図の1つのクラスタ（issue #301） */
+export interface ClusterMapCluster {
+  label: number;
+  problemCount: number;
+  writerCount: number;
+  question: ClusterMapQuestion;
+}
+
+/**
+ * クラスタリング方式で重要論点を作ったときの、意見の散布図（issue #301）
+ *
+ * 注意: 座標はクラスタ分けに使った UMAP の座標で、縦横の軸そのものに意味は無い（近いほど内容が近い）。
+ */
+export interface QuestionClusterMap {
+  createdAt: string;
+  embeddingModel: string;
+  /** 論点にする下限（書き手の人数か意見の件数） */
+  threshold: { kind: "writers" | "opinions"; min: number };
+  /** 最小寄与人数が有効なテーマで、意見の文を返していないとき true */
+  opinionTextsHidden: boolean;
+  clusters: ClusterMapCluster[];
+  /** text は課題文の最初の1文。意見の文を隠すテーマ・削除された課題では null */
+  points: { x: number; y: number; label: number; text: string | null }[];
+}
+
 /** 重要論点の取り下げの記録（issue #272） */
 interface QuestionWithdrawal {
   /** 管理者が書いた取り下げの理由（参加者にも表示される） */

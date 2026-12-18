@@ -1,6 +1,7 @@
 import express from "express";
 import {
   discardDraftQuestions,
+  getQuestionClusterMap,
   getQuestionDetails,
   getQuestionLikeCounts,
   getQuestionsByTheme,
@@ -38,6 +39,9 @@ router.get("/", optionalProtect, hideUnpublishedTheme, getQuestionsByTheme);
 
 // 論点ごとの「気になる」の数は、管理者だけが取得できる（issue #178）
 router.get("/like-counts", protect, admin, getQuestionLikeCounts);
+
+// クラスタリング方式で論点を作ったときの意見の散布図は、管理者だけが取得できる（issue #301）
+router.get("/cluster-map", protect, admin, getQuestionClusterMap);
 
 // 論点は1件ずつではなくセットとして扱い、管理者が下書きのセットをまとめて公開・破棄する（issue #293）。
 // 公開すると、公開中のセットは同じ理由でまとめて取り下げられる。
