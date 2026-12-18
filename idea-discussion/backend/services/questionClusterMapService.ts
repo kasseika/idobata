@@ -6,7 +6,7 @@
  * 仕様:
  *   - テーマの論点が1件でも残っている記録のうち、最新のものを返す。下書きのセットを破棄した後は、
  *     公開中のセットを作ったときの記録に戻る
- *   - クラスタごとに、作った論点の文と状態を添える。論点にしなかったクラスタ（none）と、
+ *   - クラスタごとに、作った論点の文・見出し・状態を添える。見出しは管理画面でまとまりの表題に使う。論点にしなかったクラスタ（none）と、
  *     作ったが破棄された論点のクラスタ（deleted）を区別する。状態を持たない既存の論点は公開中として扱う
  *   - 意見の点には、座標・クラスタ・課題文の最初の1文を返す。課題の ID は返さない
  * 注意: 最小寄与人数 k が有効なテーマでは、管理者にも個々の課題文を返さない（issue #146）。
@@ -31,6 +31,8 @@ type ClusterQuestionView =
       kind: "exists";
       id: string;
       questionText: string;
+      /** 論点の見出し。管理画面でまとまりの表題として使う。見出しを持たない・空の論点では null */
+      tagLine: string | null;
       status: QuestionStatus;
     };
 
@@ -70,7 +72,7 @@ export const getLatestClusterMap = async (
   }
 
   const questions = await SharpQuestion.find({ themeId })
-    .select("_id questionText status")
+    .select("_id questionText tagLine status")
     .lean();
   const map = await QuestionClusterMap.findOne({
     themeId,
@@ -99,6 +101,8 @@ export const getLatestClusterMap = async (
       kind: "exists",
       id: String(question._id),
       questionText: question.questionText,
+      // 空の見出しは表題として使えないため、持たないものと同じに扱う
+      tagLine: question.tagLine || null,
       // 状態を持たない既存の論点は公開中として扱う（constants/questionStatuses.ts）
       status: question.status ?? "published",
     };

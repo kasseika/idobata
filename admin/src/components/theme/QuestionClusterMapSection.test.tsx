@@ -1,16 +1,22 @@
 /**
- * 重要論点の散布図のセクションのテスト（issue #301）
+ * 重要論点の散布図のセクションのテスト（issue #301・#277）
  *
- * 目的: クラスタリング方式で作った重要論点の散布図を、管理者が次のように確かめられることを検証する。
+ * 目的: クラスタリング方式で作った重要論点の散布図を、管理者が下書きを公開するかの判断に使えることを検証する。
  *       - 意見ごとに点を描き、論点になったまとまりは論点の番号を添えて色で、論点にしなかったまとまりは灰色で描く
- *       - 凡例（表）に、論点の文・状態・意見の件数・書き手の人数を出し、論点にしなかった理由（下限）を示す
- *       - 点にカーソルを合わせると、意見の文を出す
+ *       - 散布図の横のまとまりの一覧に、表題（論点の見出し）・論点の文・状態・意見の件数・書き手の人数を出し、
+ *         論点にしなかった理由（下限）を示す
+ *       - 一覧でまとまりを選ぶと、散布図でそのまとまりを強調し（ほかを薄くし）、札に表題を出し、
+ *         そのまとまりの意見を並べる。もう一度選ぶと解除する
+ *       - 点にカーソルを合わせると、まとまりの名前・表題と意見の文を出す
  *       - 最小寄与人数で意見の文を隠すテーマでは、そのことを伝え、文を出さない
  *       - 記録が無ければ、クラスタリング方式で作ると表示されることを案内する
+ *       - 「下書きの確認」に置くときは、下書きのまとまりを含まない記録（前に公開した論点の記録）を出さない
+ *       - 論点の一覧の下に置くときは、閉じた形で置く
  *       - 論点のセットが変わったら（reloadKey が変わったら）読み込み直す
  * 前提: apiClient はモックする。結果は neverthrow の Result で返す。
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { err, ok } from "neverthrow";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { apiClient } from "../../services/api/apiClient";
@@ -39,6 +45,7 @@ const busTownMap: QuestionClusterMap = {
         kind: "exists",
         id: "650000000000000000000011",
         questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+        tagLine: "通院に使えるバスの便",
         status: "draft",
       },
     },
@@ -65,6 +72,31 @@ const busTownMap: QuestionClusterMap = {
 const opinionPoints = (container: HTMLElement) =>
   Array.from(container.querySelectorAll("circle[data-opinion-point]"));
 
+/** 指定したまとまりの点の、塗りの不透明度を集める（強調・薄くしたかを見る） */
+const opacitiesOf = (container: HTMLElement, label: number) =>
+  opinionPoints(container)
+    .filter((point) => point.getAttribute("data-label") === String(label))
+    .map((point) => Number(point.getAttribute("fill-opacity") ?? "1"));
+
+/** 散布図のセクションを表示する（既定は「下書きの確認」の中に置く形） */
+const renderSection = (
+  placement: "draftReview" | "reference" = "draftReview",
+  reloadKey = 0
+) =>
+  render(
+    <QuestionClusterMapSection
+      themeId={themeId}
+      reloadKey={reloadKey}
+      placement={placement}
+    />
+  );
+
+/** まとまりの一覧の選択ボタンを、上から順に取り出す */
+const findClusterButtons = async () => {
+  const list = await screen.findByRole("list", { name: "意見のまとまり" });
+  return within(list).getAllByRole("button");
+};
+
 describe("QuestionClusterMapSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -74,9 +106,7 @@ describe("QuestionClusterMapSection", () => {
   });
 
   test("意見ごとに点を描き、論点になったまとまりには番号を添える", async () => {
-    const { container } = render(
-      <QuestionClusterMapSection themeId={themeId} reloadKey={0} />
-    );
+    const { container } = renderSection();
 
     expect(
       await screen.findByRole("img", { name: /意見 7 件の散布図/ })
@@ -88,9 +118,7 @@ describe("QuestionClusterMapSection", () => {
   });
 
   test("論点になったまとまりは色で、論点にしなかった・破棄されたまとまりは灰色で描く", async () => {
-    const { container } = render(
-      <QuestionClusterMapSection themeId={themeId} reloadKey={0} />
-    );
+    const { container } = renderSection();
     await screen.findByRole("img", { name: /散布図/ });
 
     const fillOf = (label: number) =>
@@ -107,21 +135,22 @@ describe("QuestionClusterMapSection", () => {
     expect(busColor).not.toBe(smallTopicColor);
   });
 
-  test("凡例の表に、論点の文・状態・件数・人数と、論点にしなかった理由を出す", async () => {
-    render(<QuestionClusterMapSection themeId={themeId} reloadKey={0} />);
+  test("まとまりの一覧に、表題・論点の文・状態・件数・人数と、論点にしなかった理由を出す", async () => {
+    renderSection();
 
-    const table = await screen.findByRole("table");
-    const rows = within(table).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(3);
-    expect(rows[0]).toHaveTextContent("論点1");
-    expect(rows[0]).toHaveTextContent(
+    const buttons = await findClusterButtons();
+    expect(buttons).toHaveLength(3);
+    // 論点になったまとまりを先に、論点の見出しを表題として出す
+    expect(buttons[0]).toHaveTextContent("論点1");
+    expect(buttons[0]).toHaveTextContent("通院に使えるバスの便");
+    expect(buttons[0]).toHaveTextContent(
       "どうすれば、通院に使えるバスの便を保てるか？"
     );
-    expect(rows[0]).toHaveTextContent("下書き");
-    expect(rows[0]).toHaveTextContent("3件");
-    expect(rows[0]).toHaveTextContent("2人");
-    expect(rows[1]).toHaveTextContent("論点を作ったが、破棄された");
-    expect(rows[2]).toHaveTextContent(
+    expect(buttons[0]).toHaveTextContent("下書き");
+    expect(buttons[0]).toHaveTextContent("意見 3件");
+    expect(buttons[0]).toHaveTextContent("書き手 2人");
+    expect(buttons[1]).toHaveTextContent("論点を作ったが、破棄された");
+    expect(buttons[2]).toHaveTextContent(
       "論点にしなかった（意見が3件に届かない）"
     );
   });
@@ -137,12 +166,72 @@ describe("QuestionClusterMapSection", () => {
       })
     );
 
-    render(<QuestionClusterMapSection themeId={themeId} reloadKey={0} />);
+    renderSection();
 
-    const table = await screen.findByRole("table");
-    const [firstRow] = within(table).getAllByRole("row").slice(1);
-    expect(firstRow).toHaveTextContent("不明");
-    expect(firstRow).not.toHaveTextContent("0人");
+    const [firstButton] = await findClusterButtons();
+    expect(firstButton).toHaveTextContent("書き手 不明");
+    expect(firstButton).not.toHaveTextContent("0人");
+  });
+
+  test("まとまりを選ぶと、散布図でそのまとまりを強調し、札に表題を出し、そのまとまりの意見を並べる", async () => {
+    const user = userEvent.setup();
+    const { container } = renderSection();
+    const [busButton] = await findClusterButtons();
+    // 前提: 選ぶ前は、どの点も薄くしていない
+    expect(opacitiesOf(container, 1)).toEqual([1, 1, 1]);
+
+    await user.click(busButton);
+
+    expect(busButton).toHaveAttribute("aria-pressed", "true");
+    // 選んだまとまり（本数の話題）はそのまま、ほか（運賃の話題）は薄くする
+    expect(opacitiesOf(container, 0)).toEqual([1, 1, 1]);
+    expect(opacitiesOf(container, 1).every((opacity) => opacity < 1)).toBe(
+      true
+    );
+    expect(container.querySelector("[data-cluster-badge]")).toHaveTextContent(
+      "論点1 通院に使えるバスの便"
+    );
+    const opinions = screen.getByRole("list", {
+      name: "論点1 通院に使えるバスの便の意見",
+    });
+    expect(
+      within(opinions)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent)
+    ).toEqual([
+      "バスの本数が少なく通院に困る。",
+      "夕方の便がなく買い物に行けない。",
+      "土日の便が少ない。",
+    ]);
+  });
+
+  test("論点にしなかったまとまりも選べ、その意見を並べる（論点の漏れを確かめるため）", async () => {
+    const user = userEvent.setup();
+    renderSection();
+    const buttons = await findClusterButtons();
+
+    await user.click(buttons[1]);
+
+    const opinions = screen.getByRole("list", {
+      name: "論点を作ったが、破棄されたまとまりの意見",
+    });
+    expect(within(opinions).getAllByRole("listitem")).toHaveLength(3);
+    expect(opinions).toHaveTextContent("運賃が高く通学の負担が重い。");
+  });
+
+  test("選んだまとまりをもう一度選ぶと、強調を解除する", async () => {
+    const user = userEvent.setup();
+    const { container } = renderSection();
+    const [busButton] = await findClusterButtons();
+
+    await user.click(busButton);
+    await user.click(busButton);
+
+    expect(busButton).toHaveAttribute("aria-pressed", "false");
+    expect(opacitiesOf(container, 1)).toEqual([1, 1, 1]);
+    expect(container.querySelector("[data-cluster-badge]")).toHaveTextContent(
+      /^論点1$/
+    );
   });
 
   test("書き手の人数で数えるテーマでは、論点にしなかった理由を書き手の人数で示す", async () => {
@@ -150,7 +239,7 @@ describe("QuestionClusterMapSection", () => {
       ok({ ...busTownMap, threshold: { kind: "writers", min: 5 } })
     );
 
-    render(<QuestionClusterMapSection themeId={themeId} reloadKey={0} />);
+    renderSection();
 
     expect(
       await screen.findByText("論点にしなかった（書き手が5人に届かない）")
@@ -158,9 +247,7 @@ describe("QuestionClusterMapSection", () => {
   });
 
   test("点にカーソルを合わせると、意見の文を出す", async () => {
-    const { container } = render(
-      <QuestionClusterMapSection themeId={themeId} reloadKey={0} />
-    );
+    const { container } = renderSection();
     await screen.findByRole("img", { name: /散布図/ });
 
     // 本数の話題（label 0）の点に順に合わせ、出た文を集める（描く順には依存しない）
@@ -179,14 +266,16 @@ describe("QuestionClusterMapSection", () => {
     ]) {
       expect(busTexts.some((tooltip) => tooltip?.includes(text))).toBe(true);
     }
-    // 論点のまとまりの名前も出す
-    expect(busTexts.every((tooltip) => tooltip?.includes("論点1"))).toBe(true);
+    // 論点のまとまりの名前と表題も出す
+    expect(
+      busTexts.every((tooltip) =>
+        tooltip?.includes("論点1 通院に使えるバスの便")
+      )
+    ).toBe(true);
   });
 
   test("削除された意見の点に合わせると、削除されたことを出す", async () => {
-    const { container } = render(
-      <QuestionClusterMapSection themeId={themeId} reloadKey={0} />
-    );
+    const { container } = renderSection();
     await screen.findByRole("img", { name: /散布図/ });
 
     const deletedOpinion = opinionPoints(container).find(
@@ -206,9 +295,7 @@ describe("QuestionClusterMapSection", () => {
         points: busTownMap.points.map((point) => ({ ...point, text: null })),
       })
     );
-    const { container } = render(
-      <QuestionClusterMapSection themeId={themeId} reloadKey={0} />
-    );
+    const { container } = renderSection();
 
     expect(
       await screen.findByText(
@@ -219,12 +306,20 @@ describe("QuestionClusterMapSection", () => {
     expect(screen.getByRole("tooltip")).not.toHaveTextContent(
       "バスの本数が少なく通院に困る。"
     );
+
+    // まとまりを選んでも、意見の文は並べない
+    const [busButton] = await findClusterButtons();
+    fireEvent.click(busButton);
+    expect(
+      screen.queryByRole("list", { name: /の意見$/ })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("バスの本数が少なく通院に困る。")).toBeNull();
   });
 
   test("記録が無ければ、クラスタリング方式で作ると表示されることを案内する", async () => {
     vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(ok(null));
 
-    render(<QuestionClusterMapSection themeId={themeId} reloadKey={0} />);
+    renderSection();
 
     expect(
       await screen.findByText(/クラスタリング方式で重要論点を作ると/)
@@ -237,20 +332,59 @@ describe("QuestionClusterMapSection", () => {
       err(new ApiError(ApiErrorType.SERVER_ERROR, "サーバーエラー", 500))
     );
 
-    render(<QuestionClusterMapSection themeId={themeId} reloadKey={0} />);
+    renderSection();
 
     expect(
       await screen.findByText("意見の散布図の読み込みに失敗しました。")
     ).toBeInTheDocument();
   });
 
-  test("論点のセットが変わったら（reloadKey が変わったら）読み込み直す", async () => {
-    const { rerender } = render(
-      <QuestionClusterMapSection themeId={themeId} reloadKey={0} />
+  test("「下書きの確認」に置くとき、下書きのまとまりを含まない記録（前に公開した論点の記録）は出さず、そのことを伝える", async () => {
+    // 前提: 下書きは LLM 方式で作ったため、残っている記録は公開中の論点を作ったときのもの
+    vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(
+      ok({
+        ...busTownMap,
+        clusters: busTownMap.clusters.map((cluster) =>
+          cluster.question.kind === "exists"
+            ? {
+                ...cluster,
+                question: { ...cluster.question, status: "published" },
+              }
+            : cluster
+        ),
+      })
     );
+
+    renderSection("draftReview");
+
+    expect(
+      await screen.findByText(/この下書きには散布図がありません/)
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  test("論点の一覧の下に置くときは、見出しの付いた閉じた形で置く", async () => {
+    const { container } = renderSection("reference");
+
+    const heading = await screen.findByRole("heading", {
+      name: "意見の散布図（クラスタリング方式）",
+    });
+    expect(heading.closest("details")?.open).toBe(false);
+    // 閉じていても、開けば散布図を見られる
+    expect(container.querySelector("svg[role='img']")).not.toBeNull();
+  });
+
+  test("論点のセットが変わったら（reloadKey が変わったら）読み込み直す", async () => {
+    const { rerender } = renderSection();
     await screen.findByRole("img", { name: /散布図/ });
 
-    rerender(<QuestionClusterMapSection themeId={themeId} reloadKey={1} />);
+    rerender(
+      <QuestionClusterMapSection
+        themeId={themeId}
+        reloadKey={1}
+        placement="draftReview"
+      />
+    );
 
     await vi.waitFor(() =>
       expect(apiClient.getQuestionClusterMap).toHaveBeenCalledTimes(2)

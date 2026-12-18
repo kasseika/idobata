@@ -314,6 +314,8 @@ type ClusterMapQuestion =
       kind: "exists";
       id: string;
       questionText: string;
+      /** 論点の見出し。まとまりの表題として使う。見出しを持たない論点では null（issue #277） */
+      tagLine: string | null;
       status: NonNullable<Question["status"]>;
     };
 

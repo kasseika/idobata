@@ -3,7 +3,7 @@
  *
  * 目的: getLatestClusterMap が次のように動くことを確かめる。
  *       - テーマの論点が1件でも残っている記録のうち、最新のものを選ぶ
- *       - クラスタごとに、作った論点の文と状態を添える。論点にしなかったクラスタと、
+ *       - クラスタごとに、作った論点の文・見出し（まとまりの表題として使う）・状態を添える。論点にしなかったクラスタと、
  *         作ったが破棄された論点のクラスタを区別する。状態を持たない既存の論点は公開中として扱う
  *       - 意見の点に、課題文の最初の1文を添える。課題が削除されていれば文は null にする
  *       - 最小寄与人数 k が有効なテーマでは、課題の文を読まず、点に文も課題の ID も付けない（issue #146）
@@ -107,6 +107,7 @@ describe("getLatestClusterMap", () => {
       {
         _id: ids.busQuestionId,
         questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+        tagLine: "通院に使えるバスの便",
       },
     ]);
     mocks.mapFindOne.mockReturnValue(STORED_MAP);
@@ -132,7 +133,7 @@ describe("getLatestClusterMap", () => {
     });
   });
 
-  test("クラスタに、論点の文と状態を添え、論点にしなかったクラスタと破棄された論点を区別する", async () => {
+  test("クラスタに、論点の文・見出し・状態を添え、論点にしなかったクラスタと破棄された論点を区別する", async () => {
     const result = await getLatestClusterMap(ids.themeId);
 
     expect(result).toMatchObject({
@@ -152,6 +153,7 @@ describe("getLatestClusterMap", () => {
               kind: "exists",
               id: ids.busQuestionId,
               questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+              tagLine: "通院に使えるバスの便",
               status: "published",
             },
           },
@@ -181,6 +183,30 @@ describe("getLatestClusterMap", () => {
       { x: -3, y: 0, label: 1, text: "運賃が高く通学の負担が重い。" },
       { x: 4, y: -2, label: 2, text: null },
     ]);
+  });
+
+  test("見出しを持たない・空の見出しの論点は、見出しを null として返す", async () => {
+    for (const question of [
+      // 見出しの仕組みより前に作った論点など、見出しを持たない
+      {
+        _id: ids.busQuestionId,
+        questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+      },
+      // LLM が見出しを返さず、空の文字列で保存した論点
+      {
+        _id: ids.busQuestionId,
+        questionText: "どうすれば、通院に使えるバスの便を保てるか？",
+        tagLine: "",
+      },
+    ]) {
+      mocks.questionFind.mockReturnValue([question]);
+
+      const result = await getLatestClusterMap(ids.themeId);
+
+      expect(
+        result.kind === "found" && result.map?.clusters[0].question
+      ).toMatchObject({ kind: "exists", tagLine: null });
+    }
   });
 
   test("下書きの論点は、状態を下書きとして返す", async () => {

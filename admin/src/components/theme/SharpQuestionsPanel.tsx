@@ -13,8 +13,9 @@
  * - 下書き・取り下げた論点では、イラストまとめ・論点まとめ・市民意見レポートを生成できない
  * - 生成方法（LLM 方式・クラスタリング方式）を生成ボタンのそばで選び、テーマに保存する（issue #296）。
  *   保存が終わるまでは生成ボタンを押させない（前の方式で作り直さないため）
- * - 一覧の下に、クラスタリング方式で作ったときの意見の散布図を表示する（issue #301）。
- *   論点一覧を読み直すたびに、散布図も読み直す
+ * - クラスタリング方式で作ったときの意見の散布図を表示する（issue #301）。散布図は下書きを公開するかを
+ *   判断する材料のため、下書きがあるときは「下書きの確認」の中に、まとまりの一覧と並べて置く（issue #277）。
+ *   下書きが無いときは、論点の一覧の下に閉じた形で置く。論点一覧を読み直すたびに、散布図も読み直す
  *
  * 注意: ここでの操作は API をすぐに呼び出す。テーマ設定のフォームの保存とは関係しない。
  */
@@ -685,10 +686,16 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
 
       {/* 下書きのセットのまとめての公開・破棄（issue #293） */}
       {draftQuestionCount > 0 && (
-        <div className="mb-6 p-4 bg-background rounded-lg border border-border shadow-sm">
+        <section
+          className="mb-6 p-4 bg-background rounded-lg border border-border shadow-sm"
+          aria-labelledby="draft-review-heading"
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h3 className="text-lg font-semibold text-primary-dark mb-1">
+              <h3
+                id="draft-review-heading"
+                className="text-lg font-semibold text-primary-dark mb-1"
+              >
                 下書きの確認
               </h3>
               <p className="text-sm text-muted-foreground">
@@ -720,7 +727,15 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
               </Button>
             </div>
           </div>
-        </div>
+          {/* 公開するかを判断する材料として、下書きのまとまりを散布図で確かめられるようにする（issue #277） */}
+          {questionsLoadCount > 0 && (
+            <QuestionClusterMapSection
+              themeId={themeId}
+              reloadKey={questionsLoadCount}
+              placement="draftReview"
+            />
+          )}
+        </section>
       )}
 
       {/* Questions List */}
@@ -1031,11 +1046,12 @@ const SharpQuestionsPanel: FC<SharpQuestionsPanelProps> = ({
         )}
       </div>
 
-      {/* 論点一覧を読み込めてから表示し、一覧を読み直すたびに散布図も読み直す */}
-      {questionsLoadCount > 0 && (
+      {/* 論点一覧を読み込めてから表示し、一覧を読み直すたびに散布図も読み直す。下書きがあるときは「下書きの確認」の中に置く */}
+      {questionsLoadCount > 0 && draftQuestionCount === 0 && (
         <QuestionClusterMapSection
           themeId={themeId}
           reloadKey={questionsLoadCount}
+          placement="reference"
         />
       )}
 
