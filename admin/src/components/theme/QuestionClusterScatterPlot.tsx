@@ -9,7 +9,7 @@
  *   - 論点にしなかったまとまりと、論点を作ったが破棄されたまとまりは、灰色で描く（先に描き、色の点の下にする）
  *   - まとまりの表題には、論点の見出し（tagLine）をそのまま使う。新しく LLM で作らない（issue #277）
  *   - まとまりを選ぶと（selectedLabel）、そのまとまりの点を上に重ね、ほかの点と札を薄くし、
- *     そのまとまりの札に表題を出す。選んでいないときは、札は番号だけにする（長い表題で点を隠さないため）
+ *     そのまとまりの札に表題を出す（長い表題は途中で省く）。選んでいないときは、札は番号だけにする（長い表題で点を隠さないため）
  *   - 点にカーソルを合わせると、意見の文とまとまり（名前と表題）を出す
  *   - 座標は縦横を同じ縮尺で描く（UMAP の距離の比を崩さないため）。軸の目盛りは描かない（軸そのものに意味が無いため）
  * 注意: 色の順は、色覚の違いでも隣り合う色を見分けやすい順に並べた固定の順で、使い回さない。
@@ -56,6 +56,17 @@ const BADGE_GAP = 4;
 /** 札の文字の大きさと、表題を出したときの札の幅の見積もり（全角1文字を文字の大きさと同じ幅とみなす） */
 const BADGE_FONT_SIZE = 11;
 const BADGE_TEXT_PADDING = 16;
+/**
+ * 札に出す文字数の上限（超えた分は「…」で省く）。見出しの長さには上限が無いため、札が図からはみ出したり、
+ * 図の大半を覆ったりしないよう、図の幅の半分ほどに収める。全文はまとまりの一覧とツールチップで読める
+ */
+const BADGE_MAX_CHARS = 28;
+
+/** 札の文字を上限の文字数に収める */
+const truncateBadgeText = (text: string) =>
+  text.length > BADGE_MAX_CHARS
+    ? `${text.slice(0, BADGE_MAX_CHARS - 1)}…`
+    : text;
 
 /** まとまりを選んだときに、ほかのまとまりの点と札を薄くする不透明度 */
 const DIMMED_OPACITY = 0.15;
@@ -193,7 +204,9 @@ const QuestionClusterScatterPlot: FC<QuestionClusterScatterPlotProps> = ({
     }
     // 選んだまとまりの札には表題も出し、文字数に合わせて札を広げる
     const isSelectedEntry = entry.cluster.label === selectedLabel;
-    const text = isSelectedEntry ? describeEntry(entry) : entry.name;
+    const text = isSelectedEntry
+      ? truncateBadgeText(describeEntry(entry))
+      : entry.name;
     const width = Math.max(
       BADGE_WIDTH,
       text.length * BADGE_FONT_SIZE + BADGE_TEXT_PADDING

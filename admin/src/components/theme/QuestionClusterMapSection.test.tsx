@@ -205,6 +205,43 @@ describe("QuestionClusterMapSection", () => {
     ]);
   });
 
+  test("長い表題は、選んだまとまりの札では途中で省き（図からはみ出さないため）、一覧には全文を出す", async () => {
+    const longTagLine =
+      "通院や買い物、習い事の送り迎えなど、車を持たない人が日々の暮らしで必要な時間に移動できるバスの便を、地域でどう保つか";
+    vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(
+      ok({
+        ...busTownMap,
+        clusters: busTownMap.clusters.map((cluster) =>
+          cluster.question.kind === "exists"
+            ? {
+                ...cluster,
+                question: { ...cluster.question, tagLine: longTagLine },
+              }
+            : cluster
+        ),
+      })
+    );
+    const user = userEvent.setup();
+    const { container } = renderSection();
+    const [busButton] = await findClusterButtons();
+
+    await user.click(busButton);
+
+    expect(busButton).toHaveTextContent(longTagLine);
+    const badgeText =
+      container.querySelector("[data-cluster-badge]")?.textContent ?? "";
+    expect(badgeText.startsWith("論点1 通院や買い物")).toBe(true);
+    expect(badgeText.endsWith("…")).toBe(true);
+    expect(badgeText.length).toBeLessThan(`論点1 ${longTagLine}`.length);
+    // 札の幅は図の幅（viewBox の 640）を超えない
+    const badgeWidth = Number(
+      container
+        .querySelector("[data-cluster-badge] rect")
+        ?.getAttribute("width")
+    );
+    expect(badgeWidth).toBeLessThanOrEqual(640);
+  });
+
   test("論点にしなかったまとまりも選べ、その意見を並べる（論点の漏れを確かめるため）", async () => {
     const user = userEvent.setup();
     renderSection();
