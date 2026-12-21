@@ -8,6 +8,8 @@
 個数: 件数 n から max(2, min(10, round(n^(1/3))))（広聴AIの推奨式と同じ）。
 座標: クラスタ分けに使った UMAP の2次元の座標を、散布図のために意見ごとに返す（issue #301）。
       図のまとまりと論点のまとまりが一致するよう、表示用に別の次元削減はしない。
+割り当て: 解決策など、クラスタ分けに加えない文は、元の埋め込みの空間で重心（長さ1）とのコサイン
+      類似度が最も高いクラスタに割り当てる（issue #277。クラスタごとの立場の判定に使う）。
 注意: - 乱数の種を受け取り、UMAP と KMeans の両方に渡す。種が同じなら結果は変わらない。
       - 比較の実験（experiments/question_clustering）も、この関数を使う。
 """
@@ -128,3 +130,32 @@ def cluster_for_questions(
         groups=groups,
         coordinates=[(float(x), float(y)) for x, y in coords],
     )
+
+
+def assign_to_nearest_cluster(
+    embeddings: np.ndarray, groups: list[list[int]], assign_embeddings: np.ndarray
+) -> list[list[int]]:
+    """
+    クラスタ分けに加えない文（解決策など）を、重心が最も近いクラスタに割り当てる（issue #277）。
+
+    embeddings と groups は cluster_for_questions に渡した埋め込みと、その結果のクラスタ。
+    重心は、各クラスタの意見を長さ1にして平均し、さらに長さ1にしたもの。重心も長さ1にするのは、
+    意見が広がったクラスタほど平均が短くなり、内積で比べると不利になるため。
+    比べるのは元の埋め込みの空間で、UMAP の2次元ではない（クラスタ分けにも座標にも影響させない）。
+    戻り値は groups と同じ順の、クラスタごとの割り当てた文の位置（assign_embeddings の順番）。
+    各クラスタの中は重心に近い順で、類似度が同じときは入力の順を保つ。
+    最も近いクラスタが複数あるときは、groups の先にあるクラスタに入れる。
+    """
+    if len(assign_embeddings) == 0:
+        return [[] for _ in groups]
+    unit = normalize(embeddings)
+    centroids = normalize(np.vstack([unit[group].mean(axis=0) for group in groups]))
+    # 文ごと・クラスタごとのコサイン類似度（行: 文、列: クラスタ）
+    similarities = normalize(assign_embeddings) @ centroids.T
+    nearest = similarities.argmax(axis=1)
+    assigned = []
+    for label in range(len(groups)):
+        indices = np.flatnonzero(nearest == label)
+        order = np.argsort(-similarities[indices, label], kind="stable")
+        assigned.append(indices[order].tolist())
+    return assigned

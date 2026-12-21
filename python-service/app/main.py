@@ -11,6 +11,7 @@ from openai import OpenAI, OpenAIError
 from dotenv import load_dotenv
 from app.question_clustering import (
     MIN_ITEMS_FOR_CLUSTERING,
+    assign_to_nearest_cluster,
     cluster_for_questions,
     recommended_cluster_count,
 )
@@ -511,6 +512,8 @@ class QuestionClusteringRequest(BaseModel):
     """重要論点のために課題をクラスタに分けるリクエスト（issue #277）"""
 
     items: List[QuestionClusteringItem]
+    # クラスタ分けに加えず、最も近いクラスタに割り当てるだけの文（解決策など。issue #277 の立場の判定のため）
+    assignItems: List[QuestionClusteringItem] = []
     model: str = "openai/text-embedding-3-small"
     seed: int = 0
 
@@ -519,6 +522,8 @@ class QuestionCluster(BaseModel):
     label: int
     # クラスタに属する課題の ID（重心に近い順）
     memberIds: List[str]
+    # このクラスタに割り当てた assignItems の ID（重心に近い順）。assignItems が無ければ空
+    assignedIds: List[str]
 
 
 class QuestionCoordinate(BaseModel):
@@ -544,6 +549,8 @@ async def cluster_questions(request: QuestionClusteringRequest, http_request: Re
 
     個数は件数から推奨式で決め、乱数の種はリクエストの値を使う。
     散布図のため、クラスタ分けに使った2次元の座標も意見ごとに返す（issue #301）。
+    assignItems（解決策など）は課題と一緒に埋め込むが、クラスタ分けと座標には加えず、
+    元の埋め込みの空間で重心が最も近いクラスタに割り当てて assignedIds で返す（issue #277）。
     件数が MIN_ITEMS_FOR_CLUSTERING 未満なら、埋め込みを呼ばずに 400 を返す。
     """
     if len(request.items) < MIN_ITEMS_FOR_CLUSTERING:
@@ -552,20 +559,25 @@ async def cluster_questions(request: QuestionClusteringRequest, http_request: Re
             detail=f"課題が{MIN_ITEMS_FOR_CLUSTERING}件未満のため、クラスタに分けられません（{len(request.items)}件）",
         )
     api_key_from_header = http_request.headers.get("X-OpenRouter-API-Key")
-    embeddings = await generate_embeddings(
-        [item.text for item in request.items],
+    # 課題と割り当てるだけの文を1回で埋め込み、あとで分ける（課題が先）
+    all_embeddings = await generate_embeddings(
+        [item.text for item in request.items]
+        + [item.text for item in request.assignItems],
         model=request.model,
         api_key=api_key_from_header,
     )
+    embeddings = np.array(all_embeddings[: len(request.items)])
+    assign_embeddings = np.array(all_embeddings[len(request.items) :])
     n_clusters = recommended_cluster_count(len(request.items))
     # UMAP・KMeans は CPU を使う同期処理で、初回は numba のコンパイルにも時間がかかる。
     # イベントループを止めてほかのリクエスト（埋め込み・検索）を待たせないよう、スレッドで実行する
     result = await run_in_threadpool(
         cluster_for_questions,
-        np.array(embeddings),
+        embeddings,
         n_clusters=n_clusters,
         seed=request.seed,
     )
+    assigned = assign_to_nearest_cluster(embeddings, result.groups, assign_embeddings)
     return QuestionClusteringResponse(
         nClusters=n_clusters,
         seed=request.seed,
@@ -573,8 +585,11 @@ async def cluster_questions(request: QuestionClusteringRequest, http_request: Re
             QuestionCluster(
                 label=label,
                 memberIds=[request.items[i].id for i in indices],
+                assignedIds=[request.assignItems[i].id for i in assigned_indices],
             )
-            for label, indices in enumerate(result.groups)
+            for label, (indices, assigned_indices) in enumerate(
+                zip(result.groups, assigned, strict=True)
+            )
         ],
         coordinates=[
             QuestionCoordinate(id=item.id, x=x, y=y)
