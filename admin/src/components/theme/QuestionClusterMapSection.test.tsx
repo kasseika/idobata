@@ -5,6 +5,7 @@
  *       - 意見ごとに点を描き、論点になったまとまりは論点の番号を添えて色で、論点にしなかったまとまりは灰色で描く
  *       - 散布図の横のまとまりの一覧に、表題（論点の見出し）・論点の文・状態・意見の件数・書き手の人数を出し、
  *         論点にしなかった理由（下限）を示す
+ *       - 立場の判定をしたまとまりには、論点の形（争点提示型・方向型）と立場ごとの意見の件数、争点の案を出す（issue #277）
  *       - 一覧でまとまりを選ぶと、散布図でそのまとまりを強調し（ほかを薄くし）、札に表題を出し、
  *         そのまとまりの意見を並べる。もう一度選ぶと解除する
  *       - 点にカーソルを合わせると、まとまりの名前・表題と意見の文を出す
@@ -48,14 +49,37 @@ const busTownMap: QuestionClusterMap = {
         tagLine: "通院に使えるバスの便",
         status: "draft",
       },
+      // 便を減らして路線を残す案で、立場が分かれた
+      stance: {
+        form: "contested",
+        proposal: "利用の少ない便を減らして路線を残す",
+        supportCount: 2,
+        concernCount: 2,
+        neutralCount: 1,
+      },
     },
     {
       label: 1,
       problemCount: 3,
       writerCount: 3,
       question: { kind: "deleted" },
+      // 争点になる案が無く、立場は分かれなかった
+      stance: {
+        form: "directional",
+        proposal: null,
+        supportCount: 0,
+        concernCount: 0,
+        neutralCount: 3,
+      },
     },
-    { label: 2, problemCount: 1, writerCount: 1, question: { kind: "none" } },
+    // 論点の候補にならなかったので、立場の判定をしていない
+    {
+      label: 2,
+      problemCount: 1,
+      writerCount: 1,
+      question: { kind: "none" },
+      stance: null,
+    },
   ],
   points: [
     { x: 1, y: 2, label: 0, text: "バスの本数が少なく通院に困る。" },
@@ -153,6 +177,26 @@ describe("QuestionClusterMapSection", () => {
     expect(buttons[2]).toHaveTextContent(
       "論点にしなかった（意見が3件に届かない）"
     );
+  });
+
+  test("立場の判定をしたまとまりには、論点の形と立場ごとの件数、争点の案を出す", async () => {
+    renderSection();
+
+    const buttons = await findClusterButtons();
+    // 立場が分かれたまとまりは争点提示型で、争点の案を添える
+    expect(buttons[0]).toHaveTextContent(
+      "論点の形: 争点提示型（推進 2件・慎重 2件・どちらでもない 1件）"
+    );
+    expect(buttons[0]).toHaveTextContent(
+      "争点の案: 利用の少ない便を減らして路線を残す"
+    );
+    // 争点の案が無いまとまりは方向型で、案の行を出さない
+    expect(buttons[1]).toHaveTextContent(
+      "論点の形: 方向型（推進 0件・慎重 0件・どちらでもない 3件）"
+    );
+    expect(buttons[1]).not.toHaveTextContent("争点の案");
+    // 立場の判定をしていないまとまりには、形を出さない
+    expect(buttons[2]).not.toHaveTextContent("論点の形");
   });
 
   test("書き手が分からない意見（インポート由来など）だけのまとまりは、書き手を「0人」ではなく「不明」と出す", async () => {

@@ -7,6 +7,7 @@
  *         作ったが破棄された論点のクラスタを区別する。状態を持たない既存の論点は公開中として扱う
  *       - 意見の点に、課題文の最初の1文を添える。課題が削除されていれば文は null にする
  *       - 最小寄与人数 k が有効なテーマでは、課題の文を読まず、点に文も課題の ID も付けない（issue #146）
+ *       - クラスタに、立場の判定の結果（論点の形・争点・立場ごとの意見の件数）を添える。意見の ID は返さない（issue #277）
  *       - 記録が無ければ null、テーマが無ければ themeNotFound を返す
  * 前提: Mongoose のモデルはモックする。課題・論点は架空のものを使う。
  */
@@ -20,6 +21,9 @@ const ids = vi.hoisted(() => ({
   busProblem2: "650000000000000000000102",
   fareProblem: "650000000000000000000103",
   smallTopicProblem: "650000000000000000000104",
+  busSolution1: "650000000000000000000201",
+  busSolution2: "650000000000000000000202",
+  busSolution3: "650000000000000000000203",
 }));
 
 /** Mongoose のクエリを模したオブジェクト。select・sort・lean を連鎖させても同じ値を返す */
@@ -87,14 +91,34 @@ const STORED_MAP = {
       problemCount: 2,
       writerCount: 2,
       questionId: ids.busQuestionId,
+      // 本数の話題は、便を減らして運行を続ける案で立場が分かれた
+      stance: {
+        proposal: "利用の少ない便を減らして路線を残す",
+        form: "contested",
+        items: [
+          { itemId: ids.busProblem1, itemType: "problem", stance: "concern" },
+          { itemId: ids.busProblem2, itemType: "problem", stance: "concern" },
+          { itemId: ids.busSolution1, itemType: "solution", stance: "support" },
+          { itemId: ids.busSolution2, itemType: "solution", stance: "support" },
+          { itemId: ids.busSolution3, itemType: "solution", stance: "neutral" },
+        ],
+      },
     },
     {
       label: 1,
       problemCount: 1,
       writerCount: 1,
       questionId: ids.fareQuestionId,
+      // 立場の判定を加える前の記録には stance が無い
     },
-    { label: 2, problemCount: 1, writerCount: 1, questionId: null },
+    {
+      label: 2,
+      problemCount: 1,
+      writerCount: 1,
+      questionId: null,
+      // 論点の候補にならなかったクラスタ
+      stance: null,
+    },
   ],
 };
 
@@ -172,6 +196,27 @@ describe("getLatestClusterMap", () => {
         ],
       },
     });
+  });
+
+  test("クラスタに、論点の形・争点・立場ごとの意見の件数を添え、判定が無いクラスタは null にする", async () => {
+    const result = await getLatestClusterMap(ids.themeId);
+
+    expect(
+      result.kind === "found" &&
+        result.map?.clusters.map((cluster) => cluster.stance)
+    ).toEqual([
+      {
+        form: "contested",
+        proposal: "利用の少ない便を減らして路線を残す",
+        supportCount: 2,
+        concernCount: 2,
+        neutralCount: 1,
+      },
+      // 立場の判定を加える前の記録
+      null,
+      // 論点の候補にならなかったクラスタ
+      null,
+    ]);
   });
 
   test("意見の点に課題文の最初の1文を添え、削除された課題の文は null にする。課題の ID は返さない", async () => {

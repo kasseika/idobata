@@ -1165,6 +1165,8 @@ describe("SharpQuestionsPanel の意見の散布図（issue #301・#277）", () 
           tagLine: "在宅と出社の両立",
           status: "draft",
         },
+        // この検証では立場の判定を扱わない
+        stance: null,
       },
     ],
     points: [

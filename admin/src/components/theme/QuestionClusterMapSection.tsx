@@ -9,6 +9,8 @@
  *   - 論点が1件でも残っている、最新のクラスタリングの記録を表示する（API が選ぶ）
  *   - 左にまとまりの一覧（番号・色・表題・論点の文・状態・意見の件数・書き手の人数、論点にしなかった理由）、
  *     右に散布図を置く（狭い画面では縦に並べる）。表題には論点の見出しを使う
+ *   - 立場の判定をしたまとまりには、論点の形（争点提示型・方向型）と立場ごとの意見の件数、争点の案を出す（issue #277）。
+ *     形を決めた根拠を管理者が確かめられるようにするため。件数だけを出し、意見ごとの立場は出さない
  *   - 一覧でまとまりを選ぶと、散布図でそのまとまりを強調し、そのまとまりの意見（課題文の最初の1文）を並べる。
  *     論点にしなかったまとまりも選べる（論点の漏れを確かめるため）。もう一度選ぶと解除する
  *   - placement で置き場所を変える
@@ -25,6 +27,7 @@ import type { FC } from "react";
 import { apiClient } from "../../services/api/apiClient";
 import type {
   ClusterMapCluster,
+  ClusterMapStance,
   Question,
   QuestionClusterMap,
 } from "../../services/api/types";
@@ -46,6 +49,22 @@ const QUESTION_STATUS_LABELS: Record<
   published: "公開中",
   withdrawn: "取り下げ",
 };
+
+/** 論点の形の表示名（backend の QUESTION_FORM_NAMES と同じ名前） */
+const QUESTION_FORM_LABELS: Record<ClusterMapStance["form"], string> = {
+  contested: "争点提示型",
+  directional: "方向型",
+};
+
+/** 論点の形と、形を決めた根拠（立場ごとの意見の件数・争点の案） */
+const StanceSummary: FC<{ stance: ClusterMapStance }> = ({ stance }) => (
+  <span className="mt-1 block text-muted-foreground">
+    {`論点の形: ${QUESTION_FORM_LABELS[stance.form]}（推進 ${stance.supportCount}件・慎重 ${stance.concernCount}件・どちらでもない ${stance.neutralCount}件）`}
+    {stance.proposal === null ? null : (
+      <span className="block">{`争点の案: ${stance.proposal}`}</span>
+    )}
+  </span>
+);
 
 /** 読み込みの状態 */
 type LoadState =
@@ -266,6 +285,9 @@ const ClusterReview: FC<{ clusterMap: QuestionClusterMap }> = ({
                       ? `${entry.cluster.writerCount}人`
                       : "不明"}
                   </span>
+                  {entry.cluster.stance === null ? null : (
+                    <StanceSummary stance={entry.cluster.stance} />
+                  )}
                 </button>
               </li>
             );
