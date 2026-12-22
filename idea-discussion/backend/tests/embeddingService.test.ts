@@ -165,26 +165,49 @@ describe("clusterProblems", () => {
     });
   });
 
-  test("課題の文・埋め込みモデル・乱数の種を送り、クラスタリングの分だけ長いタイムアウトを指定する（issue #277）", async () => {
+  test("課題の文・割り当てる解決策の文・埋め込みモデル・乱数の種を送り、クラスタリングの分だけ長いタイムアウトを指定する（issue #277）", async () => {
     const items = [
       { id: "problem-1", text: "バスの本数が少ない。" },
       { id: "problem-2", text: "運賃が高い。" },
     ];
+    const assignItems = [{ id: "solution-1", text: "夜の便を増やす。" }];
 
     const result = await clusterProblems(
       items,
       "openai/text-embedding-3-small",
-      0
+      0,
+      assignItems
     );
 
     expect(mockPost).toHaveBeenCalledWith(
       "/api/questions/cluster",
-      { items, model: "openai/text-embedding-3-small", seed: 0 },
+      { items, assignItems, model: "openai/text-embedding-3-small", seed: 0 },
       { timeout: CLUSTER_PROBLEMS_TIMEOUT_MS }
     );
     // 既定の30秒より長い
     expect(CLUSTER_PROBLEMS_TIMEOUT_MS).toBeGreaterThan(30000);
     expect(result).toEqual({ nClusters: 2, seed: 0, clusters: [] });
+  });
+
+  test("python-service の応答のクラスタに assignedIds が無ければ（python-service が古い）、例外を投げる", async () => {
+    // 前提: 解決策の割り当てに対応する前の python-service は、assignedIds を返さない
+    mockPost.mockResolvedValue({
+      data: {
+        nClusters: 2,
+        seed: 0,
+        clusters: [{ label: 0, memberIds: ["problem-1"] }],
+        coordinates: [],
+      },
+    });
+
+    await expect(
+      clusterProblems(
+        [{ id: "problem-1", text: "バスの本数が少ない。" }],
+        "openai/text-embedding-3-small",
+        0,
+        []
+      )
+    ).rejects.toThrow();
   });
 });
 

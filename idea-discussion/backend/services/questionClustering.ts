@@ -24,11 +24,17 @@ const MAX_REPRESENTATIVES = 8;
 
 const SENTENCE_END = "。";
 
-/** python-service が返す1つのクラスタ（memberIds は重心に近い順） */
+/** python-service が返す1つのクラスタ（memberIds・assignedIds は重心に近い順） */
 export interface ProblemCluster {
   label: number;
+  /** クラスタに属する課題の ID */
   memberIds: string[];
+  /** クラスタ分けには加えず、このクラスタに割り当てた解決策の ID（issue #277） */
+  assignedIds: string[];
 }
+
+/** 課題の分け方だけを見る処理（候補の選択・散布図の記録）が使う、クラスタの項目 */
+type ClusterMembers = Pick<ProblemCluster, "label" | "memberIds">;
 
 /** python-service が返す、意見ごとの2次元の座標（クラスタ分けに使った UMAP の座標。issue #301） */
 export interface ProblemCoordinate {
@@ -102,7 +108,7 @@ const countWriters = (
  *       書き手が分からない課題は、ほかの課題と重ならないものとして代表に含めてよい。
  */
 export const selectClusterCandidates = (
-  clusters: ProblemCluster[],
+  clusters: ClusterMembers[],
   authorIdByProblemId: Map<string, string>,
   threshold: CandidateThreshold,
   maxRepresentatives: number = MAX_REPRESENTATIVES
@@ -262,7 +268,7 @@ interface ClusterMapRecord {
  * 注意: 書き手の人数は、論点の候補を選ぶときと同じ数え方（countWriters）にする。
  */
 export const buildClusterMap = (
-  clustering: { clusters: ProblemCluster[]; coordinates: ProblemCoordinate[] },
+  clustering: { clusters: ClusterMembers[]; coordinates: ProblemCoordinate[] },
   authorIdByProblemId: Map<string, string>,
   questionIdByLabel: Map<number, string>
 ): ClusterMapRecord => {

@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-22",
+    category: "improvement",
+    description:
+      "クラスタリング方式で重要論点を作るとき、意見のまとまりごとに、課題と解決策が具体的な案を進めたい側か慎重な側かをAIが分類し、その件数で論点の形を決めるようにしました。両方の声が一定数あるまとまりでは、両方の声があることを示したうえで「どうしていくか、何が得られ何を手放すか」を問う論点を作ります。それ以外のまとまりでは「どうすれば〜できるか」を問う論点を作ります。「〜は望ましいだろうか？」のように賛否を問う論点は作りません。分類に使うAIのモデルとプロンプトは、テーマのAI設定の「立場の判定（クラスタごと）」で変えられます。",
+  },
+  {
     date: "2026-12-18",
     category: "improvement",
     description:
