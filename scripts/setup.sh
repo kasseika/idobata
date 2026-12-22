@@ -251,7 +251,13 @@ if [[ "${SKIP_ENV_SETUP}" != "true" ]]; then
   if command -v openssl &>/dev/null; then
     ADMIN_BOOTSTRAP_TOKEN_VALUE=$(openssl rand -hex 32)
   else
-    ADMIN_BOOTSTRAP_TOKEN_VALUE=$(head -c 32 /dev/urandom | xxd -p | tr -d '\n')
+    # xxd が無い環境もあるため、POSIX の od で16進にする
+    ADMIN_BOOTSTRAP_TOKEN_VALUE=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  fi
+  # 空のトークンを書くと最初の管理者を作れなくなるため、作れなかったときはここで止める
+  if [[ -z "${ADMIN_BOOTSTRAP_TOKEN_VALUE}" ]]; then
+    error "ADMIN_BOOTSTRAP_TOKEN を生成できませんでした。openssl をインストールしてから再度実行してください。"
+    exit 1
   fi
   {
     printf "\n# 最初の管理者を作るためのトークン（setup.sh が生成）。作り終えたら空に戻してください\n"
