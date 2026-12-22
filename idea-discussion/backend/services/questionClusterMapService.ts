@@ -9,6 +9,8 @@
  *   - クラスタごとに、作った論点の文・見出し・状態を添える。見出しは管理画面でまとまりの表題に使う。論点にしなかったクラスタ（none）と、
  *     作ったが破棄された論点のクラスタ（deleted）を区別する。状態を持たない既存の論点は公開中として扱う
  *   - 意見の点には、座標・クラスタ・課題文の最初の1文を返す。課題の ID は返さない
+ *   - クラスタごとに、立場の判定の結果（論点の形・争点・立場ごとの意見の件数）を添える（issue #277）。
+ *     意見ごとの立場と ID は返さない。論点の候補にならなかったクラスタと、立場の判定を加える前の記録では null
  * 注意: 最小寄与人数 k が有効なテーマでは、管理者にも個々の課題文を返さない（issue #146）。
  *       課題の文を読まず、点の text を null にする。
  */
@@ -19,6 +21,7 @@ import QuestionClusterMap from "../models/QuestionClusterMap.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Theme from "../models/Theme.js";
 import type { IQuestionClusterMap } from "../types/index.js";
+import type { QuestionForm, StanceLabel } from "./clusterStance.js";
 import { firstSentence } from "./questionClustering.js";
 
 /** クラスタから作った論点の、いまの状態 */
@@ -36,6 +39,17 @@ type ClusterQuestionView =
       status: QuestionStatus;
     };
 
+/** クラスタの立場の判定の結果の要約（issue #277） */
+interface ClusterStanceView {
+  form: QuestionForm;
+  /** 争点になる具体的な案。無ければ null */
+  proposal: string | null;
+  /** 立場ごとの意見（課題と、割り当てた解決策）の件数 */
+  supportCount: number;
+  concernCount: number;
+  neutralCount: number;
+}
+
 /** 管理画面に返す散布図 */
 interface ClusterMapView {
   createdAt: Date;
@@ -48,6 +62,8 @@ interface ClusterMapView {
     problemCount: number;
     writerCount: number;
     question: ClusterQuestionView;
+    /** 立場の判定の結果。論点の候補にならなかったクラスタ・判定を加える前の記録では null */
+    stance: ClusterStanceView | null;
   }[];
   /** text は課題文の最初の1文。k が有効なテーマ・削除された課題では null */
   points: { x: number; y: number; label: number; text: string | null }[];
@@ -125,6 +141,7 @@ export const getLatestClusterMap = async (
         problemCount: cluster.problemCount,
         writerCount: cluster.writerCount,
         question: toQuestionView(cluster.questionId),
+        stance: cluster.stance ? toStanceView(cluster.stance) : null,
       })),
       points: map.points.map((point) => ({
         x: point.x,
@@ -133,6 +150,21 @@ export const getLatestClusterMap = async (
         text: textByProblemId.get(String(point.problemId)) ?? null,
       })),
     },
+  };
+};
+
+/** 立場の判定の記録を、意見の ID を含まない要約にする */
+const toStanceView = (
+  stance: NonNullable<IQuestionClusterMap["clusters"][number]["stance"]>
+): ClusterStanceView => {
+  const countOf = (label: StanceLabel) =>
+    stance.items.filter((item) => item.stance === label).length;
+  return {
+    form: stance.form,
+    proposal: stance.proposal,
+    supportCount: countOf("support"),
+    concernCount: countOf("concern"),
+    neutralCount: countOf("neutral"),
   };
 };
 

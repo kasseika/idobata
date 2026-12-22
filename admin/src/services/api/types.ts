@@ -319,12 +319,29 @@ type ClusterMapQuestion =
       status: NonNullable<Question["status"]>;
     };
 
+/**
+ * クラスタの立場の判定の結果の要約（issue #277）
+ *
+ * form は論点の形。contested は争点提示型（立場が分かれている）、directional は方向型（分かれていない）。
+ * 件数は、立場を判定した意見（課題と、クラスタに割り当てた解決策）の数。
+ */
+export interface ClusterMapStance {
+  form: "contested" | "directional";
+  /** 争点になる具体的な案。無ければ null */
+  proposal: string | null;
+  supportCount: number;
+  concernCount: number;
+  neutralCount: number;
+}
+
 /** 散布図の1つのクラスタ（issue #301） */
 export interface ClusterMapCluster {
   label: number;
   problemCount: number;
   writerCount: number;
   question: ClusterMapQuestion;
+  /** 立場の判定の結果。論点の候補にならなかったクラスタ・判定を加える前の記録では null（issue #277） */
+  stance: ClusterMapStance | null;
 }
 
 /**
