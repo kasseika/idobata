@@ -5,7 +5,7 @@ import {
   uploadProfileImage,
 } from "../controllers/userController.js";
 import { rateLimiters } from "../middleware/rateLimiters.js";
-import { logRequest, upload } from "../middleware/uploadMiddleware.js";
+import { uploadSingle } from "../middleware/uploadMiddleware.js";
 
 const router = express.Router();
 
@@ -19,8 +19,7 @@ router.put("/:userId", rateLimiters.participantWrite, updateUserDisplayName);
 router.post(
   "/:userId/profile-image",
   rateLimiters.participantWrite,
-  logRequest,
-  upload.single("profileImage"),
+  uploadSingle("profileImage"),
   uploadProfileImage
 );
 

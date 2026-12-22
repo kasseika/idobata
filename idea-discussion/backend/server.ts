@@ -17,6 +17,7 @@ import type { NextFunction, Request, Response } from "express";
 import mongoose from "mongoose";
 import { Server } from "socket.io";
 import { rateLimiters } from "./middleware/rateLimiters.js";
+import { serveUploads } from "./middleware/serveUploads.js";
 import {
   requireSiteLogin,
   socketSiteLoginGuard,
@@ -193,7 +194,8 @@ app.use("/api/system-config", systemConfigRoutes);
 app.use("/api/top-page-data", topPageRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/likes", likeRoutes);
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+// 画像の拡張子のファイルだけを、nosniff と CSP の sandbox を付けて配信する（本家 GHSA-p8gm-fmm7-r62w）
+app.use("/uploads", serveUploads(path.join(__dirname, "uploads")));
 
 // --- Serve static files in production ---
 if (process.env.NODE_ENV === "production") {
