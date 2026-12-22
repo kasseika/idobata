@@ -3,6 +3,7 @@
  *
  * 目的: ローカルファイルシステムへのファイル保存・削除・URL取得を実装する。
  * 注意: baseUrl はサーバーのベースURLを指定する。空文字の場合は相対パスが返される。
+ *       保存するファイルの拡張子は呼び出し元が渡す（送り手のファイル名からは取らない）。
  */
 
 import fs from "node:fs/promises";
@@ -20,11 +21,15 @@ export default class LocalStorageService extends StorageServiceInterface {
     this.baseUrl = baseUrl;
   }
 
-  async saveFile(file: MulterFile, destination: string): Promise<string> {
+  async saveFile(
+    file: MulterFile,
+    destination: string,
+    extension: string
+  ): Promise<string> {
     await fs.mkdir(destination, { recursive: true });
 
-    const fileExt = path.extname(file.originalname);
-    const fileName = `${uuidv4()}${fileExt}`;
+    // 送り手のファイル名（file.originalname）の拡張子は使わない
+    const fileName = `${uuidv4()}${extension}`;
     const filePath = path.join(destination, fileName);
 
     await fs.copyFile(file.path, filePath);
