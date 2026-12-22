@@ -46,7 +46,13 @@ bash setup.sh
 | フロントエンド | https://your-domain.com |
 | 管理画面 | https://your-domain.com/admin/ |
 
-### 4. OpenRouter APIキーの設定
+### 4. 最初の管理者の作成
+
+管理画面（`/admin/`）を開くと、初期セットアップの画面が表示されます。名前・メールアドレス・パスワードと、「セットアップ用トークン」を入力して、最初の管理者を作ります。
+セットアップ用トークンには、`setup.sh` が完了時に表示した値（`.env` の `ADMIN_BOOTSTRAP_TOKEN`）を入力してください。トークンを知らない人が、先に管理者を作れないようにするためです。
+作り終えたら、`.env` の `ADMIN_BOOTSTRAP_TOKEN` を空にして `docker compose up -d` を実行してください。
+
+### 5. OpenRouter APIキーの設定
 
 起動後、管理画面（`/admin/`）の「システム設定」から OpenRouter APIキーを設定してください。
 未設定の場合、AI機能（意見要約・テーマ生成・類似検索）は利用できません。

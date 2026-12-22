@@ -183,11 +183,20 @@ export class ApiClient {
     return this.request<SetupStatusResponse>("/auth/setup-status");
   }
 
+  /**
+   * 最初の管理者を作る
+   *
+   * @param data - 最初の管理者の名前・メールアドレス・パスワード
+   * @param bootstrapToken - セットアップ用トークン。サーバーの環境変数 ADMIN_BOOTSTRAP_TOKEN と同じ値を、
+   *                         x-admin-bootstrap-token ヘッダーで送る（本文には入れない）
+   */
   async initializeAdmin(
-    data: CreateUserPayload
+    data: CreateUserPayload,
+    bootstrapToken: string
   ): Promise<ApiResult<InitializeAdminResponse>> {
     return this.request<InitializeAdminResponse>("/auth/initialize", {
       method: "POST",
+      headers: { "x-admin-bootstrap-token": bootstrapToken },
       body: JSON.stringify(data),
     });
   }

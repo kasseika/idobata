@@ -134,10 +134,13 @@ step "設定値を収集しています..."
 JWT_SECRET_VALUE=$(openssl rand -hex 32)
 ENCRYPTION_KEY_VALUE=$(openssl rand -base64 32)
 PASSWORD_PEPPER_VALUE=$(openssl rand -hex 16)
+# 管理画面の初期セットアップで、最初の管理者を作るときだけ使うトークン
+ADMIN_BOOTSTRAP_TOKEN_VALUE=$(openssl rand -hex 32)
 
 success "JWT_SECRET を自動生成しました"
 success "SYSTEM_CONFIG_ENCRYPTION_KEY を自動生成しました"
 success "PASSWORD_PEPPER を自動生成しました"
+success "ADMIN_BOOTSTRAP_TOKEN（最初の管理者を作るためのトークン）を自動生成しました"
 
 # --- モード別設定 ---
 if [[ "${DEPLOY_MODE}" == "prod" ]]; then
@@ -245,6 +248,11 @@ JWT_EXPIRES_IN=1d
 
 # --- パスワードハッシュ用ペッパー ---
 PASSWORD_PEPPER=${PASSWORD_PEPPER_VALUE}
+
+# --- 最初の管理者を作るためのトークン ---
+# 管理画面の初期セットアップで、最初の管理者を作るときに入力します。
+# 空のときは、最初の管理者を作れません。作り終えたら空に戻し、docker compose up -d を実行してください。
+ADMIN_BOOTSTRAP_TOKEN=${ADMIN_BOOTSTRAP_TOKEN_VALUE}
 
 # --- フロントエンド API URL ---
 IDEA_FRONTEND_API_BASE_URL=${IDEA_FRONTEND_API_BASE_URL_VALUE}
@@ -470,6 +478,12 @@ printf "  ログ確認:    docker compose logs -f\n"
 printf "  停止:        docker compose down\n"
 printf "  再起動:      docker compose restart\n"
 printf "  設定確認:    cat .env\n"
+printf "\n"
+printf "${BOLD}最初の管理者の作成:${RESET}\n"
+printf "  管理画面を開くと初期セットアップの画面が出ます。「セットアップ用トークン」には次の値を入力してください。\n"
+printf "  ${CYAN}%s${RESET}\n" "${ADMIN_BOOTSTRAP_TOKEN_VALUE}"
+printf "  （.env の ADMIN_BOOTSTRAP_TOKEN と同じ値です）\n"
+printf "  作り終えたら、.env の ADMIN_BOOTSTRAP_TOKEN を空にして docker compose up -d を実行してください。\n"
 printf "\n"
 printf "${BOLD}APIキーの設定:${RESET}\n"
 printf "  管理画面の「システム設定」から OpenRouter APIキーを設定してください。\n"

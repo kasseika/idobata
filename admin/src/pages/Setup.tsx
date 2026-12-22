@@ -7,6 +7,8 @@
  * 動作:
  * - マウント時に getSetupStatus を呼び出し、needsSetup: false なら /login にリダイレクト
  * - needsSetup: true の場合はセットアップフォームを表示
+ * - 最初の管理者を作るには、サーバーの環境変数 ADMIN_BOOTSTRAP_TOKEN と同じセットアップ用トークンを入力する。
+ *   トークンを知らない人が、運営者より先に管理者を作れないようにするため（本家 GHSA-m9mj-r35h-64cm）
  * - 送信成功後は成功メッセージを表示してから /login にリダイレクト
  */
 import React, { useEffect, useRef, useState } from "react";
@@ -21,6 +23,7 @@ const Setup: React.FC = () => {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [bootstrapToken, setBootstrapToken] = useState("");
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -84,11 +87,19 @@ const Setup: React.FC = () => {
       return;
     }
 
+    if (!bootstrapToken) {
+      setError("セットアップ用トークンを入力してください");
+      return;
+    }
+
     setError("");
     setIsLoading(true);
 
     try {
-      const result = await apiClient.initializeAdmin({ name, email, password });
+      const result = await apiClient.initializeAdmin(
+        { name, email, password },
+        bootstrapToken
+      );
 
       if (result.isOk()) {
         setSuccessMessage(
@@ -188,6 +199,34 @@ const Setup: React.FC = () => {
               }
               placeholder="••••••••"
             />
+          </div>
+
+          <div className="mb-4">
+            <Label
+              htmlFor="bootstrapToken"
+              className="block text-foreground font-medium mb-2"
+            >
+              セットアップ用トークン
+              <span className="text-destructive ml-1">*</span>
+            </Label>
+            <Input
+              id="bootstrapToken"
+              name="bootstrapToken"
+              type="password"
+              autoComplete="off"
+              value={bootstrapToken}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                setBootstrapToken(e.target.value)
+              }
+              aria-describedby="bootstrapToken-help"
+            />
+            <p
+              id="bootstrapToken-help"
+              className="mt-2 text-sm text-muted-foreground"
+            >
+              サーバーの .env に設定した ADMIN_BOOTSTRAP_TOKEN
+              の値を入力してください。
+            </p>
           </div>
 
           <Button type="submit" disabled={isLoading}>
