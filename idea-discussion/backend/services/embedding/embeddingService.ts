@@ -209,7 +209,7 @@ async function clusterVectors(
  */
 const CLUSTER_PROBLEMS_TIMEOUT_MS = 120000;
 
-/** 重要論点のためのクラスタリングに渡す課題 */
+/** 重要論点のためのクラスタリングに渡す課題（と、クラスタに割り当てるだけの解決策） */
 interface ProblemClusteringItem {
   id: string;
   text: string;
@@ -221,7 +221,7 @@ interface ProblemClusteringResponse {
   nClusters: number;
   /** 使った乱数の種 */
   seed: number;
-  /** クラスタごとの課題 ID（重心に近い順） */
+  /** クラスタごとの課題 ID と、割り当てた解決策の ID（どちらも重心に近い順） */
   clusters: ProblemCluster[];
   /** 散布図のための、意見ごとの2次元の座標（入力の順。issue #301） */
   coordinates: ProblemCoordinate[];
@@ -233,21 +233,39 @@ interface ProblemClusteringResponse {
  * @param items - 課題の ID と、埋め込む文（最初の1文）
  * @param model - 埋め込みモデル（OpenRouter 形式）
  * @param seed - 乱数の種。同じ種なら同じ分け方になる
- * @returns クラスタの個数・種・クラスタごとの課題 ID
+ * @param assignItems - クラスタ分けには加えず、最も近いクラスタに割り当てるだけの文（解決策の最初の1文）
+ * @returns クラスタの個数・種・クラスタごとの課題 ID と割り当てた解決策の ID・意見ごとの座標
+ * @throws python-service が失敗した場合。応答のクラスタに assignedIds が無い場合（解決策の割り当てに
+ *         対応する前の python-service。割り当てが無いまま立場を判定すると、課題だけで判定してしまうため）
  * 注意: python-service は文をその場で埋め込み、ChromaDB には保存しない。
  *       課題が少なすぎる場合、python-service は 400 を返し、この関数は例外を投げる。
  */
 async function clusterProblems(
   items: ProblemClusteringItem[],
   model: string,
-  seed: number
+  seed: number,
+  assignItems: ProblemClusteringItem[]
 ): Promise<ProblemClusteringResponse> {
   try {
     const response = await pythonServiceClient.post<ProblemClusteringResponse>(
       "/api/questions/cluster",
-      { items, model, seed },
+      { items, assignItems, model, seed },
       { timeout: CLUSTER_PROBLEMS_TIMEOUT_MS }
     );
+    const clusters: unknown[] = response.data.clusters;
+    if (
+      !clusters.every(
+        (cluster) =>
+          typeof cluster === "object" &&
+          cluster !== null &&
+          "assignedIds" in cluster &&
+          Array.isArray(cluster.assignedIds)
+      )
+    ) {
+      throw new Error(
+        "python-service の応答のクラスタに assignedIds がありません（解決策の割り当てに対応する前の python-service の可能性があります）"
+      );
+    }
     return response.data;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

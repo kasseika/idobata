@@ -15,6 +15,7 @@ import type {
   THEME_DOCUMENT_SOURCE_GUIDE_STATUSES,
   ThemeDocumentFileType,
 } from "../constants/themeDocuments.js";
+import type { QuestionForm, StanceLabel } from "../services/clusterStance.js";
 
 /** Mongooseの timestamps: true オプションで自動付与されるフィールド */
 export interface BaseDocument extends Document {
@@ -429,6 +430,20 @@ interface IQuestionClusterMapPoint {
   label: number;
 }
 
+/** クラスタの立場の判定の結果（issue #277） */
+interface IQuestionClusterMapStance {
+  /** 争点になる具体的な案。無ければ null */
+  proposal: string | null;
+  /** 論点の形（争点提示型・方向型） */
+  form: QuestionForm;
+  /** 立場を判定した意見（課題を重心に近い順に並べ、そのあとに割り当てた解決策） */
+  items: {
+    itemId: Types.ObjectId;
+    itemType: "problem" | "solution";
+    stance: StanceLabel;
+  }[];
+}
+
 /** 散布図のクラスタ（issue #301） */
 interface IQuestionClusterMapCluster {
   label: number;
@@ -436,6 +451,11 @@ interface IQuestionClusterMapCluster {
   writerCount: number;
   /** このクラスタから作った論点。下限に届かず論点にしなかったクラスタは null */
   questionId: Types.ObjectId | null;
+  /**
+   * 立場の判定の結果。論点の候補にならなかったクラスタは null。
+   * 立場の判定を加える前（issue #277）の記録には無い
+   */
+  stance?: IQuestionClusterMapStance | null;
 }
 
 /** クラスタリング方式で重要論点を作ったときの、意見の散布図の記録（issue #301） */
@@ -445,6 +465,8 @@ export interface IQuestionClusterMap extends BaseDocument {
   seed: number;
   /** 論点にする下限（書き手の人数か意見の件数） */
   threshold: { kind: "writers" | "opinions"; min: number };
+  /** 立場の判定に使ったモデル（ステージ cluster_stance）。立場の判定を加える前（issue #277）の記録には無い */
+  stanceModel?: string | null;
   points: IQuestionClusterMapPoint[];
   clusters: IQuestionClusterMapCluster[];
 }

@@ -9,6 +9,10 @@
  *       - 論点の sourceProblemIds に、クラスタに属する課題を記録する
  *       - LLM の応答が候補と合わなければ、1件も保存しない
  *       - 論点を保存できたら、散布図の記録（意見ごとの座標・クラスタ・作った論点）を保存する（issue #301）
+ *       - テーマの解決策を最初の1文で python-service に渡し、最も近いクラスタに割り当てる
+ *       - 候補ごとに、課題と割り当てた解決策の立場を LLM（ステージ cluster_stance）で分類し、
+ *         立場が分かれていれば争点提示型、分かれていなければ方向型を、論点を作る依頼で指定する
+ *       - 立場の判定の結果を散布図の記録に残す。判定の応答が不正なら、1件も保存しない
  *       - 論点を作れなかったときは例外を投げ、管理画面に失敗を伝える。管理者が対処できる理由
  *         （条件を満たすクラスタが無い、課題が少ない、python-service に接続できない、最小寄与人数が不正）は
  *         QuestionGenerationError にし、管理画面に理由を表示できるようにする（issue #296）
@@ -55,13 +59,32 @@ const PROBLEMS = [
   },
 ];
 
-/** 課題 ID → 書き手。本数の話題は3人、運賃の話題は2人 */
+/** 架空のテーマの解決策。最初の1文のあとに、抽出時に付く経緯の説明がある */
+const SOLUTIONS = [
+  {
+    _id: "650000000000000000000301",
+    statement:
+      "夜の便を増やすべきだ。この解決策は、ユーザーが帰りの便の話をした際に述べたものである。",
+    sourceType: "chat",
+    sourceOriginId: "650000000000000000000206",
+  },
+  {
+    _id: "650000000000000000000302",
+    statement: "通学の運賃を割り引く。",
+    sourceType: "chat",
+    sourceOriginId: "650000000000000000000207",
+  },
+];
+
+/** 課題・解決策 ID → 書き手。本数の話題は課題3人と解決策1人、運賃の話題は課題2人と解決策1人 */
 const AUTHOR_IDS = new Map([
   ["650000000000000000000101", "user-山田"],
   ["650000000000000000000102", "user-佐藤"],
   ["650000000000000000000103", "user-鈴木"],
   ["650000000000000000000104", "user-田中"],
   ["650000000000000000000105", "user-高橋"],
+  ["650000000000000000000301", "user-伊藤"],
+  ["650000000000000000000302", "user-渡辺"],
 ]);
 
 const themeFindById = vi.fn();
@@ -75,6 +98,11 @@ vi.mock("../models/Theme.js", () => ({
 vi.mock("../models/Problem.js", () => ({
   default: {
     find: vi.fn(() => ({ lean: vi.fn().mockResolvedValue(PROBLEMS) })),
+  },
+}));
+vi.mock("../models/Solution.js", () => ({
+  default: {
+    find: vi.fn(() => ({ lean: vi.fn().mockResolvedValue(SOLUTIONS) })),
   },
 }));
 vi.mock("../models/SharpQuestion.js", () => ({
@@ -96,10 +124,29 @@ vi.mock("../services/minContributorsService.js", () => ({
 vi.mock("../services/llmService.js", () => ({
   callLLM: vi.fn(),
 }));
-vi.mock("../services/pipelineConfigService.js", () => ({
-  resolveStageConfig: vi.fn().mockResolvedValue({
+/** ステージごとのモデルとプロンプト（テーマの設定を解決した結果として返す） */
+const STAGE_CONFIGS: Record<string, { model: string; prompt: string }> = {
+  question_generation_cluster: {
     model: "google/gemini-3.8-flash",
     prompt: "クラスタごとに重要論点を作ってください。",
+  },
+  cluster_stance: {
+    model: "openai/gpt-stance-model",
+    prompt: "グループの意見の立場を分類してください。",
+  },
+  // LLM 方式（課題の全件を1回の LLM 呼び出しに渡す）
+  question_generation: {
+    model: "google/gemini-3.8-flash",
+    prompt: "課題から重要論点を作ってください。",
+  },
+};
+vi.mock("../services/pipelineConfigService.js", () => ({
+  resolveStageConfig: vi.fn(async (_themeId: string, stageId: string) => {
+    const config = STAGE_CONFIGS[stageId];
+    if (!config) {
+      throw new Error(`テストで想定していないステージです: ${stageId}`);
+    }
+    return config;
   }),
 }));
 vi.mock("../workers/linkingWorker.js", () => ({
@@ -129,10 +176,13 @@ const TWO_CLUSTERS = {
         "650000000000000000000101",
         "650000000000000000000103",
       ],
+      // 夜の便の解決策は、本数の話題に割り当てられる
+      assignedIds: ["650000000000000000000301"],
     },
     {
       label: 1,
       memberIds: ["650000000000000000000104", "650000000000000000000105"],
+      assignedIds: ["650000000000000000000302"],
     },
   ],
   // 散布図のための意見ごとの座標（課題の順）
@@ -166,6 +216,47 @@ const savedAddedSourceProblemIds = () =>
       ).$addToSet?.sourceProblemIds?.$each
   );
 
+/** LLM への依頼の1回分（callLLM の引数） */
+type LlmCall = Parameters<typeof callLLM>;
+
+/** 出力の形の名前（cluster_stance か cluster_questions）で、LLM への依頼を絞り込む */
+const llmCallsFor = (schemaName: string): LlmCall[] =>
+  vi
+    .mocked(callLLM)
+    .mock.calls.filter((call) => call[3]?.jsonSchema?.name === schemaName);
+
+/** 論点を作る依頼（1回だけ）の、ユーザーの依頼文 */
+const questionsPrompt = (): string => {
+  const calls = llmCallsFor("cluster_questions");
+  expect(calls).toHaveLength(1);
+  return String(calls[0][0][1].content);
+};
+
+/** 依頼文の番号付きの意見（「1. 〜」の行）の件数を数える */
+const countNumberedItems = (content: string): number =>
+  content.match(/^\d+\. /gm)?.length ?? 0;
+
+/**
+ * LLM のモックが返す応答
+ *
+ * - questions: 論点を作る依頼への応答
+ * - stance: 立場の判定の依頼への応答を、依頼文から作る関数。既定では、争点になる案が無く、
+ *   すべての意見が「どちらでもない」とする（方向型になる）
+ */
+let llmResponses: {
+  questions: object;
+  stance: (content: string) => object;
+};
+
+/** 方向型になる立場の判定の応答（争点になる案が無い） */
+const neutralStance = (content: string) => ({
+  proposal: "",
+  labels: Array.from({ length: countNumberedItems(content) }, (_, i) => ({
+    index: i + 1,
+    stance: "neutral",
+  })),
+});
+
 describe("generateSharpQuestions（クラスタリングの方式）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -176,16 +267,34 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     });
     vi.mocked(clusterProblems).mockResolvedValue(TWO_CLUSTERS);
     vi.mocked(resolveAuthorIds).mockResolvedValue(AUTHOR_IDS);
-    vi.mocked(callLLM).mockResolvedValue({
-      questions: [
-        {
-          clusterId: 0,
-          question: "どうすれば、通院や買い物に使えるバスの便を保てるか？",
-          tagLine: "暮らしを支える便",
-          tags: ["本数"],
-        },
-      ],
-    });
+    llmResponses = {
+      questions: {
+        questions: [
+          {
+            clusterId: 0,
+            question: "どうすれば、通院や買い物に使えるバスの便を保てるか？",
+            tagLine: "暮らしを支える便",
+            tags: ["本数"],
+          },
+        ],
+      },
+      stance: neutralStance,
+    };
+    // 出力の形の名前で、立場の判定と論点づくりの応答を出し分ける
+    vi.mocked(callLLM).mockImplementation(
+      async (messages, _json, _model, options) => {
+        const content = String(messages[1].content);
+        if (options?.jsonSchema?.name === "cluster_stance") {
+          return llmResponses.stance(content);
+        }
+        if (options?.jsonSchema?.name === "cluster_questions") {
+          return llmResponses.questions;
+        }
+        throw new Error(
+          `テストで想定していない LLM への依頼です: ${options?.jsonSchema?.name}`
+        );
+      }
+    );
   });
 
   test("課題の最初の1文を、テーマの埋め込みモデルと固定の種でクラスタに分ける", async () => {
@@ -209,7 +318,12 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
         { id: "650000000000000000000105", text: "運賃の割引が分かりにくい。" },
       ],
       "openai/text-embedding-3-small",
-      CLUSTERING_SEED
+      CLUSTERING_SEED,
+      // 解決策も最初の1文だけを渡し、クラスタ分けには加えず、最も近いクラスタに割り当てさせる
+      [
+        { id: "650000000000000000000301", text: "夜の便を増やすべきだ。" },
+        { id: "650000000000000000000302", text: "通学の運賃を割り引く。" },
+      ]
     );
   });
 
@@ -238,6 +352,8 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
       embeddingModel: "openai/text-embedding-3-small",
       seed: 0,
       threshold: { kind: "opinions", min: 3 },
+      // 立場の判定に使ったモデル（ステージ cluster_stance の設定）
+      stanceModel: "openai/gpt-stance-model",
       points: [
         { problemId: "650000000000000000000101", x: 1.25, y: 3.5, label: 0 },
         { problemId: "650000000000000000000102", x: 1.5, y: 3, label: 0 },
@@ -251,9 +367,42 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
           problemCount: 3,
           writerCount: 3,
           questionId: "650000000000000000000011",
+          // 立場の判定の結果（課題を重心に近い順に並べ、そのあとに割り当てた解決策）
+          stance: {
+            proposal: null,
+            form: "directional",
+            items: [
+              {
+                itemId: "650000000000000000000102",
+                itemType: "problem",
+                stance: "neutral",
+              },
+              {
+                itemId: "650000000000000000000101",
+                itemType: "problem",
+                stance: "neutral",
+              },
+              {
+                itemId: "650000000000000000000103",
+                itemType: "problem",
+                stance: "neutral",
+              },
+              {
+                itemId: "650000000000000000000301",
+                itemType: "solution",
+                stance: "neutral",
+              },
+            ],
+          },
         },
-        // 意見が2件で下限に届かず、論点にしなかったクラスタ
-        { label: 1, problemCount: 2, writerCount: 2, questionId: null },
+        // 意見が2件で下限に届かず、論点にしなかったクラスタ。立場は判定しない
+        {
+          label: 1,
+          problemCount: 2,
+          writerCount: 2,
+          questionId: null,
+          stance: null,
+        },
       ],
     });
   });
@@ -279,7 +428,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
       "question_generation_cluster"
     );
     // LLM には、意見3件の「本数」のクラスタだけを渡す（運賃は2件なので渡さない）
-    const prompt = vi.mocked(callLLM).mock.calls[0][0][1].content;
+    const prompt = questionsPrompt();
     expect(prompt).toContain("夕方の便がなく買い物に行けない。");
     expect(prompt).not.toContain("運賃が高く通学の負担が重い。");
 
@@ -307,7 +456,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
       minContributors: 2,
       embeddingModel: "openai/text-embedding-3-small",
     });
-    vi.mocked(callLLM).mockResolvedValue({
+    llmResponses.questions = {
       questions: [
         {
           clusterId: 0,
@@ -322,7 +471,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
           tags: [],
         },
       ],
-    });
+    };
 
     await generateSharpQuestions(THEME_ID);
 
@@ -330,6 +479,83 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
       "どうすれば便を保てるか？",
       "どうすれば運賃の負担を軽くできるか？",
     ]);
+  });
+
+  test("論点の候補ごとに、課題と割り当てた解決策の立場を、ステージ cluster_stance の設定で LLM に分類させる", async () => {
+    // 前提: 最小寄与人数の設定が無く、意見3件以上の本数の話題（label 0）だけが候補になる
+    await generateSharpQuestions(THEME_ID);
+
+    const stanceCalls = llmCallsFor("cluster_stance");
+    expect(stanceCalls).toHaveLength(1);
+    const [messages, jsonOutput, model] = stanceCalls[0];
+    expect(jsonOutput).toBe(true);
+    expect(model).toBe("openai/gpt-stance-model");
+    expect(messages[0]).toEqual({
+      role: "system",
+      content: "グループの意見の立場を分類してください。",
+    });
+    // 課題3件と、割り当てた解決策1件に、1から番号を振って渡す（最初の1文だけ）
+    const content = String(messages[1].content);
+    expect(countNumberedItems(content)).toBe(4);
+    expect(content).toContain("夕方の便がなく買い物に行けない。");
+    expect(content).toContain("夜の便を増やすべきだ。");
+    expect(content).not.toContain("この解決策は、ユーザーが");
+    // 候補にならなかった運賃の話題は渡さない
+    expect(content).not.toContain("通学の運賃を割り引く。");
+  });
+
+  test("立場が分かれていないグループには、方向型の論点を作るよう指定する", async () => {
+    await generateSharpQuestions(THEME_ID);
+
+    const prompt = questionsPrompt();
+    expect(prompt).toContain("形: 方向型");
+    expect(prompt).not.toContain("形: 争点提示型");
+  });
+
+  test("立場が分かれているグループには、争点と両方の声を添えて、争点提示型の論点を作るよう指定し、判定を記録する", async () => {
+    // 前提: 夜の便の増便を進めたい声が2件、運行の負担を心配する声が2件で、立場が分かれている
+    llmResponses.stance = () => ({
+      proposal: "夜の便の増便",
+      labels: [
+        { index: 1, stance: "support" },
+        { index: 2, stance: "concern" },
+        { index: 3, stance: "concern" },
+        { index: 4, stance: "support" },
+      ],
+    });
+
+    await generateSharpQuestions(THEME_ID);
+
+    const prompt = questionsPrompt();
+    expect(prompt).toContain("形: 争点提示型");
+    expect(prompt).toContain("争点: 夜の便の増便");
+    // 両方の側の意見を示す（1件目の課題と解決策が推進、2・3件目の課題が慎重）
+    expect(prompt).toMatch(
+      /進めたい声:\n- 夕方の便がなく買い物に行けない。\n- 夜の便を増やすべきだ。/
+    );
+    expect(prompt).toMatch(
+      /慎重な声:\n- バスの本数が少なく通院に困る。\n- 乗り継ぎの待ち時間が長い。/
+    );
+    const record = vi.mocked(QuestionClusterMap.create).mock.calls[0][0] as {
+      clusters: { label: number; stance: unknown }[];
+    };
+    expect(record.clusters[0].stance).toEqual(
+      expect.objectContaining({ proposal: "夜の便の増便", form: "contested" })
+    );
+  });
+
+  test("立場の判定の応答が不正なら、論点を作らず、1件も保存せずに例外を投げる", async () => {
+    // 前提: 4件の意見のうち、1件にしか立場が付いていない
+    llmResponses.stance = () => ({
+      proposal: "夜の便の増便",
+      labels: [{ index: 1, stance: "support" }],
+    });
+
+    await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow();
+
+    expect(llmCallsFor("cluster_questions")).toHaveLength(0);
+    expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(QuestionClusterMap.create).not.toHaveBeenCalled();
   });
 
   test("LLM の応答に論点が欠けた候補があれば、1件も保存せず、管理者に失敗を伝えるため例外を投げる", async () => {
@@ -355,7 +581,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
       "どうすれば、通院や買い物に使えるバスの便を保てるか？",
     ]);
     // 書き手が分からないグループに「書き手 0 人」と書くと LLM に誤った情報を渡すため、書き手の人数は書かない
-    const prompt = vi.mocked(callLLM).mock.calls[0][0][1].content;
+    const prompt = questionsPrompt();
     expect(prompt).toContain("課題 3 件");
     expect(prompt).not.toContain("書き手 0 人");
   });
@@ -384,11 +610,13 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
         {
           label: 0,
           memberIds: ["650000000000000000000101", "650000000000000000000102"],
+          assignedIds: [],
         },
-        { label: 1, memberIds: ["650000000000000000000103"] },
+        { label: 1, memberIds: ["650000000000000000000103"], assignedIds: [] },
         {
           label: 2,
           memberIds: ["650000000000000000000104", "650000000000000000000105"],
+          assignedIds: [],
         },
       ],
       coordinates: TWO_CLUSTERS.coordinates,

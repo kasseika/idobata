@@ -10,6 +10,10 @@
  *         書き手 k 人（書き手の特定を防ぐため。issue #146）、無ければ意見 DEFAULT_MIN_OPINIONS 件
  *         （インポートした意見も数える）。論点の sourceProblemIds にクラスタの課題を記録する。
  *         論点を保存できたら、散布図の記録（意見ごとの座標・クラスタ・作った論点）を保存する（issue #301）。
+ *         解決策は最初の1文で python-service に渡し、クラスタ分けには加えず、最も近いクラスタに割り当てる。
+ *         候補ごとに、課題と割り当てた解決策の立場を LLM で分類し（ステージ cluster_stance）、
+ *         件数から論点の形（争点提示型・方向型）を決めて、論点を作る依頼で指定する（issue #277）。
+ *         立場の判定の結果は散布図の記録に残す。
  * 注意: 生成後、各論点に対して linkQuestionToAllItems を非同期でトリガーする（どちらの方式でも同じ）。
  *       新しい論点は下書き（status: draft）として保存し、管理者が公開するまで参加者に見せない（issue #272）。
  *       クラスタリングの方式で論点を作れなかったとき（python-service の失敗、課題が少ない、
@@ -30,7 +34,17 @@ import { DEFAULT_QUESTION_GENERATION_METHOD } from "../constants/questionGenerat
 import Problem from "../models/Problem.js";
 import QuestionClusterMap from "../models/QuestionClusterMap.js";
 import SharpQuestion from "../models/SharpQuestion.js";
+import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
+import {
+  CLUSTER_STANCE_SCHEMA,
+  QUESTION_FORM_NAMES,
+  type QuestionFormDecision,
+  type StanceClassification,
+  type StanceItem,
+  decideQuestionForm,
+  parseStanceClassification,
+} from "../services/clusterStance.js";
 import { clusterProblems } from "../services/embedding/embeddingService.js";
 import { callLLM } from "../services/llmService.js";
 import { resolveAuthorIds } from "../services/minContributorsService.js";
@@ -60,6 +74,30 @@ interface GeneratedQuestionObject {
   question: string;
   tagLine?: string;
   tags?: string[];
+}
+
+/** 争点提示型の論点を作る依頼で、推進・慎重のそれぞれについて示す意見の件数の上限 */
+const MAX_STANCE_EXAMPLES = 3;
+
+/**
+ * ID から値を引く。見つからなければ例外を投げる
+ *
+ * 注意: 引く ID は、同じ生成の中で DB と python-service から得たもので、必ず見つかるはず。
+ *       見つからないのは不整合なので、空の文字列などで続けず止める（Fail-Fast）。
+ */
+const requireValue = <K, T>(map: Map<K, T>, id: K, what: string): T => {
+  const value = map.get(id);
+  if (value === undefined) {
+    throw new Error(`${what}が見つかりません: ${id}`);
+  }
+  return value;
+};
+
+/** 候補ごとの立場の判定（判定した意見・LLM の分類・論点の形） */
+interface CandidateStance {
+  items: StanceItem[];
+  classification: StanceClassification;
+  decision: QuestionFormDecision;
 }
 
 /** 保存する重要論点の内容 */
@@ -279,8 +317,13 @@ async function generateQuestionsFromClusters(
     { themeId },
     "statement sourceType sourceOriginId"
   ).lean();
+  const solutions = await Solution.find(
+    { themeId },
+    "statement sourceType sourceOriginId"
+  ).lean();
 
-  // 1. 課題の最初の1文をクラスタに分ける（埋め込みモデルはテーマの設定、無ければ既定）
+  // 1. 課題の最初の1文をクラスタに分け、解決策の最初の1文を最も近いクラスタに割り当てる
+  //    （埋め込みモデルはテーマの設定、無ければ既定）
   const embeddingModel = theme.embeddingModel ?? DEFAULT_EMBEDDING_MODEL;
   const clustering = await clusterProblems(
     problems.map((problem) => ({
@@ -288,7 +331,11 @@ async function generateQuestionsFromClusters(
       text: firstSentence(problem.statement),
     })),
     embeddingModel,
-    CLUSTERING_SEED
+    CLUSTERING_SEED,
+    solutions.map((solution) => ({
+      id: String(solution._id),
+      text: firstSentence(solution.statement),
+    }))
   ).catch((error: unknown) => {
     // クラスタに分けられなかった理由を、管理者が生成方法を選び直せる形で伝える
     throw new QuestionGenerationError(describeClusteringFailure(error), {
@@ -299,30 +346,119 @@ async function generateQuestionsFromClusters(
     `[QuestionGenerator] Clustered ${problems.length} problems into ${clustering.nClusters} clusters (model: ${embeddingModel}, seed: ${clustering.seed}).`
   );
 
-  // 2. 下限を満たすクラスタを候補にする
-  const authorIdByProblemId = await resolveAuthorIds(problems);
+  // 2. 下限を満たすクラスタを候補にする（書き手は課題と解決策の両方について求める。立場の判定で使う）
+  const authorIdByItemId = await resolveAuthorIds([...problems, ...solutions]);
   const candidates = selectClusterCandidates(
     clustering.clusters,
-    authorIdByProblemId,
+    authorIdByItemId,
     threshold
   );
   if (candidates.length === 0) {
     throw new QuestionGenerationError(describeNoCandidates(threshold));
   }
 
-  // 3. 候補ごとの代表の意見を1回の LLM 呼び出しで渡し、候補ごとに論点を1つ作らせる
+  // 3. 候補ごとに、課題と割り当てた解決策の立場を分類し、論点の形を決める
+  const problemTextById = new Map(
+    problems.map((problem) => [
+      String(problem._id),
+      firstSentence(problem.statement),
+    ])
+  );
+  const solutionTextById = new Map(
+    solutions.map((solution) => [
+      String(solution._id),
+      firstSentence(solution.statement),
+    ])
+  );
+  const assignedIdsByLabel = new Map(
+    clustering.clusters.map((cluster) => [cluster.label, cluster.assignedIds])
+  );
+  const stanceConfig = await resolveStageConfig(themeId, "cluster_stance");
+  const stanceEntries = await Promise.all(
+    candidates.map(async (candidate) => {
+      const items: StanceItem[] = [
+        ...candidate.problemIds.map((id) => ({
+          id,
+          type: "problem" as const,
+          text: requireValue(problemTextById, id, "課題"),
+        })),
+        ...requireValue(
+          assignedIdsByLabel,
+          candidate.label,
+          "クラスタに割り当てた解決策"
+        ).map((id) => ({
+          id,
+          type: "solution" as const,
+          text: requireValue(solutionTextById, id, "解決策"),
+        })),
+      ];
+      const response = await callLLM(
+        [
+          { role: "system", content: stanceConfig.prompt },
+          {
+            role: "user",
+            content: `次のグループの意見の立場を分類してください。\n\n${items
+              .map(
+                (item, i) =>
+                  `${i + 1}. （${item.type === "problem" ? "課題" : "解決策"}）${item.text}`
+              )
+              .join("\n")}`,
+          },
+        ],
+        true,
+        stanceConfig.model,
+        { jsonSchema: CLUSTER_STANCE_SCHEMA }
+      );
+      const classification = parseStanceClassification(response, items.length);
+      const decision = decideQuestionForm({
+        items,
+        classification,
+        authorIdByItemId,
+        threshold,
+      });
+      return [candidate.label, { items, classification, decision }] as const;
+    })
+  );
+  const stanceByLabel = new Map<number, CandidateStance>(stanceEntries);
+
+  // 4. 候補ごとの代表の意見と論点の形を1回の LLM 呼び出しで渡し、候補ごとに論点を1つ作らせる
   const statementById = new Map(
     problems.map((problem) => [String(problem._id), problem.statement])
   );
-  const clusterSections = candidates.map((candidate) =>
-    [
+  const textOfItem = new Map(
+    stanceEntries.flatMap(([, stance]) =>
+      stance.items.map((item) => [item.id, item.text] as const)
+    )
+  );
+  const describeForm = (decision: QuestionFormDecision): string[] => {
+    if (decision.form === "directional") {
+      return [`形: ${QUESTION_FORM_NAMES.directional}`];
+    }
+    const examples = (ids: string[]) =>
+      ids
+        .slice(0, MAX_STANCE_EXAMPLES)
+        .map((id) => `- ${requireValue(textOfItem, id, "立場を判定した意見")}`);
+    return [
+      `形: ${QUESTION_FORM_NAMES.contested}`,
+      `争点: ${decision.proposal}`,
+      "進めたい声:",
+      ...examples(decision.supportIds),
+      "慎重な声:",
+      ...examples(decision.concernIds),
+      "代表的な課題:",
+    ];
+  };
+  const clusterSections = candidates.map((candidate) => {
+    const stance = requireValue(stanceByLabel, candidate.label, "立場の判定");
+    return [
       // 書き手が分からない課題だけのグループに「書き手 0 人」と書くと誤った情報になるため、書き手の人数は分かるときだけ書く
       `## グループ ${candidate.label}（${candidate.writerCount > 0 ? `書き手 ${candidate.writerCount} 人・` : ""}課題 ${candidate.problemIds.length} 件）`,
+      ...describeForm(stance.decision),
       ...candidate.representativeIds.map(
         (id) => `- ${statementById.get(id) ?? ""}`
       ),
-    ].join("\n")
-  );
+    ].join("\n");
+  });
   const { model, prompt } = await resolveStageConfig(
     themeId,
     "question_generation_cluster"
@@ -332,7 +468,7 @@ async function generateQuestionsFromClusters(
       { role: "system", content: prompt },
       {
         role: "user",
-        content: `次の課題のグループごとに、重要論点を1つずつ作ってください。各グループには、代表的な課題を挙げています。\n\n${clusterSections.join("\n\n")}`,
+        content: `次の課題のグループごとに、指定された形で重要論点を1つずつ作ってください。各グループには、代表的な課題を挙げています。\n\n${clusterSections.join("\n\n")}`,
       },
     ],
     true,
@@ -344,7 +480,7 @@ async function generateQuestionsFromClusters(
     candidates.map((candidate) => candidate.label)
   );
 
-  // 4. 候補ごとの論点を、根拠の課題とともに下書きで保存する
+  // 5. 候補ごとの論点を、根拠の課題とともに下書きで保存する
   const savedIds: string[] = [];
   const questionIdByLabel = new Map<number, string>();
   for (const candidate of candidates) {
@@ -362,13 +498,38 @@ async function generateQuestionsFromClusters(
     questionIdByLabel.set(candidate.label, savedId);
   }
 
-  // 5. 散布図の記録を保存する（issue #301）。論点を1件も保存できなかったときは、ここに来ない
+  // 6. 散布図の記録を、立場の判定の結果とともに保存する（issue #301, #277）。
+  //    論点を1件も保存できなかったときは、ここに来ない
+  const clusterMap = buildClusterMap(
+    clustering,
+    authorIdByItemId,
+    questionIdByLabel
+  );
   await QuestionClusterMap.create({
     themeId,
     embeddingModel,
     seed: clustering.seed,
     threshold,
-    ...buildClusterMap(clustering, authorIdByProblemId, questionIdByLabel),
+    stanceModel: stanceConfig.model,
+    points: clusterMap.points,
+    clusters: clusterMap.clusters.map((cluster) => {
+      const stance = stanceByLabel.get(cluster.label);
+      return {
+        ...cluster,
+        // 論点の候補にならなかったクラスタは、立場を判定していない
+        stance: stance
+          ? {
+              proposal: stance.classification.proposal,
+              form: stance.decision.form,
+              items: stance.items.map((item, i) => ({
+                itemId: item.id,
+                itemType: item.type,
+                stance: stance.classification.stances[i],
+              })),
+            }
+          : null,
+      };
+    }),
   });
   console.log(
     `[QuestionGenerator] Successfully processed ${savedIds.length} clustered questions (new or existing).`
