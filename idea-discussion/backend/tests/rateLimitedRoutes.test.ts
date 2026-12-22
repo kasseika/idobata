@@ -114,8 +114,7 @@ vi.mock("../controllers/likeController.js", () => ({
 }));
 // プロフィール画像の受け取り（multer）は、ディスクに書かないよう素通しにする
 vi.mock("../middleware/uploadMiddleware.js", () => ({
-  logRequest: vi.fn((_req, _res, next) => next()),
-  upload: { single: () => vi.fn((_req, _res, next) => next()) },
+  uploadSingle: () => vi.fn((_req, _res, next) => next()),
 }));
 // 最小寄与人数 k による管理者向け API の制限（minContributorsGuard）が参照するモデル。
 // k が無効なテーマ（従来どおり処理まで到達するテーマ）として扱う

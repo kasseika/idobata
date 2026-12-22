@@ -5,12 +5,18 @@
  * 注意: MongoDB 接続失敗時はインメモリストアへフォールバックする。
  */
 
+import fs from "node:fs/promises";
 import path from "node:path";
 import type { Request, Response } from "express";
 import User from "../models/User.js";
 import { createStorageService } from "../services/storage/storageServiceFactory.js";
 import type { MulterFile } from "../services/storage/storageServiceInterface.js";
 import { generateRandomDisplayName } from "../utils/displayNameGenerator.js";
+import { detectImageFileType } from "../utils/imageFileType.js";
+
+/** JPEG・PNG・GIF 以外のファイルが上げられたときに返す文言 */
+const INVALID_IMAGE_TYPE_MESSAGE =
+  "許可されていないファイル形式です。JPG、PNG、GIF画像のみ対応しています。";
 
 const fallbackPort = process.env.PORT || "3100";
 const storageService = createStorageService("local", {
@@ -137,21 +143,28 @@ export const updateUserDisplayName = async (req: Request, res: Response) => {
 
 /**
  * プロフィール画像のアップロード
+ *
+ * 注意: 画像の形式は、送り手が申告する Content-Type やファイル名ではなく、ファイルの先頭のバイトで判定する。
+ *       JPEG・PNG・GIF 以外は一時ファイルを消して 400 を返す。保存するファイルの拡張子も、判定した形式から決める
+ *       （HTML を画像と申告して上げ、同じオリジンから配信させる stored XSS を防ぐため。本家 GHSA-p8gm-fmm7-r62w）。
  */
 export const uploadProfileImage = async (req: Request, res: Response) => {
   try {
     const { userId } = req.params;
     const multerReq = req as Request & { file?: MulterFile };
     const file = multerReq.file;
-    console.log("Upload request:", {
-      params: req.params,
-      file: multerReq.file,
-      body: req.body,
-    });
 
     if (!file) {
       return res.status(400).json({
         error: "No file uploaded",
+      });
+    }
+
+    const imageType = await detectImageFileType(file.path);
+    if (!imageType) {
+      await fs.rm(file.path, { force: true });
+      return res.status(400).json({
+        error: INVALID_IMAGE_TYPE_MESSAGE,
       });
     }
 
@@ -162,7 +175,11 @@ export const uploadProfileImage = async (req: Request, res: Response) => {
     }
 
     const uploadDir = path.join(process.cwd(), "uploads/profile-images");
-    const filePath = await storageService.saveFile(file, uploadDir);
+    const filePath = await storageService.saveFile(
+      file,
+      uploadDir,
+      imageType.ext
+    );
 
     if (user) {
       user.profileImagePath = filePath;

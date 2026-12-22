@@ -24,9 +24,15 @@ export default abstract class StorageServiceInterface {
    * ファイルを保存する
    * @param file - Multerのファイルオブジェクト
    * @param destination - 保存先ディレクトリ
+   * @param extension - 保存するファイルに付ける拡張子（例: ".png"）。
+   *                    送り手のファイル名からは取らず、中身から判定した形式の拡張子を渡す
    * @returns 保存されたファイルのパス
    */
-  abstract saveFile(file: MulterFile, destination: string): Promise<string>;
+  abstract saveFile(
+    file: MulterFile,
+    destination: string,
+    extension: string
+  ): Promise<string>;
 
   /**
    * ファイルを削除する
