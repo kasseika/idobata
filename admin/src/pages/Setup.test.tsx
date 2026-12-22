@@ -3,6 +3,7 @@
  *
  * 目的: セットアップ状態に応じたリダイレクトと、
  *       初期管理者作成フォームの動作を検証する。
+ *       最初の管理者を作るには、サーバーの ADMIN_BOOTSTRAP_TOKEN と同じセットアップ用トークンを入力して送る。
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
@@ -68,6 +69,7 @@ describe("Setup ページ", () => {
         screen.getByLabelText(/名前/);
         screen.getByLabelText(/メールアドレス/);
         screen.getByLabelText(/パスワード/);
+        screen.getByLabelText(/セットアップ用トークン/);
       });
     });
 
@@ -104,16 +106,52 @@ describe("Setup ページ", () => {
       fireEvent.change(screen.getByLabelText(/パスワード/), {
         target: { value: "安全なパスワード123" },
       });
+      fireEvent.change(screen.getByLabelText(/セットアップ用トークン/), {
+        target: { value: "bootstrap-token-of-training-office" },
+      });
 
       fireEvent.click(screen.getByRole("button", { name: /セットアップ/ }));
 
       await waitFor(() => {
-        expect(apiClient.initializeAdmin).toHaveBeenCalledWith({
-          name: "テスト管理者",
-          email: "admin@example.com",
-          password: "安全なパスワード123",
-        });
+        expect(apiClient.initializeAdmin).toHaveBeenCalledWith(
+          {
+            name: "テスト管理者",
+            email: "admin@example.com",
+            password: "安全なパスワード123",
+          },
+          "bootstrap-token-of-training-office"
+        );
       });
+    });
+
+    test("セットアップ用トークンが空なら、送信せずに入力を促すこと", async () => {
+      vi.mocked(apiClient.getSetupStatus).mockResolvedValue({
+        isOk: () => true,
+        value: { needsSetup: true },
+      } as Awaited<ReturnType<typeof apiClient.getSetupStatus>>);
+
+      renderSetup();
+
+      await waitFor(() => {
+        screen.getByLabelText(/名前/);
+      });
+
+      // 前提: トークン以外は入力済み
+      fireEvent.change(screen.getByLabelText(/名前/), {
+        target: { value: "テスト管理者" },
+      });
+      fireEvent.change(screen.getByLabelText(/メールアドレス/), {
+        target: { value: "admin@example.com" },
+      });
+      fireEvent.change(screen.getByLabelText(/パスワード/), {
+        target: { value: "安全なパスワード123" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /セットアップ/ }));
+
+      await waitFor(() => {
+        screen.getByText("セットアップ用トークンを入力してください");
+      });
+      expect(apiClient.initializeAdmin).not.toHaveBeenCalled();
     });
 
     test("API 成功時に成功メッセージが表示されること", async () => {
@@ -149,6 +187,9 @@ describe("Setup ページ", () => {
       fireEvent.change(screen.getByLabelText(/パスワード/), {
         target: { value: "安全なパスワード123" },
       });
+      fireEvent.change(screen.getByLabelText(/セットアップ用トークン/), {
+        target: { value: "bootstrap-token-of-training-office" },
+      });
       fireEvent.click(screen.getByRole("button", { name: /セットアップ/ }));
 
       await waitFor(() => {
@@ -180,6 +221,9 @@ describe("Setup ページ", () => {
       });
       fireEvent.change(screen.getByLabelText(/パスワード/), {
         target: { value: "安全なパスワード123" },
+      });
+      fireEvent.change(screen.getByLabelText(/セットアップ用トークン/), {
+        target: { value: "bootstrap-token-of-training-office" },
       });
       fireEvent.click(screen.getByRole("button", { name: /セットアップ/ }));
 

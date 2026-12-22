@@ -63,6 +63,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/kasseika/idobata/main/sc
     `.env` ファイルを編集し、以下の変数を設定してください。
     - `IDEA_FRONTEND_API_BASE_URL`: フロントエンドがアクセスするバックエンド API の URL（通常は `http://localhost:3000`）
     - `SYSTEM_CONFIG_ENCRYPTION_KEY`: APIキーのDB保存に使用する暗号化キー（`openssl rand -base64 32` で生成）
+    - `ADMIN_BOOTSTRAP_TOKEN`: 最初の管理者を作るときだけ使うトークン（`openssl rand -hex 32` で生成）。管理画面の初期セットアップで「セットアップ用トークン」に入力します。空のときは最初の管理者を作れません。作り終えたら空に戻してください
     - OpenRouter APIキーは起動後に管理画面（http://localhost:5175）のシステム設定から設定してください。
 
 ## 開発環境の実行

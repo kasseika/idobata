@@ -246,6 +246,18 @@ if [[ "${SKIP_ENV_SETUP}" != "true" ]]; then
   fi
   success "JWT_SECRET を自動生成しました"
   success "SYSTEM_CONFIG_ENCRYPTION_KEY を自動生成しました（admin画面からのAPIキー保存に必要）"
+
+  # 管理画面の初期セットアップで、最初の管理者を作るときだけ使うトークン
+  if command -v openssl &>/dev/null; then
+    ADMIN_BOOTSTRAP_TOKEN_VALUE=$(openssl rand -hex 32)
+  else
+    ADMIN_BOOTSTRAP_TOKEN_VALUE=$(head -c 32 /dev/urandom | xxd -p | tr -d '\n')
+  fi
+  {
+    printf "\n# 最初の管理者を作るためのトークン（setup.sh が生成）。作り終えたら空に戻してください\n"
+    printf "ADMIN_BOOTSTRAP_TOKEN=%s\n" "${ADMIN_BOOTSTRAP_TOKEN_VALUE}"
+  } >> .env
+  success "ADMIN_BOOTSTRAP_TOKEN（最初の管理者を作るためのトークン）を自動生成しました"
 fi
 
 success ".env の設定が完了しました"
@@ -299,6 +311,13 @@ printf "  ログ確認:    docker compose logs -f\n"
 printf "  停止:        docker compose down\n"
 printf "  再起動:      docker compose restart\n"
 printf "\n"
+if [[ -n "${ADMIN_BOOTSTRAP_TOKEN_VALUE:-}" ]]; then
+  printf "${BOLD}最初の管理者の作成:${RESET}\n"
+  printf "  管理画面の初期セットアップの「セットアップ用トークン」には次の値を入力してください:\n"
+  printf "  ${CYAN}%s${RESET}\n" "${ADMIN_BOOTSTRAP_TOKEN_VALUE}"
+  printf "  作り終えたら、.env の ADMIN_BOOTSTRAP_TOKEN を空に戻してください。\n"
+  printf "\n"
+fi
 printf "${BOLD}APIキーの設定:${RESET}\n"
 printf "  管理画面の「システム設定」からOpenRouter APIキーを設定してください:\n"
 printf "  ${CYAN}%s${RESET}\n" "${ADMIN_URL}"

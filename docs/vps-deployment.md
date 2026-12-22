@@ -161,11 +161,15 @@ bash setup.sh
 
 `setup.sh` は以下を自動的に行います：
 
-- JWT_SECRET・SYSTEM_CONFIG_ENCRYPTION_KEY・PASSWORD_PEPPER を `openssl rand` で自動生成
+- JWT_SECRET・SYSTEM_CONFIG_ENCRYPTION_KEY・PASSWORD_PEPPER・ADMIN_BOOTSTRAP_TOKEN を `openssl rand` で自動生成
 - DOMAIN・CF_API_TOKEN を対話的に入力
 - MONGO_ROOT_PASSWORD を自動生成
 - `.env`・`Caddyfile`・`docker-compose.yml` をカレントディレクトリに生成
 - `docker compose up -d` でサービスを起動
+
+> **最初の管理者の作成について**
+> 管理画面（`https://<ドメイン>/admin/`）を開くと、初期セットアップの画面が表示されます。「セットアップ用トークン」には、`setup.sh` が完了時に表示した値（`.env` の `ADMIN_BOOTSTRAP_TOKEN`）を入力してください。
+> 作り終えたら、`.env` の `ADMIN_BOOTSTRAP_TOKEN` を空にして `docker compose up -d` を実行してください。
 
 > **ファイルの保管場所について**
 > `setup.sh` を実行したディレクトリに `.env`・`Caddyfile`・`docker-compose.yml` が生成されます。

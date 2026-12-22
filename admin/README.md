@@ -43,19 +43,25 @@ npm run dev
 
 ## 初期管理ユーザーの作成方法
 
-初期管理ユーザーを作成するには、以下のコマンドを実行してください。これは過渡期的な措置であり、本番環境では別の方法でユーザー管理を行うことを推奨します。
+最初の管理者は、管理者が 1 人もいないときだけ作れます。作るには、バックエンドの環境変数 `ADMIN_BOOTSTRAP_TOKEN` に長いランダムな文字列（例: `openssl rand -hex 32` の出力）を設定し、同じ値を「セットアップ用トークン」として送ります。トークンを知らない人が、運営者より先に管理者を作れないようにするためです。`setup.sh` で構築した環境では、`setup.sh` がこの値を生成して `.env` に書き込み、完了時に表示します。
+
+### 管理画面から作る
+
+1. `.env` に `ADMIN_BOOTSTRAP_TOKEN` を設定し、バックエンドを起動します（設定を変えたときは `docker compose up -d` でコンテナを作り直します）。
+2. 管理画面を開くと、初期セットアップの画面が表示されます。名前・メールアドレス・パスワードと、「セットアップ用トークン」に `ADMIN_BOOTSTRAP_TOKEN` の値を入力します。
+
+### API で作る
 
 ```bash
-curl -X POST http://localhost:3000/api/auth/initialize -H "Content-Type: application/json" -d '{"email":"admin@example.com","password":"SecurePassword123","name":"Admin User"}'
+curl -X POST http://localhost:3000/api/auth/initialize \
+  -H "Content-Type: application/json" \
+  -H "x-admin-bootstrap-token: ADMIN_BOOTSTRAP_TOKEN の値" \
+  -d '{"email":"admin@example.com","password":"SecurePassword123","name":"Admin User"}'
 ```
 
-このコマンドは、以下の情報を持つ管理者ユーザーを作成します：
+`ADMIN_BOOTSTRAP_TOKEN` が空のときは `403`、トークンが違うときは `401` が返り、管理者は作られません。管理者が既にいるときも `403` が返ります。
 
-- メールアドレス: admin@example.com
-- パスワード: SecurePassword123
-- 名前: Admin User
-
-セキュリティ上の理由から、実際の運用では必ず強力なパスワードを設定してください。
+セキュリティ上の理由から、実際の運用では必ず強力なパスワードを設定してください。最初の管理者を作り終えたら、`.env` の `ADMIN_BOOTSTRAP_TOKEN` を空に戻し、`docker compose up -d` でコンテナを作り直してください。
 
 ## 機能概要
 

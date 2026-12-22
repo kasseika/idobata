@@ -3,8 +3,11 @@
  *
  * 目的: 管理者ユーザーの初期化・ログイン・取得・作成・一覧・更新・削除
  *       およびセットアップ状態確認APIを提供する。
+ * 注意: 最初の管理者の作成には、環境変数 ADMIN_BOOTSTRAP_TOKEN と同じ値を
+ *       x-admin-bootstrap-token ヘッダーで送る必要がある（本家 GHSA-m9mj-r35h-64cm）。
  */
 
+import crypto from "node:crypto";
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import {
@@ -15,8 +18,61 @@ import AdminUser from "../models/AdminUser.js";
 import authService from "../services/auth/authService.js";
 import type { IAdminUser } from "../types/index.js";
 
+/** 最初の管理者の作成で、セットアップ用トークンを送るヘッダー名 */
+const ADMIN_BOOTSTRAP_TOKEN_HEADER = "x-admin-bootstrap-token";
+
+/**
+ * 送られてきたセットアップ用トークンが、環境変数 ADMIN_BOOTSTRAP_TOKEN と一致するかを確かめる
+ *
+ * @param provided - x-admin-bootstrap-token ヘッダーの値（無ければ undefined。重複して送られると配列）
+ * @param expected - 環境変数 ADMIN_BOOTSTRAP_TOKEN の値（空でないこと）
+ * @returns 一致すれば true
+ * 注意: 比べるのにかかる時間からトークンの中身を推測されないよう、timingSafeEqual で比べる
+ */
+const isValidBootstrapToken = (
+  provided: string | string[] | undefined,
+  expected: string
+): boolean => {
+  if (typeof provided !== "string") {
+    return false;
+  }
+  const providedBytes = Buffer.from(provided);
+  const expectedBytes = Buffer.from(expected);
+  if (providedBytes.length !== expectedBytes.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(providedBytes, expectedBytes);
+};
+
+/**
+ * 最初の管理者を作る
+ *
+ * 注意: 公開したサーバーで、運営者より先に誰かが管理者を作れないように、
+ *       ADMIN_BOOTSTRAP_TOKEN と同じ値を x-admin-bootstrap-token ヘッダーで送ったときだけ作る。
+ *       ADMIN_BOOTSTRAP_TOKEN が空なら 403、ヘッダーの値が違えば 401 を返す。
+ *       管理者が既にいれば、トークンが合っていても 403 を返す。
+ */
 const initializeAdminUser = async (req: Request, res: Response) => {
   try {
+    const bootstrapToken = process.env.ADMIN_BOOTSTRAP_TOKEN;
+    if (!bootstrapToken) {
+      return res.status(403).json({
+        message:
+          "最初の管理者を作るには、サーバーの環境変数 ADMIN_BOOTSTRAP_TOKEN を設定してください",
+      });
+    }
+
+    if (
+      !isValidBootstrapToken(
+        req.headers[ADMIN_BOOTSTRAP_TOKEN_HEADER],
+        bootstrapToken
+      )
+    ) {
+      return res.status(401).json({
+        message: "セットアップ用トークンが正しくありません",
+      });
+    }
+
     const adminCount = await AdminUser.countDocuments();
 
     if (adminCount > 0) {
