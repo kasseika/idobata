@@ -249,7 +249,7 @@ export async function importThemeData(
         title: resolvedTitle,
         description: exportData.theme.description ?? undefined,
         // インポートされたテーマは常に draft で開始する（安全性のため）
-        status: "draft",
+        status: "draft" as const,
         tags: exportData.theme.tags,
         customPrompt: exportData.theme.customPrompt ?? undefined,
         pipelineConfig: pipelineConfigMap,

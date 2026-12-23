@@ -241,7 +241,7 @@ const recordChangeOrRollback = async (
   req: Request,
   input: {
     themeId: string;
-    documentId: unknown;
+    documentId: mongoose.Types.ObjectId;
     action: ThemeDocumentChangeAction;
     fileName: string;
     previousText?: string;

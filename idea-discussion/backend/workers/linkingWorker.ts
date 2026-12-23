@@ -115,7 +115,7 @@ const parseLinkingJudgement = (response: unknown): LinkingJudgement => {
 
 /** リンキング対象アイテムの最小限の型 */
 interface LinkableItem {
-  _id: unknown;
+  _id: Types.ObjectId;
   statement: string;
   themeId?: Types.ObjectId;
   /** 抽出元の種類（"chat" ならチャットのスレッドから抽出した項目） */
@@ -129,7 +129,7 @@ interface LinkableItem {
  * DB アクセスは行わず、呼び出し元で取得済みのオブジェクトを受け取る。
  */
 async function _executeLinking(
-  question: { _id: unknown; questionText: string },
+  question: { _id: Types.ObjectId; questionText: string },
   item: LinkableItem,
   itemType: "problem" | "solution",
   linkingModel: string,

@@ -11,6 +11,7 @@
 import { describe, expect, test } from "vitest";
 import { MAX_THEME_DOCUMENT_TOTAL_CHARS } from "../constants/themeDocuments.js";
 import {
+  ExportValidationError,
   type ThemeExportData,
   validateExportData,
 } from "../types/themeExport.js";
@@ -316,6 +317,35 @@ describe("validateExportData", () => {
       const result = validateExportData(data);
 
       expect(result.isErr()).toBe(true);
+    });
+  });
+
+  describe("重要論点の生成方法（issue #296）", () => {
+    /** テーマの questionGenerationMethod だけを差し替えたエクスポートデータ */
+    const createDataWithMethod = (questionGenerationMethod: unknown) => {
+      const data = createMinimalExportData();
+      return { ...data, theme: { ...data.theme, questionGenerationMethod } };
+    };
+
+    test("定義にある生成方法（llm・clustering）は受け付ける", () => {
+      expect(validateExportData(createDataWithMethod("llm")).isOk()).toBe(true);
+      expect(
+        validateExportData(createDataWithMethod("clustering")).isOk()
+      ).toBe(true);
+    });
+
+    test("生成方法が無い・null（この項目より前に書き出したファイル）は受け付ける", () => {
+      expect(validateExportData(createDataWithMethod(undefined)).isOk()).toBe(
+        true
+      );
+      expect(validateExportData(createDataWithMethod(null)).isOk()).toBe(true);
+    });
+
+    test("定義にない生成方法なら、取り込みを始める前に err を返す", () => {
+      const result = validateExportData(createDataWithMethod("手作業"));
+
+      expect(result.isErr()).toBe(true);
+      expect(result._unsafeUnwrapErr()).toBeInstanceOf(ExportValidationError);
     });
   });
 

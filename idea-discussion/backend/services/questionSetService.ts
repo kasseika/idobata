@@ -190,7 +190,7 @@ export const publishDraftSet = (
   withQuestionSetLock(themeId, async (): Promise<DraftSetPublicationResult> => {
     const draftCondition = {
       themeId,
-      status: "draft",
+      status: "draft" as const,
       deletionStartedAt: { $exists: false },
     };
     const drafts = await SharpQuestion.find(draftCondition)

@@ -13,6 +13,7 @@ import {
   activeQuestionCondition,
   isActiveQuestion,
 } from "../constants/questionStatuses.js";
+import type { ThemeStatus } from "../constants/themeStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
 import Problem from "../models/Problem.js";
@@ -39,7 +40,9 @@ const ANONYMOUS_AUTHOR_NAME = "匿名ユーザー";
 export const getTopPageData = async (req: Request, res: Response) => {
   const anonymizeAuthorNames = process.env.ANONYMIZE_AUTHOR_NAMES === "true";
   try {
-    const themeStatusFilter = { status: { $in: ["active", "closed"] } };
+    const themeStatusFilter = {
+      status: { $in: ["active", "closed"] satisfies ThemeStatus[] },
+    };
 
     // トップページ表示用テーマ一覧（新着順・上限100件）
     const themes = await Theme.find(themeStatusFilter)

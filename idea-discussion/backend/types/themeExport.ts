@@ -16,6 +16,10 @@
 
 import { type Result, err, ok } from "neverthrow";
 import {
+  type QuestionGenerationMethod,
+  isQuestionGenerationMethod,
+} from "../constants/questionGenerationMethods.js";
+import {
   QUESTION_STATUSES,
   type QuestionStatus,
 } from "../constants/questionStatuses.js";
@@ -51,7 +55,7 @@ export interface ExportTheme {
    * 重要論点の生成方法（issue #296）。
    * 注意: この項目より前に書き出したファイルには無い。無い場合は生成方法を選んでいないテーマとして扱う
    */
-  questionGenerationMethod?: string | null;
+  questionGenerationMethod?: QuestionGenerationMethod | null;
   showTransparency: boolean | null;
   /**
    * 取り下げた論点を参加者に見せるか（issue #272）。
@@ -663,6 +667,19 @@ export function validateExportData(
       : parseExportThemeDocuments(obj.themeDocuments);
   if (themeDocumentsResult.isErr()) {
     return err(themeDocumentsResult.error);
+  }
+
+  // 重要論点の生成方法も DB の enum に入るため、ここで検証する。無い・null は選んでいないテーマとして受け付ける
+  if (
+    theme.questionGenerationMethod !== undefined &&
+    theme.questionGenerationMethod !== null &&
+    !isQuestionGenerationMethod(theme.questionGenerationMethod)
+  ) {
+    return err(
+      new ExportValidationError(
+        `theme.questionGenerationMethod が不正です: ${String(theme.questionGenerationMethod)}`
+      )
+    );
   }
 
   // 重要論点の状態は DB の enum に入るため、取り込みで書き込みを始める前にここで検証する
