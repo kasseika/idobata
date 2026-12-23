@@ -78,15 +78,12 @@ describe("socketClient の接続先", () => {
   });
 
   it("API のベース URL がパスを含む場合、パスを除いたオリジンに接続すること", async () => {
-    vi.stubEnv(
-      "VITE_API_BASE_URL",
-      "https://maiya-idobata.kasseika.app/api/idea"
-    );
+    vi.stubEnv("VITE_API_BASE_URL", "https://idobata.example.com/api/idea");
 
     await import("./socketClient");
 
     expect(io).toHaveBeenCalledWith(
-      "https://maiya-idobata.kasseika.app",
+      "https://idobata.example.com",
       expect.anything()
     );
   });
