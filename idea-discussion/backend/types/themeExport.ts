@@ -16,6 +16,7 @@
 
 import { type Result, err, ok } from "neverthrow";
 import {
+  QUESTION_GENERATION_METHODS,
   type QuestionGenerationMethod,
   isQuestionGenerationMethod,
 } from "../constants/questionGenerationMethods.js";
@@ -677,7 +678,8 @@ export function validateExportData(
   ) {
     return err(
       new ExportValidationError(
-        `theme.questionGenerationMethod が不正です: ${String(theme.questionGenerationMethod)}`
+        // 受け取った値は文字列にできないこともあるため（{"toString": null} など）、メッセージに含めない
+        `theme.questionGenerationMethod が不正です（${QUESTION_GENERATION_METHODS.join("・")} のいずれか）`
       )
     );
   }

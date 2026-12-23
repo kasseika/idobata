@@ -347,6 +347,16 @@ describe("validateExportData", () => {
       expect(result.isErr()).toBe(true);
       expect(result._unsafeUnwrapErr()).toBeInstanceOf(ExportValidationError);
     });
+
+    test("文字列にできないオブジェクトでも、例外を投げずに err を返す", () => {
+      // JSON から読んだ {"toString": null} は、String() に渡すと TypeError になる
+      const result = validateExportData(
+        createDataWithMethod({ toString: null })
+      );
+
+      expect(result.isErr()).toBe(true);
+      expect(result._unsafeUnwrapErr()).toBeInstanceOf(ExportValidationError);
+    });
   });
 
   describe("異常系: 参照整合性エラー", () => {

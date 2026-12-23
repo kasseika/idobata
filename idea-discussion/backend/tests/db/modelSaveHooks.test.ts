@@ -68,17 +68,24 @@ describe("AdminUser の保存", () => {
 });
 
 describe("User の保存", () => {
-  it("表示名の変更を保存でき、updatedAt が進むこと", async () => {
-    const user = await new User({ userId: "参加者-001" }).save();
-    const firstUpdatedAt = user.updatedAt;
+  it("表示名の変更を保存でき、updatedAt が保存した時刻に進むこと", async () => {
+    await new User({ userId: "参加者-001" }).save();
+    // 前回の保存を過去の時刻にする（フックを通らない updateOne で直接書き換える）
+    const pastUpdatedAt = new Date("2026-01-01T00:00:00.000Z");
+    await User.updateOne(
+      { userId: "参加者-001" },
+      { $set: { updatedAt: pastUpdatedAt } }
+    );
 
+    const user = await User.findOne({ userId: "参加者-001" });
+    if (!user) throw new Error("保存した参加者が見つかりません");
     user.displayName = "まちづくり好きの参加者";
     await user.save();
 
     const reloaded = await User.findOne({ userId: "参加者-001" });
     expect(reloaded?.displayName).toBe("まちづくり好きの参加者");
-    expect(reloaded?.updatedAt.getTime()).toBeGreaterThanOrEqual(
-      firstUpdatedAt.getTime()
+    expect(reloaded?.updatedAt.getTime()).toBeGreaterThan(
+      pastUpdatedAt.getTime()
     );
   });
 });
