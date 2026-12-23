@@ -140,11 +140,11 @@ Please provide the output as a JSON object with "title" and "content" keys. When
       !llmResponse.content
     ) {
       console.error(
-        "[PolicyGenerator] Failed to get valid JSON llmResponse from LLM:",
+        "[PolicyGenerator] Failed to get valid JSON response from LLM:",
         llmResponse
       );
       throw new Error(
-        "Invalid llmResponse format from LLM for policy draft generation."
+        "Invalid response format from LLM for policy draft generation."
       );
     }
 

@@ -154,11 +154,11 @@ Please provide the output as a JSON object with "title" and "content" keys. The 
       !llmResponse.content
     ) {
       console.error(
-        "[DigestGenerator] Failed to get valid JSON llmResponse from LLM:",
+        "[DigestGenerator] Failed to get valid JSON response from LLM:",
         llmResponse
       );
       throw new Error(
-        "Invalid llmResponse format from LLM for digest draft generation."
+        "Invalid response format from LLM for digest draft generation."
       );
     }
 
