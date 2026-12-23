@@ -102,7 +102,7 @@ const ThemeList: FC = () => {
         },
         (exportError) => {
           console.error("Failed to export theme:", exportError);
-          // 最小寄与人数 k が有効なテーマでは、拒否された理由を表示する
+          // 拒否された場合は、バックエンドが返した理由を表示する
           alert(
             exportError.type === ApiErrorType.FORBIDDEN
               ? `テーマのエクスポートに失敗しました。${exportError.message}`

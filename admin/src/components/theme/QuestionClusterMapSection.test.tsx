@@ -9,7 +9,6 @@
  *       - 一覧でまとまりを選ぶと、散布図でそのまとまりを強調し（ほかを薄くし）、札に表題を出し、
  *         そのまとまりの意見を並べる。もう一度選ぶと解除する
  *       - 点にカーソルを合わせると、まとまりの名前・表題と意見の文を出す
- *       - 最小寄与人数で意見の文を隠すテーマでは、そのことを伝え、文を出さない
  *       - 記録が無ければ、クラスタリング方式で作ると表示されることを案内する
  *       - 「下書きの確認」に置くときは、下書きのまとまりを含まない記録（前に公開した論点の記録）を出さない
  *       - 論点の一覧の下に置くときは、閉じた形で置く
@@ -36,7 +35,6 @@ const busTownMap: QuestionClusterMap = {
   createdAt: "2026-12-01T10:00:00.000Z",
   embeddingModel: "openai/text-embedding-3-small",
   threshold: { kind: "opinions", min: 3 },
-  opinionTextsHidden: false,
   clusters: [
     {
       label: 0,
@@ -315,18 +313,6 @@ describe("QuestionClusterMapSection", () => {
     );
   });
 
-  test("書き手の人数で数えるテーマでは、論点にしなかった理由を書き手の人数で示す", async () => {
-    vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(
-      ok({ ...busTownMap, threshold: { kind: "writers", min: 5 } })
-    );
-
-    renderSection();
-
-    expect(
-      await screen.findByText("論点にしなかった（書き手が5人に届かない）")
-    ).toBeInTheDocument();
-  });
-
   test("点にカーソルを合わせると、意見の文を出す", async () => {
     const { container } = renderSection();
     await screen.findByRole("img", { name: /散布図/ });
@@ -366,35 +352,6 @@ describe("QuestionClusterMapSection", () => {
     fireEvent.mouseEnter(deletedOpinion);
 
     expect(screen.getByRole("tooltip")).toHaveTextContent("削除された意見");
-  });
-
-  test("意見の文を隠すテーマでは、そのことを伝え、点に合わせても文を出さない", async () => {
-    vi.mocked(apiClient.getQuestionClusterMap).mockResolvedValue(
-      ok({
-        ...busTownMap,
-        opinionTextsHidden: true,
-        points: busTownMap.points.map((point) => ({ ...point, text: null })),
-      })
-    );
-    const { container } = renderSection();
-
-    expect(
-      await screen.findByText(
-        /最小寄与人数を設定したテーマのため、意見の文は表示しません/
-      )
-    ).toBeInTheDocument();
-    fireEvent.mouseEnter(opinionPoints(container)[0]);
-    expect(screen.getByRole("tooltip")).not.toHaveTextContent(
-      "バスの本数が少なく通院に困る。"
-    );
-
-    // まとまりを選んでも、意見の文は並べない
-    const [busButton] = await findClusterButtons();
-    fireEvent.click(busButton);
-    expect(
-      screen.queryByRole("list", { name: /の意見$/ })
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("バスの本数が少なく通院に困る。")).toBeNull();
   });
 
   test("記録が無ければ、クラスタリング方式で作ると表示されることを案内する", async () => {

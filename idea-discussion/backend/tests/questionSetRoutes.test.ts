@@ -47,7 +47,6 @@ type StoredQuestion = {
 type StoredTheme = {
   _id: string;
   status: string;
-  minContributors: null;
   questionSetLockedAt?: Date | null;
 };
 const store = vi.hoisted(() => ({
@@ -217,14 +216,6 @@ vi.mock("../workers/questionGenerator.js", () => ({
   generateSharpQuestions: vi.fn(),
 }));
 
-// 最小寄与人数 k による生成の制限は、k が無効なテーマとして素通りさせる
-vi.mock("../services/minContributorsService.js", () => ({
-  selectVisibleQuestions: vi.fn(async (questions: unknown[]) => ({
-    visibleQuestions: questions,
-    hiddenCount: 0,
-  })),
-}));
-
 // レポート類の生成を始めるコントローラーは、到達したことだけを返すモックにする
 const respondAccepted = vi.hoisted(
   () => () =>
@@ -310,7 +301,6 @@ beforeEach(() => {
   store.theme = {
     _id: fixtures.themeId,
     status: "active",
-    minContributors: null,
     questionSetLockedAt: null,
   };
   store.questions = [

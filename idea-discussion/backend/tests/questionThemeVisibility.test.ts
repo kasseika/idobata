@@ -9,7 +9,6 @@
  *       GET /api/themes/:themeId/questions/:questionId/visual-report
  * 前提: 実際の Express ルーター（themeQuestionRoutes）を server.ts と同じパスにマウントする。
  *       Mongoose モデル・JWT の検証・生成物の取得サービスはモックする。
- *       どのテーマも最小寄与人数 k は無効とし、k による非表示の影響を受けないようにする。
  */
 import express from "express";
 import { describe, expect, test, vi } from "vitest";
@@ -116,9 +115,7 @@ vi.mock("../models/Theme.js", () => ({
     // Mongoose は ID を ObjectId に変換して検索するため、大文字の16進数でも同じテーマが見つかる
     findById: vi.fn((themeId: string) => {
       const theme = fixtures.themes[String(themeId).toLowerCase()];
-      return queryResolvingTo(
-        theme ? { _id: themeId, ...theme, minContributors: null } : null
-      );
+      return queryResolvingTo(theme ? { _id: themeId, ...theme } : null);
     }),
     // selectVisibleQuestions が k を調べるために呼ぶ。k はどのテーマでも無効とする
     find: vi.fn(() => queryResolvingTo([])),

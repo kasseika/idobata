@@ -11,12 +11,9 @@
  *       - tags の null は、従来の挙動に合わせて空配列として扱う
  *       - embeddingModel は ALLOWED_EMBEDDING_MODELS のいずれかだけを受け付ける（issue #291）
  *       - questionGenerationMethod は QUESTION_GENERATION_METHODS のいずれかだけを受け付ける（issue #296）
+ *       - 廃止した最小寄与人数 minContributors は、以前の管理画面が送ってきても受け取らずに捨てる
  */
 import { type Result, err, ok } from "neverthrow";
-import {
-  MIN_CONTRIBUTORS_LOWER_BOUND,
-  isValidMinContributors,
-} from "../constants/minContributors.js";
 import {
   ALLOWED_EMBEDDING_MODELS,
   PIPELINE_STAGES,
@@ -37,7 +34,6 @@ interface ThemeInput {
   customPrompt?: string;
   tags?: string[];
   pipelineConfig?: Record<string, IPipelineStageConfig>;
-  minContributors?: number | null;
   showWithdrawnQuestions?: boolean;
   embeddingModel?: EmbeddingModel;
   questionGenerationMethod?: QuestionGenerationMethod;
@@ -205,15 +201,6 @@ export const parseThemeInput = (body: unknown): Result<ThemeInput, string> => {
       return err(pipelineConfig.error);
     }
     input.pipelineConfig = pipelineConfig.value;
-  }
-
-  if (body.minContributors !== undefined) {
-    if (!isValidMinContributors(body.minContributors)) {
-      return err(
-        `minContributors は null または ${MIN_CONTRIBUTORS_LOWER_BOUND} 以上の整数を指定してください。`
-      );
-    }
-    input.minContributors = body.minContributors;
   }
 
   if (body.showWithdrawnQuestions !== undefined) {

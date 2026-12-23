@@ -301,9 +301,7 @@ const ThemeDetail = () => {
             title: themeDetail?.theme?.title ?? "",
             description: themeDetail?.theme?.description ?? "",
             tags: themeDetail?.theme?.tags ?? [],
-            minContributors: themeDetail?.theme?.minContributors ?? null,
           },
-          hiddenQuestionCount: themeDetail?.hiddenQuestionCount ?? 0,
           otherOpinionGroups:
             themeDetail?.otherOpinions?.groups.map((group) => ({
               id: group._id,

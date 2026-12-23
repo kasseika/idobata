@@ -1,26 +1,20 @@
 /**
- * 最小寄与人数 k による参加者向け API の表示制御のテスト
+ * 参加者向け API の応答のテスト
  *
- * 目的: issue #146 の Phase 1 のうち、参加者向けの REST API が次の仕様を満たすことを検証する。
- *       - k が有効なテーマでは、個々の課題文・解決策文を返さない（第1層）
- *       - k が有効なテーマでは、寄与人数が k 未満の重要論点を返さない（第2層）。
- *         テーマ詳細では、非表示にした論点の件数（hiddenQuestionCount）だけを返す
- *       - k が無効なテーマでは、従来どおりの応答を返す
+ * 目的: 参加者向けの REST API が、課題・解決策・重要論点を返すことを検証する。
  *       あわせて、issue #147 の PR 2 のうち、テーマ詳細が最新の「その他の意見」の要約を返し、
- *       材料にした課題の ID（problemIds）を返さないことを検証する（k の有無を問わない）
+ *       材料にした課題の ID（problemIds）を返さないことを検証する。
  *       あわせて、下書きの重要論点（issue #272）を参加者向けの API が返さないことと、
  *       取り下げた論点（issue #272）を、テーマの設定に従って読むだけの形で返すことを検証する。
- * 前提: Mongoose モデルはモックする。寄与人数の判定（selectVisibleQuestions）は
- *       minContributorsService.test.ts で検証済みのため、ここでは判定結果をモックで与える。
+ * 前提: Mongoose モデルはモックする。
  */
 import type { Request, Response } from "express";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const ids = vi.hoisted(() => ({
-  trainingThemeId: "650000000000000000000001", // k=5 の研修テーマ
-  openThemeId: "650000000000000000000002", // k が無効の一般テーマ
-  visibleQuestionId: "650000000000000000000101", // 5人以上が寄与した論点
-  hiddenQuestionId: "650000000000000000000102", // 4人以下しか寄与していない論点
+  openThemeId: "650000000000000000000002", // 地域の防災のテーマ
+  visibleQuestionId: "650000000000000000000101", // 評価への納得感の論点
+  secondQuestionId: "650000000000000000000102", // 経理部の月末処理の論点
 }));
 
 vi.mock("../models/Theme.js", () => ({
@@ -76,28 +70,6 @@ vi.mock("../services/debateAnalysisGenerator.js", () => ({
 vi.mock("../controllers/userController.js", () => ({
   getUser: vi.fn().mockResolvedValue(null),
 }));
-// 寄与人数の判定は「hiddenQuestionId だけが k を満たさない」としてモックする
-vi.mock("../services/minContributorsService.js", async (importOriginal) => {
-  const original =
-    await importOriginal<
-      typeof import("../services/minContributorsService.js")
-    >();
-  return {
-    ...original,
-    selectVisibleQuestions: vi.fn(
-      async (questions: { _id: unknown; themeId: unknown }[]) => {
-        const visibleQuestions = questions.filter(
-          (q) => String(q._id) !== ids.hiddenQuestionId
-        );
-        return {
-          visibleQuestions,
-          hiddenCount: questions.length - visibleQuestions.length,
-        };
-      }
-    ),
-  };
-});
-
 import {
   getProblemsByTheme,
   getSolutionsByTheme,
@@ -115,19 +87,12 @@ import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
 
-/** テーマのモック。k の有無だけを切り替える */
+/** テーマのモック */
 const themes = {
-  training: {
-    _id: ids.trainingThemeId,
-    title: "新人研修 2026 春",
-    status: "active",
-    minContributors: 5,
-  },
   open: {
     _id: ids.openThemeId,
     title: "地域の防災を考える",
     status: "active",
-    minContributors: null,
   },
 };
 
@@ -135,7 +100,6 @@ const themes = {
  * 重要論点のモック（Mongoose ドキュメントのように toObject を持つ）
  *
  * 注意: clusteringResults と sourceProblemIds は、個々の課題の ID を持つフィールドである。
- *       k が有効なテーマでは、どの経路でも返してはならない。
  */
 const createQuestionDoc = (
   questionId: string,
@@ -150,7 +114,7 @@ const createQuestionDoc = (
     status,
     sourceProblemIds: ["課題ID-1"],
     questionText:
-      questionId === ids.hiddenQuestionId
+      questionId === ids.secondQuestionId
         ? "経理部の月末処理の負担をどう減らすか？"
         : "評価への納得感を高めるにはどうすればよいだろうか？",
     clusteringResults: { kmeans: { clusters: [["課題ID-1", "課題ID-2"]] } },
@@ -224,35 +188,7 @@ beforeEach(() => {
 });
 
 describe("課題・解決策の一覧（GET /themes/:themeId/problems・solutions）", () => {
-  test("k が有効なテーマでは、課題の一覧を空で返すこと", async () => {
-    mockThemeFindById(themes.training);
-    mockFindSorted(Problem, [problemDoc]);
-    const { req, res, json } = createReqRes({ themeId: ids.trainingThemeId });
-
-    await getProblemsByTheme(
-      req as unknown as Request,
-      res as unknown as Response
-    );
-
-    expect(res.status).toHaveBeenCalledWith(200);
-    expect(json).toHaveBeenCalledWith([]);
-  });
-
-  test("k が有効なテーマでは、解決策の一覧を空で返すこと", async () => {
-    mockThemeFindById(themes.training);
-    mockFindSorted(Solution, [solutionDoc]);
-    const { req, res, json } = createReqRes({ themeId: ids.trainingThemeId });
-
-    await getSolutionsByTheme(
-      req as unknown as Request,
-      res as unknown as Response
-    );
-
-    expect(res.status).toHaveBeenCalledWith(200);
-    expect(json).toHaveBeenCalledWith([]);
-  });
-
-  test("k が無効なテーマでは、従来どおり課題の一覧を返すこと", async () => {
+  test("課題の一覧を返すこと", async () => {
     mockThemeFindById(themes.open);
     mockFindSorted(Problem, [problemDoc]);
     const { req, res, json } = createReqRes({ themeId: ids.openThemeId });
@@ -266,7 +202,7 @@ describe("課題・解決策の一覧（GET /themes/:themeId/problems・solution
     expect(json).toHaveBeenCalledWith([problemDoc]);
   });
 
-  test("k が無効なテーマでは、従来どおり解決策の一覧を返すこと", async () => {
+  test("解決策の一覧を返すこと", async () => {
     mockThemeFindById(themes.open);
     mockFindSorted(Solution, [solutionDoc]);
     const { req, res, json } = createReqRes({ themeId: ids.openThemeId });
@@ -281,41 +217,18 @@ describe("課題・解決策の一覧（GET /themes/:themeId/problems・solution
 });
 
 describe("テーマ詳細（GET /themes/:themeId/detail）", () => {
-  const setUpThemeDetail = (
-    theme: typeof themes.training | typeof themes.open
-  ) => {
+  const setUpThemeDetail = (theme: typeof themes.open) => {
     mockThemeFindById(theme);
     (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
       createQuestionDoc(ids.visibleQuestionId, theme._id),
-      createQuestionDoc(ids.hiddenQuestionId, theme._id),
+      createQuestionDoc(ids.secondQuestionId, theme._id),
     ]);
     mockFindSorted(Problem, [problemDoc]);
     mockFindSorted(Solution, [solutionDoc]);
     mockLatestOtherOpinions(null);
   };
 
-  test("k が有効なテーマでは、課題・解決策を空で返し、k 未満の論点を除いて件数だけを返すこと", async () => {
-    setUpThemeDetail(themes.training);
-    const { req, res, json } = createReqRes({ themeId: ids.trainingThemeId });
-
-    await getThemeDetail(req as unknown as Request, res as unknown as Response);
-
-    expect(res.status).toHaveBeenCalledWith(200);
-    const body = json.mock.calls[0][0];
-    expect(body.issues).toEqual([]);
-    expect(body.solutions).toEqual([]);
-    expect(body.keyQuestions.map((q: { _id: string }) => q._id)).toEqual([
-      ids.visibleQuestionId,
-    ]);
-    expect(body.hiddenQuestionCount).toBe(1);
-    // 表示する論点からも、個々の課題の ID を持つフィールドを除くこと
-    expect(body.keyQuestions[0]).not.toHaveProperty("clusteringResults");
-    expect(body.keyQuestions[0]).not.toHaveProperty("sourceProblemIds");
-    // 非表示の論点の文が、応答のどこにも含まれないこと
-    expect(JSON.stringify(body)).not.toContain("経理部の月末処理");
-  });
-
-  test("k が無効なテーマでは、従来どおり課題・解決策・すべての論点を返し、hiddenQuestionCount を含めないこと", async () => {
+  test("課題・解決策・すべての論点を返し、hiddenQuestionCount を含めないこと", async () => {
     setUpThemeDetail(themes.open);
     const { req, res, json } = createReqRes({ themeId: ids.openThemeId });
 
@@ -353,7 +266,7 @@ describe("テーマ詳細の「その他の意見」（GET /themes/:themeId/deta
   };
 
   const setUpThemeDetail = (
-    theme: typeof themes.training | typeof themes.open,
+    theme: typeof themes.open,
     latestOtherOpinions: object | null
   ) => {
     mockThemeFindById(theme);
@@ -365,10 +278,7 @@ describe("テーマ詳細の「その他の意見」（GET /themes/:themeId/deta
     mockLatestOtherOpinions(latestOtherOpinions);
   };
 
-  test.each([
-    ["k が有効なテーマ", themes.training],
-    ["k が無効なテーマ", themes.open],
-  ])(
+  test.each([["地域の防災のテーマ", themes.open]])(
     "%sでは、最新の「その他の意見」の要約とグループの ID を返し、課題の ID を返さないこと",
     async (_label, theme) => {
       setUpThemeDetail(theme, otherOpinionsDoc);
@@ -417,30 +327,11 @@ describe("重要論点の一覧（GET /themes/:themeId/questions）", () => {
   const setUpQuestions = (themeId: string) => {
     mockFindSorted(SharpQuestion, [
       createQuestionDoc(ids.visibleQuestionId, themeId),
-      createQuestionDoc(ids.hiddenQuestionId, themeId),
+      createQuestionDoc(ids.secondQuestionId, themeId),
     ]);
   };
 
-  test("k が有効なテーマでは、k 未満の論点を除き、クラスタリング結果を含めないこと", async () => {
-    mockThemeFindById(themes.training);
-    setUpQuestions(ids.trainingThemeId);
-    const { req, res, json } = createReqRes({ themeId: ids.trainingThemeId });
-
-    await getQuestionsByTheme(
-      req as unknown as Request,
-      res as unknown as Response
-    );
-
-    expect(res.status).toHaveBeenCalledWith(200);
-    const body = json.mock.calls[0][0];
-    expect(body.map((q: { _id: string }) => q._id)).toEqual([
-      ids.visibleQuestionId,
-    ]);
-    expect(body[0]).not.toHaveProperty("clusteringResults");
-    expect(body[0]).not.toHaveProperty("sourceProblemIds");
-  });
-
-  test("k が無効なテーマでは、従来どおりすべての論点をクラスタリング結果つきで返すこと", async () => {
+  test("すべての論点をクラスタリング結果つきで返すこと", async () => {
     mockThemeFindById(themes.open);
     setUpQuestions(ids.openThemeId);
     const { req, res, json } = createReqRes({ themeId: ids.openThemeId });
@@ -457,10 +348,7 @@ describe("重要論点の一覧（GET /themes/:themeId/questions）", () => {
 });
 
 describe("重要論点の詳細（GET /themes/:themeId/questions/:questionId/details）", () => {
-  const setUpDetails = (
-    questionId: string,
-    theme: typeof themes.training | typeof themes.open
-  ) => {
+  const setUpDetails = (questionId: string, theme: typeof themes.open) => {
     (SharpQuestion.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
       createQuestionDoc(questionId, theme._id)
     );
@@ -477,50 +365,11 @@ describe("重要論点の詳細（GET /themes/:themeId/questions/:questionId/det
     );
   };
 
-  test("k が有効なテーマで、k 未満の論点の詳細は 404 を返すこと", async () => {
-    setUpDetails(ids.hiddenQuestionId, themes.training);
-    const { req, res, json } = createReqRes({
-      themeId: ids.trainingThemeId,
-      questionId: ids.hiddenQuestionId,
-    });
-
-    await getQuestionDetails(
-      req as unknown as Request,
-      res as unknown as Response
-    );
-
-    expect(res.status).toHaveBeenCalledWith(404);
-    expect(JSON.stringify(json.mock.calls[0][0])).not.toContain(
-      "経理部の月末処理"
-    );
-  });
-
-  test("k が有効なテーマで、k 以上の論点の詳細は、関連する課題・解決策を空にして返すこと", async () => {
-    setUpDetails(ids.visibleQuestionId, themes.training);
-    const { req, res, json } = createReqRes({
-      themeId: ids.trainingThemeId,
-      questionId: ids.visibleQuestionId,
-    });
-
-    await getQuestionDetails(
-      req as unknown as Request,
-      res as unknown as Response
-    );
-
-    expect(res.status).toHaveBeenCalledWith(200);
-    const body = json.mock.calls[0][0];
-    expect(body.question._id).toBe(ids.visibleQuestionId);
-    expect(body.question).not.toHaveProperty("clusteringResults");
-    expect(body.question).not.toHaveProperty("sourceProblemIds");
-    expect(body.relatedProblems).toEqual([]);
-    expect(body.relatedSolutions).toEqual([]);
-  });
-
-  test("k が無効なテーマでは、従来どおり関連する課題・解決策を返すこと", async () => {
-    setUpDetails(ids.hiddenQuestionId, themes.open);
+  test("関連する課題・解決策を返すこと", async () => {
+    setUpDetails(ids.secondQuestionId, themes.open);
     const { req, res, json } = createReqRes({
       themeId: ids.openThemeId,
-      questionId: ids.hiddenQuestionId,
+      questionId: ids.secondQuestionId,
     });
 
     await getQuestionDetails(
@@ -536,13 +385,7 @@ describe("重要論点の詳細（GET /themes/:themeId/questions/:questionId/det
 });
 
 describe("トップページ（GET /top-page-data）", () => {
-  /** 研修テーマと一般テーマに、課題を1件ずつ用意する */
-  const trainingProblem = {
-    _id: "650000000000000000000011",
-    statement: "経理部の月末処理で残業が続いています。",
-    themeId: themes.training,
-    createdAt: new Date("2026-11-02T10:00:00+09:00"),
-  };
+  /** テーマの課題 */
   const openProblem = {
     _id: "650000000000000000000012",
     statement: "避難所の場所が分かりにくいです。",
@@ -584,15 +427,15 @@ describe("トップページ（GET /top-page-data）", () => {
   beforeEach(() => {
     (Theme.find as ReturnType<typeof vi.fn>).mockReturnValue({
       sort: () => ({
-        limit: vi.fn().mockResolvedValue([themes.training, themes.open]),
+        limit: vi.fn().mockResolvedValue([themes.open]),
       }),
       select: () => ({
-        lean: vi.fn().mockResolvedValue([themes.training, themes.open]),
+        lean: vi.fn().mockResolvedValue([themes.open]),
       }),
     });
     setUpTopPageQuestions([
-      createQuestionDoc(ids.visibleQuestionId, ids.trainingThemeId),
-      createQuestionDoc(ids.hiddenQuestionId, ids.trainingThemeId),
+      createQuestionDoc(ids.visibleQuestionId, ids.openThemeId),
+      createQuestionDoc(ids.secondQuestionId, ids.openThemeId),
     ]);
     // DB と同じく、themeId の条件に合う課題だけを返す
     (Problem.find as ReturnType<typeof vi.fn>).mockImplementation(
@@ -602,7 +445,7 @@ describe("トップページ（GET /top-page-data）", () => {
             populate: vi
               .fn()
               .mockResolvedValue(
-                [trainingProblem, openProblem].filter((p) =>
+                [openProblem].filter((p) =>
                   filter.themeId.$in.map(String).includes(String(p.themeId._id))
                 )
               ),
@@ -617,7 +460,7 @@ describe("トップページ（GET /top-page-data）", () => {
     });
   });
 
-  test("k が有効なテーマの課題は最新の意見に含めず、k が無効なテーマの課題は含めること", async () => {
+  test("公開中のテーマの課題を最新の意見に含めること", async () => {
     const { res, json } = createReqRes({});
 
     await getTopPageData({} as Request, res as unknown as Response);
@@ -627,20 +470,6 @@ describe("トップページ（GET /top-page-data）", () => {
     expect(body.latestOpinions.map((o: { text: string }) => o.text)).toEqual([
       "避難所の場所が分かりにくいです。",
     ]);
-  });
-
-  test("k 未満の論点は、最新の論点に含めないこと", async () => {
-    const { res, json } = createReqRes({});
-
-    await getTopPageData({} as Request, res as unknown as Response);
-
-    const body = json.mock.calls[0][0];
-    expect(body.latestQuestions.map((q: { _id: string }) => q._id)).toEqual([
-      ids.visibleQuestionId,
-    ]);
-    expect(body.latestQuestions[0]).not.toHaveProperty("clusteringResults");
-    expect(body.latestQuestions[0]).not.toHaveProperty("sourceProblemIds");
-    expect(JSON.stringify(body)).not.toContain("経理部の月末処理");
   });
 
   test("下書きの論点（issue #272）は最新の論点に含めず、テーマごとの論点の数にも数えないこと", async () => {
@@ -701,33 +530,6 @@ describe("トップページ（GET /top-page-data）", () => {
     expect(JSON.stringify(body.latestOpinions)).not.toContain(
       "住民主体の避難所運営"
     );
-  });
-
-  test("非表示の論点が新しい100件を占めていても、それより古い表示できる論点を最新の論点に含めること", async () => {
-    // 前提: 研修テーマに、k を満たさない新しい論点が100件と、k を満たす古い論点が1件ある
-    const hiddenRecentQuestions = Array.from({ length: 100 }, (_, i) =>
-      createQuestionDoc(
-        ids.hiddenQuestionId,
-        ids.trainingThemeId,
-        new Date(Date.UTC(2026, 10, 5, 0, i))
-      )
-    );
-    setUpTopPageQuestions([
-      ...hiddenRecentQuestions,
-      createQuestionDoc(
-        ids.visibleQuestionId,
-        ids.trainingThemeId,
-        new Date("2026-10-01T10:00:00+09:00")
-      ),
-    ]);
-    const { res, json } = createReqRes({});
-
-    await getTopPageData({} as Request, res as unknown as Response);
-
-    const body = json.mock.calls[0][0];
-    expect(body.latestQuestions.map((q: { _id: string }) => q._id)).toEqual([
-      ids.visibleQuestionId,
-    ]);
   });
 });
 
@@ -887,21 +689,6 @@ describe("取り下げた重要論点（issue #272）", () => {
     expect(JSON.stringify(body)).not.toContain(
       "避難所の運営を住民だけに任せるべきだろうか？"
     );
-  });
-
-  test("k が有効なテーマでは、k 未満の取り下げた論点を返さないこと", async () => {
-    // 前提: 取り下げた論点は、寄与人数が k 未満（非表示の論点と同じ ID）
-    mockThemeFindById(themes.training);
-    (SharpQuestion.find as ReturnType<typeof vi.fn>).mockResolvedValue([
-      createQuestionDoc(ids.visibleQuestionId, ids.trainingThemeId),
-      createWithdrawnQuestionDoc(ids.hiddenQuestionId, ids.trainingThemeId),
-    ]);
-    mockLatestOtherOpinions(null);
-    const { req, res, json } = createReqRes({ themeId: ids.trainingThemeId });
-
-    await getThemeDetail(req as unknown as Request, res as unknown as Response);
-
-    expect(json.mock.calls[0][0].withdrawnQuestions).toEqual([]);
   });
 
   /** 取り下げた論点の詳細を、取り下げた論点の表示の設定を指定して取得する */

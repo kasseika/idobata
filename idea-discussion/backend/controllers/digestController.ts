@@ -9,7 +9,6 @@ import mongoose from "mongoose";
 import { isActiveQuestion } from "../constants/questionStatuses.js";
 import DigestDraft from "../models/DigestDraft.js";
 import SharpQuestion from "../models/SharpQuestion.js";
-import { selectVisibleQuestions } from "../services/minContributorsService.js";
 
 export const getDigestDraftsByTheme = async (req: Request, res: Response) => {
   const { themeId } = req.params;
@@ -19,12 +18,10 @@ export const getDigestDraftsByTheme = async (req: Request, res: Response) => {
   }
 
   try {
-    // 最小寄与人数 k が有効なテーマでは、k 未満の論点のダイジェストを返さない（issue #146）
     // 取り下げた論点（issue #272）の分は、レポート類の対象から外すため返さない
-    const { visibleQuestions } = await selectVisibleQuestions(
-      (await SharpQuestion.find({ themeId })).filter(isActiveQuestion)
-    );
-    const questionIds = visibleQuestions.map((q) => q._id);
+    const questionIds = (await SharpQuestion.find({ themeId }))
+      .filter(isActiveQuestion)
+      .map((q) => q._id);
 
     const drafts = await DigestDraft.find({ questionId: { $in: questionIds } })
       .sort({ createdAt: -1 })

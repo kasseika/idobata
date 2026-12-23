@@ -1,7 +1,7 @@
 /**
  * テーマの編集フォーム
  *
- * 「基本情報」（タイトル・説明・タグ）と「公開設定」（ステータス・最小寄与人数）を区分に分けて表示し、
+ * 「基本情報」（タイトル・説明・タグ）と「公開設定」（ステータス・取り下げた論点の表示）を区分に分けて表示し、
  * 画面下に固定した保存バーの「更新」ボタンでまとめて保存する。保存に成功すると、テーマ一覧へ戻る。
  * 「AIで下書きを作る」で、入力中のタイトル・説明・タグ、参考資料、「参加者に聞きたいこと」から、
  * タイトル・説明・タグの下書きを作れる（issue #201, #241）。どのステータスのテーマでも使える。
@@ -10,7 +10,6 @@
  * 注意: テーマの新規作成は、テーマ一覧の「新規テーマ作成」が仮のタイトルのテーマを作って、このフォームを開く（issue #241）。
  *       AIパイプラインは扱わない。テーマ編集ページの「AIパイプライン」タブで別に保存するため、
  *       更新のときにパイプライン設定を送ると、タブで保存した新しい設定を古い値で上書きしてしまう。
- *       最小寄与人数は、保存済みのステータスが下書きの間だけ編集できる。
  */
 import { X } from "lucide-react";
 import React, { useState, useEffect, useId } from "react";
@@ -23,11 +22,9 @@ import type {
   ThemeStatus,
   UpdateThemePayload,
 } from "../../services/api/types";
-import { isValidMinContributors } from "../../utils/minContributors";
 import { THEME_STATUS_LABELS } from "../../utils/themeStatus";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import MinContributorsField from "./MinContributorsField";
 import ThemeDraftDialog from "./ThemeDraftDialog";
 
 /** 今の状態では受け付けられない変更を表す HTTP ステータス */
@@ -45,8 +42,8 @@ const ALLOWED_NEXT_STATUSES: Record<ThemeStatus, ThemeStatus[]> = {
 const STATUS_DESCRIPTIONS: Record<ThemeStatus, string> = {
   draft: "下書き：すべての設定を編集できます",
   active:
-    "公開中：AIパイプラインと最小寄与人数はロックされています（AIパイプラインは緊急修正で変更できます）",
-  closed: "終了：AIパイプラインと最小寄与人数はロックされています",
+    "公開中：AIパイプラインはロックされています（緊急修正で変更できます）",
+  closed: "終了：AIパイプラインはロックされています",
   archived:
     "アーカイブ：完全に非公開の状態です。一般ユーザーからはアクセスできません",
 };
@@ -99,7 +96,6 @@ const ThemeForm: FC<ThemeFormProps> = ({ theme, afterSections }) => {
     description: "",
     status: "draft",
     tags: [],
-    minContributors: null,
     showWithdrawnQuestions: true,
     embeddingModel: undefined,
   });
@@ -117,7 +113,6 @@ const ThemeForm: FC<ThemeFormProps> = ({ theme, afterSections }) => {
       description: theme.description || "",
       status: theme.status || "draft",
       tags: theme.tags || [],
-      minContributors: theme.minContributors ?? null,
       // 設定の無い以前のテーマは、取り下げた論点を見せる（バックエンドの既定値と同じ）
       showWithdrawnQuestions: theme.showWithdrawnQuestions !== false,
       embeddingModel: theme.embeddingModel,
@@ -198,11 +193,6 @@ const ThemeForm: FC<ThemeFormProps> = ({ theme, afterSections }) => {
 
     if (!formData.title) {
       newErrors.title = "タイトルは必須です";
-    }
-
-    // 不正な最小寄与人数はフィールド側でエラー表示しているため、送信だけを止める
-    if (!isValidMinContributors(formData.minContributors ?? null)) {
-      newErrors.minContributors = "最小寄与人数が不正です";
     }
 
     setErrors(newErrors);
@@ -391,15 +381,6 @@ const ThemeForm: FC<ThemeFormProps> = ({ theme, afterSections }) => {
               </p>
             </div>
           </div>
-
-          {/* 最小寄与人数 k は下書きの間だけ設定できる（保存済みステータスで判定する） */}
-          <MinContributorsField
-            value={formData.minContributors ?? null}
-            onChange={(minContributors) =>
-              setFormData((prev) => ({ ...prev, minContributors }))
-            }
-            isLocked={savedStatus !== "draft"}
-          />
 
           {/* 取り下げた論点の表示（issue #272）。どのステータスでも変更できる */}
           <div className="mt-4">

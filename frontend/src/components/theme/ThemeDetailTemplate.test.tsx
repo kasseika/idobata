@@ -197,7 +197,7 @@ describe("ThemeDetailTemplate の寄せられた意見", () => {
 
   it("「その他の意見」の要約に反応すると、チャットを開き、グループを起点として渡すこと", async () => {
     const onReactToOpinion = vi.fn();
-    // 前提: 最低人数 k が有効なテーマなどで、「寄せられた意見」がなく「その他の意見」だけがある
+    // 前提: 「寄せられた意見」がなく「その他の意見」だけがある
     await renderTemplate({
       onReactToOpinion,
       issues: [],

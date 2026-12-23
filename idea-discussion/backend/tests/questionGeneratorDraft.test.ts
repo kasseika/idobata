@@ -18,7 +18,7 @@ vi.mock("../models/Theme.js", () => ({
   default: {
     findById: vi.fn(() => ({
       select: () => ({
-        lean: () => Promise.resolve({ minContributors: null }),
+        lean: () => Promise.resolve({}),
       }),
     })),
   },

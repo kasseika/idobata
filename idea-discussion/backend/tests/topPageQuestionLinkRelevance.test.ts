@@ -105,14 +105,12 @@ vi.mock("../models/Theme.js", () => ({
     find: vi.fn(() => ({
       sort: () => ({ limit: vi.fn().mockResolvedValue([]) }),
       select: () => ({
-        lean: vi
-          .fn()
-          .mockResolvedValue([{ _id: ids.themeId, minContributors: null }]),
+        lean: vi.fn().mockResolvedValue([{ _id: ids.themeId }]),
       }),
     })),
   },
 }));
-// k が無効なテーマの論点として、関連する論点を1件だけ返す
+// テーマの論点として、関連する論点を1件だけ返す
 vi.mock("../models/SharpQuestion.js", () => ({
   default: {
     find: vi.fn((filter: { themeId: { $in: unknown[] } }) => {
@@ -134,13 +132,6 @@ vi.mock("../models/SharpQuestion.js", () => ({
       };
     }),
   },
-}));
-vi.mock("../services/minContributorsService.js", () => ({
-  omitProblemReferences: vi.fn((question: unknown) => question),
-  selectVisibleQuestions: vi.fn(async (found: unknown[]) => ({
-    visibleQuestions: found,
-    hiddenCount: 0,
-  })),
 }));
 vi.mock("../models/Problem.js", () => ({
   default: {

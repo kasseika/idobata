@@ -3,13 +3,7 @@
  *
  * 目的: 重要論点に関連する課題と解決策から政策ドラフトを生成し、DB に保存する。
  * 注意: ビジョンレポート（現状認識・理想像）と解決手段レポートの2部構成で生成する。
- *       最小寄与人数 k が有効なテーマでは、生の声（引用）を取り入れる指示の代わりに、
- *       引用せず、書き手を絞り込める情報を書かないよう指示する（issue #146）。
  */
-
-/** 従来の指示: 具体性を高めるため、生の声（引用）を取り入れる */
-const QUOTE_INSTRUCTION =
-  "- できる限り具体性が高く、生の声（引用など）を取り入れてください。";
 
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import PolicyDraft from "../models/PolicyDraft.js";
@@ -18,8 +12,6 @@ import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import { callLLM } from "../services/llmService.js";
-import { resolveNoQuoteInstruction } from "../services/noQuoteInstruction.js";
-import { generateWithoutVerbatimQuotes } from "../services/verbatimQuoteCheck.js";
 
 /** 政策ドラフト生成 LLM レスポンスの型 */
 interface PolicyLLMResponse {
@@ -41,10 +33,6 @@ async function generatePolicyDraft(questionId: string): Promise<void> {
       return;
     }
     console.log(`[PolicyGenerator] Found question: "${question.questionText}"`);
-
-    // k が有効なテーマ（またはテーマが見つからない場合）は、引用しない指示に置き換える
-    const quoteInstruction =
-      (await resolveNoQuoteInstruction(question.themeId)) ?? QUOTE_INSTRUCTION;
 
     // 2. Fetch related Problem and Solution statements via QuestionLink with relevanceScore
     const links = await QuestionLink.find({
@@ -106,7 +94,7 @@ Part 1: ビジョンレポート
 - このパートでは、**どのように解決するか（How）の話は含めず**、課題認識と理想像の明確化に焦点を当ててください。
 - 類似したアイデアやテーマをグループ化してください。
 - 考慮された問題点と解決策の意見の数を明確に述べてください。
-${quoteInstruction}
+- できる限り具体性が高く、生の声（引用など）を取り入れてください。
 - 特定された合意点と相違点を反映し、市民から提起された主要な懸念事項と提案された理想像を要約してください。
 - このセクションは、現状と目指すべき理想像に関する市民の多様な視点（合意点、相違点、トレードオフ）を理解しようとする政策立案者にとって、情報価値の高いレポートとなるべきです。箇条書きではなく、しっかりとした文章で記述してください。
 - 目標文字数：約7000文字
@@ -140,37 +128,25 @@ Please provide the output as a JSON object with "title" and "content" keys. When
 
     // 4. Call LLM
     console.log("[PolicyGenerator] Calling LLM to generate policy draft...");
-    // 最小寄与人数 k が有効なテーマでは、原文がほぼそのまま含まれていれば書き直させ、
-    // 含まれたままなら保存しない（issue #146）
-    const llmResponse = await generateWithoutVerbatimQuotes({
-      themeId: question.themeId,
-      statements: [...problemStatements, ...solutionStatements].filter(
-        (statement): statement is string => typeof statement === "string"
-      ),
+    const llmResponse = (await callLLM(
       messages,
-      generate: async (attemptMessages) => {
-        const response = (await callLLM(
-          attemptMessages,
-          true,
-          "google/gemini-3.8-flash"
-        )) as PolicyLLMResponse;
-        if (
-          !response ||
-          typeof response !== "object" ||
-          !response.title ||
-          !response.content
-        ) {
-          console.error(
-            "[PolicyGenerator] Failed to get valid JSON response from LLM:",
-            response
-          );
-          throw new Error(
-            "Invalid response format from LLM for policy draft generation."
-          );
-        }
-        return response;
-      },
-    });
+      true,
+      "google/gemini-3.8-flash"
+    )) as PolicyLLMResponse;
+    if (
+      !llmResponse ||
+      typeof llmResponse !== "object" ||
+      !llmResponse.title ||
+      !llmResponse.content
+    ) {
+      console.error(
+        "[PolicyGenerator] Failed to get valid JSON response from LLM:",
+        llmResponse
+      );
+      throw new Error(
+        "Invalid response format from LLM for policy draft generation."
+      );
+    }
 
     console.log(
       `[PolicyGenerator] LLM generated draft titled: "${llmResponse.title}"`

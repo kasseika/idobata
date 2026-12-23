@@ -5,14 +5,10 @@
  *       または自分の課題・解決策を「この意見を直す・足す」で起点にするときの、
  *       起点の検証・取得・AI へ渡す文脈の組み立てを1か所にまとめる。
  * 内容: - parseOpinionOrigin: リクエストの origin を検証し、ドメインの型にする
- *       - isIndividualOpinionOrigin: 起点が個々の参加者の原文（課題・解決策）かどうか
  *       - findOriginStatement: 起点の文を、送信先のテーマで参加者に見えている場合だけ取得する
  *       - isOwnOpinion: 起点の課題・解決策が、参加者自身の対話から抽出したものかどうか
  *       - findActiveOrigin: スレッドの発言から、直近の起点を取り出す
  *       - buildOriginContext: 起点の文と反応別の指示から、AI へ渡す文脈を作る
- * 注意: 最小寄与人数 k が有効なテーマでは、課題・解決策の原文を AI に渡してはならない（issue #146）。
- *       findOriginStatement は、k が有効なテーマの課題・解決策には null を返す。
- *       重要論点の文と「その他の意見」の要約は集約したものなので、k が有効なテーマでも渡してよい。
  */
 
 import mongoose from "mongoose";
@@ -31,7 +27,6 @@ import {
   type OpinionOriginType,
   type OpinionReaction,
 } from "../types/index.js";
-import { selectVisibleQuestions } from "./minContributorsService.js";
 
 /** 検証済みの起点（リクエストから読み取ったもの） */
 interface ParsedOpinionOrigin {
@@ -74,19 +69,8 @@ export const parseOpinionOrigin = (
   return { type, id, reaction };
 };
 
-/**
- * 起点が個々の参加者の原文（課題・解決策）かどうか
- *
- * @param type 起点の種類
- * @returns 課題・解決策なら true。重要論点・「その他の意見」（集約したもの）なら false
- */
-export const isIndividualOpinionOrigin = (type: OpinionOriginType): boolean =>
-  type === "problem" || type === "solution";
-
 /** findOriginStatement の条件 */
 interface FindOriginStatementOptions {
-  /** 送信先のテーマで、最小寄与人数 k により個々の意見を隠すか */
-  hidesOpinions: boolean;
   /**
    * すでに受け付けてスレッドに記録した起点か。
    * false（新しい反応）なら、「その他の意見」は参加者に表示している最新の版のグループだけを受け付ける。
@@ -101,23 +85,18 @@ interface FindOriginStatementOptions {
  *
  * @param origin 起点の種類と ID
  * @param themeId 送信先のテーマ ID
- * @param options k の有無と、すでに受け付けた起点か
+ * @param options すでに受け付けた起点か
  * @returns 起点の文。起点が存在しない、別のテーマのもの、または参加者に見えていないなら null
  * 注意: 別のテーマの意見を起点にさせると、そのテーマの意見が AI の応答から漏れるため、テーマの一致を必ず確かめる。
- *       k が有効なテーマでは、課題・解決策の原文を返さず、k を満たさない重要論点の文も返さない。
- *       「その他の意見」は、k が有効なテーマでは k を満たすまとまりだけが保存されるため、過去の版の要約も返してよい。
  */
 export const findOriginStatement = async (
   origin: { type: OpinionOriginType; id: string | mongoose.Types.ObjectId },
   themeId: string,
-  { hidesOpinions, acceptedOrigin }: FindOriginStatementOptions
+  { acceptedOrigin }: FindOriginStatementOptions
 ): Promise<string | null> => {
   switch (origin.type) {
     case "problem":
     case "solution": {
-      if (hidesOpinions) {
-        return null;
-      }
       const opinion =
         origin.type === "problem"
           ? await Problem.findById(origin.id).lean()
@@ -134,12 +113,6 @@ export const findOriginStatement = async (
         !question ||
         String(question.themeId) !== themeId ||
         !isActiveQuestion(question)
-      ) {
-        return null;
-      }
-      if (
-        hidesOpinions &&
-        (await selectVisibleQuestions([question])).visibleQuestions.length === 0
       ) {
         return null;
       }

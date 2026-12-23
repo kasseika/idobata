@@ -315,10 +315,7 @@ const QuestionClusterScatterPlot: FC<QuestionClusterScatterPlotProps> = ({
               : "論点にしなかったまとまり"}
           </p>
           <p className="mt-1 text-muted-foreground">
-            {hovered.text ??
-              (clusterMap.opinionTextsHidden
-                ? "（意見の文は表示しません）"
-                : "（削除された意見）")}
+            {hovered.text ?? "（削除された意見）"}
           </p>
         </div>
       )}

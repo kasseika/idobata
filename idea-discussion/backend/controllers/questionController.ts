@@ -2,14 +2,11 @@
  * 質問コントローラー
  *
  * 目的: 重要論点の詳細取得・論点のセットのまとめての公開と破棄（issue #293）および各種レポート生成トリガーAPIを提供する。
- * 注意: 最小寄与人数 k が有効なテーマでは、k 人未満しか寄与していない重要論点を返さず、
- *       個々の課題文・解決策文も返さない（issue #146）。
- *       関連する課題・解決策には、リクエストした参加者（クエリの userId）自身の意見かどうかを isMine で付ける（issue #177）。
+ * 注意: 関連する課題・解決策には、リクエストした参加者（クエリの userId）自身の意見かどうかを isMine で付ける（issue #177）。
  */
 
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
-import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import {
   MAX_WITHDRAWAL_REASON_LENGTH,
@@ -26,10 +23,6 @@ import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
 import { getDebateAnalysis } from "../services/debateAnalysisGenerator.js";
-import {
-  omitProblemReferences,
-  selectVisibleQuestions,
-} from "../services/minContributorsService.js";
 import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
 import { getLatestClusterMap } from "../services/questionClusterMapService.js";
 import {
@@ -58,21 +51,12 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
     }
 
     const theme = await Theme.findById(question.themeId)
-      .select("minContributors showWithdrawnQuestions")
+      .select("showWithdrawnQuestions")
       .lean();
     // 下書きの論点と、テーマが見せない設定の取り下げた論点（issue #272）は、存在しない論点と同じく扱う。
     // テーマが見せる設定の取り下げた論点は、読むだけのページのために返す
     if (theme === null || !isQuestionShownToParticipants(question, theme)) {
       return res.status(404).json({ message: "Question not found" });
-    }
-
-    // k が有効なテーマでは、k 人未満しか寄与していない論点を存在しないものとして扱う
-    const hidesOpinions = theme !== null && hidesIndividualOpinions(theme);
-    if (hidesOpinions) {
-      const { visibleQuestions } = await selectVisibleQuestions([question]);
-      if (visibleQuestions.length === 0) {
-        return res.status(404).json({ message: "Question not found" });
-      }
     }
 
     // Find links related to this question
@@ -194,18 +178,15 @@ export const getQuestionDetails = async (req: Request, res: Response) => {
     const questionObject = question.toObject();
     res.status(200).json({
       question: {
-        ...(hidesOpinions
-          ? omitProblemReferences(questionObject)
-          : questionObject),
+        ...questionObject,
         // 取り下げの記録は、参加者に見せてよい部分（理由・日時）だけを返す
         ...(questionObject.withdrawal
           ? { withdrawal: toParticipantWithdrawal(questionObject.withdrawal) }
           : {}),
         voteCount,
       },
-      // k が有効なテーマでは、個々の課題文・解決策文を返さない（件数は dialogueCount で返す）
-      relatedProblems: hidesOpinions ? [] : relatedProblems,
-      relatedSolutions: hidesOpinions ? [] : relatedSolutions,
+      relatedProblems,
+      relatedSolutions,
       debateData,
       reportExample,
       visualReport: visualReport ? visualReport.overallAnalysis : null,
@@ -488,23 +469,7 @@ export const getQuestionsByTheme = async (req: Request, res: Response) => {
       req.user?.role === "admin"
         ? allQuestions
         : allQuestions.filter(isActiveQuestion);
-
-    // k が有効なテーマでは、k 人以上が寄与した論点だけを返し、
-    // 課題 ID を持つフィールド（クラスタリング結果など）も返さない（issue #146）
-    const theme = await Theme.findById(themeId)
-      .select("minContributors")
-      .lean();
-    if (theme === null || !hidesIndividualOpinions(theme)) {
-      return res.status(200).json(questions);
-    }
-    const { visibleQuestions } = await selectVisibleQuestions(questions);
-    return res
-      .status(200)
-      .json(
-        visibleQuestions.map((question) =>
-          omitProblemReferences(question.toObject())
-        )
-      );
+    return res.status(200).json(questions);
   } catch (error) {
     console.error("Error fetching questions for theme %s:", themeId, error);
     res.status(500).json({
@@ -519,8 +484,6 @@ export const getQuestionsByTheme = async (req: Request, res: Response) => {
  *
  * 目的: 管理者が、テーマのどの重要論点に「気になる」が集まったかを把握できるようにする。
  * 内容: { likeCounts: { [questionId]: 件数 } } を返す。「気になる」が付いていない論点は 0 とする。
- * 注意: 最小寄与人数 k が有効なテーマでは、k を満たさず非表示の論点を含めない（issue #146）。
- *       論点の一覧（getQuestionsByTheme）と同じく、管理者にも非表示の論点の存在を知らせないため。
  */
 export const getQuestionLikeCounts = async (req: Request, res: Response) => {
   const { themeId } = req.params;
@@ -531,10 +494,9 @@ export const getQuestionLikeCounts = async (req: Request, res: Response) => {
 
   try {
     const questions = await SharpQuestion.find({ themeId })
-      .select("_id themeId")
+      .select("_id")
       .lean();
-    const { visibleQuestions } = await selectVisibleQuestions(questions);
-    const visibleQuestionIds = visibleQuestions.map((question) => question._id);
+    const questionIds = questions.map((question) => question._id);
 
     // 論点ごとの件数を1回の集計で数える（論点ごとに countDocuments を呼ばない）
     const likeAggregation: { _id: unknown; count: number }[] =
@@ -542,7 +504,7 @@ export const getQuestionLikeCounts = async (req: Request, res: Response) => {
         {
           $match: {
             targetType: "question",
-            targetId: { $in: visibleQuestionIds },
+            targetId: { $in: questionIds },
           },
         },
         { $group: { _id: "$targetId", count: { $sum: 1 } } },
@@ -552,7 +514,7 @@ export const getQuestionLikeCounts = async (req: Request, res: Response) => {
     );
 
     const likeCounts = Object.fromEntries(
-      visibleQuestionIds.map((questionId) => [
+      questionIds.map((questionId) => [
         String(questionId),
         countByQuestionId.get(String(questionId)) ?? 0,
       ])
@@ -575,7 +537,6 @@ export const getQuestionLikeCounts = async (req: Request, res: Response) => {
  * クラスタリング方式で重要論点を作ったときの、意見の散布図を返す（管理者用。issue #301）
  *
  * 内容: { clusterMap: 散布図 | null } を返す。論点が残っている記録が無ければ null。
- * 注意: 最小寄与人数 k が有効なテーマでは、意見の文を含めない（services/questionClusterMapService.ts）。
  */
 export const getQuestionClusterMap = async (req: Request, res: Response) => {
   const { themeId } = req.params;
