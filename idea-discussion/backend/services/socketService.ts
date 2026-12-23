@@ -4,16 +4,13 @@
  * 目的: Socket.IO の io インスタンスをラップし、テーマ・スレッドへのイベント送信を担う。
  * 注意: server.ts との循環依存を避けるため、io インスタンスは initSocketService() で注入する。
  *       initSocketService() を呼び出す前に emit 系関数を使用すると例外が発生する。
- *       最小寄与人数 k が有効なテーマの抽出イベントは、テーマのルームに送らない（issue #146）。
  *       スレッドのルームは、スレッドの持ち主の userId を示したときだけ購読できる
  *       （authorizeThreadSubscription を server.ts の subscribe-thread で使う）。
  */
 
 import mongoose from "mongoose";
 import type { Server } from "socket.io";
-import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import ChatThread from "../models/ChatThread.js";
-import Theme from "../models/Theme.js";
 
 /** 注入された Socket.IO の io インスタンス */
 let _io: Server | null = null;
@@ -42,13 +39,7 @@ function getIo(): Server {
 /**
  * 抽出イベントを、テーマのルームとスレッドのルームに送る
  *
- * 注意: 最小寄与人数 k が有効なテーマでは、テーマのルームには送らない（issue #146）。
- *       テーマのルームは誰でも購読できるため、送ると他の参加者の課題文・解決策文が届いてしまう。
- *       スレッドのルームは持ち主だけが購読できるため、k に関係なく送る。
- *       テーマが見つからない場合や、テーマの読み込みに失敗した場合は、テーマのルームに送らない
- *       （隠す側に倒す）。読み込みの失敗は記録するだけで例外にしない。配信は画面を更新するための
- *       通知であり、失敗で抽出処理（課題の保存・スレッドへの記録）を止めないため（ユーザー承認済み）。
- *       スレッドの指定がある場合、テーマのルームにはスレッドのルームの購読者を除いて送る。
+ * 注意: スレッドの指定がある場合、テーマのルームにはスレッドのルームの購読者を除いて送る。
  *       スレッドの持ち主は両方のルームを購読しているため、除かないと同じイベントが2回届く。
  *       イベントには送り先のルームの種類（room）を付ける。スレッドのルームは持ち主だけが購読できるため、
  *       受け取った側は room が "thread" なら自分の発言から抽出されたものだと判断できる。
@@ -60,30 +51,14 @@ async function emitExtractionEvent(
   type: string,
   data: object
 ): Promise<void> {
-  let sendsToThemeRoom = false;
-  try {
-    const theme = await Theme.findById(themeId)
-      .select("minContributors")
-      .lean();
-    sendsToThemeRoom = theme !== null && !hidesIndividualOpinions(theme);
-  } catch (error) {
-    console.error(
-      "[SocketService] Failed to load theme %s. Skipping %s for the theme room.",
-      themeId,
-      eventName,
-      error
-    );
-  }
-  if (sendsToThemeRoom) {
-    console.log(
-      `[SocketService] Emitting ${eventName} event for theme:${themeId}`
-    );
-    const themeRoom = getIo().to(`theme:${themeId}`);
-    const recipients = threadId
-      ? themeRoom.except(`thread:${threadId}`)
-      : themeRoom;
-    recipients.emit(eventName, { type, data, room: "theme" });
-  }
+  console.log(
+    `[SocketService] Emitting ${eventName} event for theme:${themeId}`
+  );
+  const themeRoom = getIo().to(`theme:${themeId}`);
+  const recipients = threadId
+    ? themeRoom.except(`thread:${threadId}`)
+    : themeRoom;
+  recipients.emit(eventName, { type, data, room: "theme" });
 
   if (threadId) {
     console.log(
@@ -101,7 +76,6 @@ async function emitExtractionEvent(
  * @param threadId - スレッド ID（省略可）
  * @param type - 抽出種別（"problem" または "solution"）
  * @param data - 抽出データ
- * 注意: k が有効なテーマでは、スレッドのルームにだけ送る（emitExtractionEvent を参照）
  */
 export async function emitNewExtraction(
   themeId: string,
@@ -118,7 +92,6 @@ export async function emitNewExtraction(
  * @param threadId - スレッド ID（省略可）
  * @param type - 抽出種別（"problem" または "solution"）
  * @param data - 抽出データ
- * 注意: k が有効なテーマでは、スレッドのルームにだけ送る（emitExtractionEvent を参照）
  */
 export async function emitExtractionUpdate(
   themeId: string,

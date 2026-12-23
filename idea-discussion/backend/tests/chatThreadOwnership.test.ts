@@ -22,14 +22,12 @@ const fixtures = vi.hoisted(() => ({
 vi.mock("../models/ChatThread.js", () => ({
   default: { findById: vi.fn() },
 }));
-// テーマの最小寄与人数 k は無効（従来どおり参考意見を AI に渡すテーマ）とする
+// 意見募集中のテーマとする
 vi.mock("../models/Theme.js", () => ({
   default: {
     findById: vi.fn(() => ({
       select: () => ({
-        lean: vi
-          .fn()
-          .mockResolvedValue({ minContributors: null, status: "active" }),
+        lean: vi.fn().mockResolvedValue({ status: "active" }),
       }),
     })),
   },

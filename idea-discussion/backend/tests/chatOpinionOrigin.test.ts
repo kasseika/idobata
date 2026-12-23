@@ -6,8 +6,6 @@
  *       - 起点（origin）を付けた送信では、参加者の発言を反応のラベルとして保存し、起点を発言に記録する。
  *         他の人の意見の文は参加者の発言として保存しない（参加者自身の寄与として抽出されないようにするため）
  *       - AI には、起点の意見の文と、反応の種類に応じた指示を渡す。後続の発言でも起点の意見を渡し続ける
- *       - 最小寄与人数 k が有効なテーマでは、課題・解決策を起点にした送信を拒否する。
- *         原文を AI の文脈に入れると、応答を通じて他の参加者の意見が漏れるため
  *       - 起点の形が不正な場合、別のテーマの意見の場合は拒否する
  *       - テーマ詳細ページ（重要論点を指定しないテーマ全体のスレッド）でも、同じく起点を付けて始められる
  * 前提: 観測するのは、HTTP ステータス、保存されたスレッドの発言、モックした LLM（callLLM）が受け取るメッセージである。
@@ -60,13 +58,6 @@ vi.mock("../services/pipelineConfigService.js", () => ({
 vi.mock("../workers/extractionWorker.js", () => ({
   processExtraction: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("../services/minContributorsService.js", () => ({
-  selectVisibleQuestions: vi.fn(async (questions: unknown[]) => ({
-    visibleQuestions: questions,
-    hiddenCount: 0,
-  })),
-}));
-
 import {
   OPINION_ORIGIN_INSTRUCTIONS,
   QUESTION_CHAT_INSTRUCTION,
@@ -98,11 +89,11 @@ type StoredMessage = {
   origin?: { type: string; id: unknown; reaction: string };
 };
 
-/** テーマのモック（k の有無を切り替える） */
-const mockTheme = (minContributors: number | null) => {
+/** テーマのモック */
+const mockTheme = () => {
   vi.mocked(Theme.findById).mockReturnValue({
     select: () => ({
-      lean: vi.fn().mockResolvedValue({ _id: ids.themeId, minContributors }),
+      lean: vi.fn().mockResolvedValue({ _id: ids.themeId }),
     }),
   } as never);
 };
@@ -213,10 +204,10 @@ beforeEach(() => {
   mockOpinions(Solution, {
     [ids.solutionId]: { statement: OTHER_SOLUTION, themeId: ids.themeId },
   });
-  mockTheme(null);
+  mockTheme();
 });
 
-describe("k が無効なテーマで、意見を起点に対話を始める", () => {
+describe("意見を起点に対話を始める", () => {
   test("「私もそう思う」で始めると、発言を反応のラベルとして保存し、起点を発言に記録すること", async () => {
     const res = await send({
       origin: { type: "problem", id: ids.problemId, reaction: "agree" },
@@ -370,41 +361,9 @@ describe("自分の意見を「この意見を直す・足す」で起点にす�
     expect(res.status).toHaveBeenCalledWith(400);
     expect(callLLM).not.toHaveBeenCalled();
   });
-
-  test("k が有効なテーマでは、自分の課題でも起点にした送信を 403 で拒否すること", async () => {
-    mockTheme(5);
-
-    const res = await send({
-      origin: { type: "problem", id: ids.ownProblemId, reaction: "amend" },
-    });
-
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(callLLM).not.toHaveBeenCalled();
-  });
 });
 
 describe("起点を付けた送信を拒否する場合", () => {
-  test("k が有効なテーマでは、課題を起点にした送信を 403 で拒否し、AI を呼ばず保存もしないこと", async () => {
-    mockTheme(5);
-
-    const res = await send({
-      origin: { type: "problem", id: ids.problemId, reaction: "agree" },
-    });
-
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(callLLM).not.toHaveBeenCalled();
-    expect(thread.save).not.toHaveBeenCalled();
-  });
-
-  test("k が有効なテーマで、起点のない送信は従来どおり受け付けること", async () => {
-    mockTheme(5);
-
-    const res = await send({ message: "評価の仕組みに不満があります" });
-
-    expect(res.status).toHaveBeenCalledWith(200);
-    expect(callLLM).toHaveBeenCalled();
-  });
-
   test("別のテーマの課題を起点に指定された場合は 404 で拒否すること", async () => {
     mockOpinions(Problem, {
       [ids.problemId]: { statement: OTHER_PROBLEM, themeId: ids.otherThemeId },

@@ -6,10 +6,7 @@
  * 注意: 参加者はログインしない匿名利用のため、スレッドの読み書きはスレッドの持ち主の userId
  *       （端末ごとに生成される秘密の識別子）と一致する場合だけ許可する。スレッドIDは公開の
  *       課題データなどから推測されうるため、スレッドIDだけでは会話にアクセスさせない。
- *       最小寄与人数 k が有効なテーマでは、他の参加者の課題文・解決策文を AI の参考情報に入れず、
- *       k 人以上が寄与した重要論点の文だけを入れる（issue #146）。
  *       参加者は他の人の意見（課題・解決策）に反応して対話を始められる（origin、issue #177）。
- *       k が有効なテーマでは、課題・解決策を起点にした送信を拒否する。
  *       参加者自身の課題・解決策は「この意見を直す・足す」（reaction: amend）で起点にできる（issue #186）。
  *       amend は、起点が送信した参加者自身のスレッドから抽出した課題・解決策である場合だけ受け付ける。
  */
@@ -23,7 +20,6 @@ import {
   QUESTION_CHAT_INSTRUCTION,
   buildThemeScopeInstruction,
 } from "../constants/defaultPrompts.js";
-import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import { isActiveQuestion } from "../constants/questionStatuses.js";
 import { MAX_REFERENCE_TOOL_ROUNDS } from "../constants/themeDocuments.js";
@@ -36,12 +32,10 @@ import {
   LlmCreditLimitExceededError,
 } from "../services/llmErrors.js";
 import { callLLM, callLLMWithTools } from "../services/llmService.js";
-import { selectVisibleQuestions } from "../services/minContributorsService.js";
 import {
   buildOriginContext,
   findActiveOrigin,
   findOriginStatement,
-  isIndividualOpinionOrigin,
   isOwnOpinion,
   parseOpinionOrigin,
 } from "../services/opinionOrigin.js";
@@ -175,22 +169,10 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
       return res.status(400).json({ error: "User ID must be a string." });
     }
 
-    // 最小寄与人数 k が有効なテーマでは、他の参加者の課題文・解決策文を AI に渡さない（issue #146）。
-    // 理由: 渡すと、AI の応答を通じて他の参加者の意見が漏れるため。論点の文は k を満たすものだけ渡す。
-    // テーマが見つからない場合も、k を確かめられないため隠す側に倒す。
-    const theme = await Theme.findById(themeId)
-      .select("minContributors title")
-      .lean();
-    const hidesOpinions = theme === null || hidesIndividualOpinions(theme);
+    // テーマの題名は、話題をテーマの中に留める指示（buildThemeScopeInstruction）に使う
+    const theme = await Theme.findById(themeId).select("title").lean();
 
     if (origin) {
-      // k が有効なテーマでは、課題・解決策を起点にさせない。原文を AI の文脈に入れることになるため。
-      // 重要論点と「その他の意見」は集約したものなので、k が有効なテーマでも起点にできる
-      if (hidesOpinions && isIndividualOpinionOrigin(origin.type)) {
-        return res.status(403).json({
-          error: "Opinions cannot be used as an origin in this theme.",
-        });
-      }
       // 重要論点を起点にした対話は、その論点のスレッドで行う（抽出した意見がその論点の対話に入るように）
       if (
         origin.type === "question" &&
@@ -202,7 +184,6 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
         });
       }
       const originStatement = await findOriginStatement(origin, themeId, {
-        hidesOpinions,
         acceptedOrigin: false,
       });
       if (originStatement === null) {
@@ -341,15 +322,12 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
     ) {
       try {
         const question = await SharpQuestion.findById(questionId).lean();
-        // 別のテーマの論点と、k が有効なテーマで k を満たさない論点は、論点の文も渡さない
+        // 別のテーマの論点は、論点の文も渡さない
         // 下書きの論点（issue #272）も、参加者に見せていないため渡さない
         const isQuestionVisible =
           question !== null &&
           String(question.themeId) === themeId &&
-          isActiveQuestion(question) &&
-          (!hidesOpinions ||
-            (await selectVisibleQuestions([question])).visibleQuestions.length >
-              0);
+          isActiveQuestion(question);
         if (question && isQuestionVisible) {
           referenceOpinions +=
             "現在の議論対象となっている「重要論点」について:\n\n";
@@ -359,8 +337,139 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
           }
           referenceOpinions += `\n${QUESTION_CHAT_INSTRUCTION}\n\n`;
 
-          // k が有効なテーマでは、関連する課題・解決策（他の参加者の意見）を渡さない
-          if (!hidesOpinions) {
+          const problemLinks = await QuestionLink.aggregate([
+            {
+              $match: {
+                questionId: question._id,
+                linkedItemType: "problem",
+                linkType: "prompts_question",
+                ...relevantQuestionLinkCondition,
+              },
+            },
+            { $sort: { relevanceScore: -1 } },
+            { $limit: 15 },
+            {
+              $lookup: {
+                from: "problems",
+                localField: "linkedItemId",
+                foreignField: "_id",
+                as: "linkedProblem",
+              },
+            },
+            {
+              $unwind: {
+                path: "$linkedProblem",
+                preserveNullAndEmptyArrays: true,
+              },
+            },
+          ]);
+
+          if (
+            problemLinks.length > 0 &&
+            problemLinks.some((link) => link.linkedProblem)
+          ) {
+            referenceOpinions +=
+              "この重要論点に関連性の高い課題 (関連度 >=80%):\n";
+            for (const link of problemLinks) {
+              if (link.linkedProblem) {
+                const problem = link.linkedProblem;
+                if (problem.themeId && problem.themeId.toString() === themeId) {
+                  const statement =
+                    problem.statement ||
+                    problem.combinedStatement ||
+                    problem.statementA ||
+                    problem.statementB ||
+                    "N/A";
+                  const relevancePercent = Math.round(
+                    link.relevanceScore * 100
+                  );
+                  referenceOpinions += `  - ${statement} (関連度: ${relevancePercent}%)\n`;
+                }
+              }
+            }
+          } else {
+            referenceOpinions +=
+              "この重要論点に関連性の高い課題: (ありません)\n";
+          }
+
+          const solutionLinks = await QuestionLink.aggregate([
+            {
+              $match: {
+                questionId: question._id,
+                linkedItemType: "solution",
+                linkType: "answers_question",
+                ...relevantQuestionLinkCondition,
+              },
+            },
+            { $sort: { relevanceScore: -1 } },
+            { $limit: 15 },
+            {
+              $lookup: {
+                from: "solutions",
+                localField: "linkedItemId",
+                foreignField: "_id",
+                as: "linkedSolution",
+              },
+            },
+            {
+              $unwind: {
+                path: "$linkedSolution",
+                preserveNullAndEmptyArrays: true,
+              },
+            },
+          ]);
+
+          if (
+            solutionLinks.length > 0 &&
+            solutionLinks.some((link) => link.linkedSolution)
+          ) {
+            referenceOpinions +=
+              "この重要論点に関連性の高い解決策 (関連度 >=80%):\n";
+            for (const link of solutionLinks) {
+              if (link.linkedSolution) {
+                const solution = link.linkedSolution;
+                if (
+                  solution.themeId &&
+                  solution.themeId.toString() === themeId
+                ) {
+                  const relevancePercent = Math.round(
+                    link.relevanceScore * 100
+                  );
+                  referenceOpinions += `  - ${solution.statement || "N/A"} (関連度: ${relevancePercent}%)\n`;
+                }
+              }
+            }
+          } else {
+            referenceOpinions +=
+              "この重要論点に関連性の高い解決策: (ありません)\n";
+          }
+
+          referenceOpinions +=
+            "\n---\nこの特定の「重要論点」と関連する課題・解決策を踏まえ、ユーザーとの対話を深めてください。\n";
+        }
+      } catch (dbError) {
+        console.error(
+          "Error fetching question-specific context for question %s:",
+          questionId,
+          dbError
+        );
+        // Fall back to theme-level context if question-specific fetch fails
+      }
+    } else {
+      try {
+        // 下書きの論点（issue #272）は参加者に見せていないため、AI にも渡さない
+        const themeQuestions = (
+          await SharpQuestion.find({ themeId }).lean()
+        ).filter(isActiveQuestion);
+
+        if (themeQuestions.length > 0) {
+          referenceOpinions +=
+            "参考情報として、システム内で議論されている主要な「重要論点」と、それに関連する意見の一部を紹介します:\n\n";
+
+          for (const question of themeQuestions) {
+            referenceOpinions += `重要論点: ${question.questionText}\n`;
+
+            // Find up to 10 random related problems with relevance > 0.8
             const problemLinks = await QuestionLink.aggregate([
               {
                 $match: {
@@ -370,8 +479,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
                   ...relevantQuestionLinkCondition,
                 },
               },
-              { $sort: { relevanceScore: -1 } },
-              { $limit: 15 },
+              { $sample: { size: 10 } },
               {
                 $lookup: {
                   from: "problems",
@@ -392,8 +500,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
               problemLinks.length > 0 &&
               problemLinks.some((link) => link.linkedProblem)
             ) {
-              referenceOpinions +=
-                "この重要論点に関連性の高い課題 (関連度 >=80%):\n";
+              referenceOpinions += "  関連性の高い課題:\n";
               for (const link of problemLinks) {
                 if (link.linkedProblem) {
                   const problem = link.linkedProblem;
@@ -407,18 +514,15 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
                       problem.statementA ||
                       problem.statementB ||
                       "N/A";
-                    const relevancePercent = Math.round(
-                      link.relevanceScore * 100
-                    );
-                    referenceOpinions += `  - ${statement} (関連度: ${relevancePercent}%)\n`;
+                    referenceOpinions += `    - ${statement})\n`;
                   }
                 }
               }
             } else {
-              referenceOpinions +=
-                "この重要論点に関連性の高い課題: (ありません)\n";
+              referenceOpinions += "  関連性の高い課題: (ありません)\n";
             }
 
+            // Find up to 10 random related solutions with relevance > 0.8
             const solutionLinks = await QuestionLink.aggregate([
               {
                 $match: {
@@ -428,8 +532,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
                   ...relevantQuestionLinkCondition,
                 },
               },
-              { $sort: { relevanceScore: -1 } },
-              { $limit: 15 },
+              { $sample: { size: 10 } },
               {
                 $lookup: {
                   from: "solutions",
@@ -451,7 +554,7 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
               solutionLinks.some((link) => link.linkedSolution)
             ) {
               referenceOpinions +=
-                "この重要論点に関連性の高い解決策 (関連度 >=80%):\n";
+                "  関連性の高い解決策 (最大10件, 関連度 >80%):\n";
               for (const link of solutionLinks) {
                 if (link.linkedSolution) {
                   const solution = link.linkedSolution;
@@ -459,159 +562,17 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
                     solution.themeId &&
                     solution.themeId.toString() === themeId
                   ) {
-                    const relevancePercent = Math.round(
-                      link.relevanceScore * 100
-                    );
-                    referenceOpinions += `  - ${solution.statement || "N/A"} (関連度: ${relevancePercent}%)\n`;
+                    referenceOpinions += `    - ${solution.statement || "N/A"})\n`;
                   }
                 }
               }
             } else {
-              referenceOpinions +=
-                "この重要論点に関連性の高い解決策: (ありません)\n";
-            }
-          }
-
-          // 意見を渡していないときに「関連する課題・解決策を踏まえ」と伝えると、AI が意見を作り出すおそれがある
-          referenceOpinions += hidesOpinions
-            ? "\n---\nこの「重要論点」を踏まえ、ユーザーとの対話を深めてください。\n"
-            : "\n---\nこの特定の「重要論点」と関連する課題・解決策を踏まえ、ユーザーとの対話を深めてください。\n";
-        }
-      } catch (dbError) {
-        console.error(
-          "Error fetching question-specific context for question %s:",
-          questionId,
-          dbError
-        );
-        // Fall back to theme-level context if question-specific fetch fails
-      }
-    } else {
-      try {
-        // 下書きの論点（issue #272）は参加者に見せていないため、AI にも渡さない
-        const allThemeQuestions = (
-          await SharpQuestion.find({ themeId }).lean()
-        ).filter(isActiveQuestion);
-        // k が有効なテーマでは、k を満たす論点だけを渡す
-        const themeQuestions = hidesOpinions
-          ? (await selectVisibleQuestions(allThemeQuestions)).visibleQuestions
-          : allThemeQuestions;
-
-        if (themeQuestions.length > 0) {
-          referenceOpinions += hidesOpinions
-            ? "参考情報として、システム内で議論されている主要な「重要論点」を紹介します:\n\n"
-            : "参考情報として、システム内で議論されている主要な「重要論点」と、それに関連する意見の一部を紹介します:\n\n";
-
-          for (const question of themeQuestions) {
-            referenceOpinions += `重要論点: ${question.questionText}\n`;
-
-            // k が有効なテーマでは、関連する課題・解決策（他の参加者の意見）を渡さない
-            if (!hidesOpinions) {
-              // Find up to 10 random related problems with relevance > 0.8
-              const problemLinks = await QuestionLink.aggregate([
-                {
-                  $match: {
-                    questionId: question._id,
-                    linkedItemType: "problem",
-                    linkType: "prompts_question",
-                    ...relevantQuestionLinkCondition,
-                  },
-                },
-                { $sample: { size: 10 } },
-                {
-                  $lookup: {
-                    from: "problems",
-                    localField: "linkedItemId",
-                    foreignField: "_id",
-                    as: "linkedProblem",
-                  },
-                },
-                {
-                  $unwind: {
-                    path: "$linkedProblem",
-                    preserveNullAndEmptyArrays: true,
-                  },
-                },
-              ]);
-
-              if (
-                problemLinks.length > 0 &&
-                problemLinks.some((link) => link.linkedProblem)
-              ) {
-                referenceOpinions += "  関連性の高い課題:\n";
-                for (const link of problemLinks) {
-                  if (link.linkedProblem) {
-                    const problem = link.linkedProblem;
-                    if (
-                      problem.themeId &&
-                      problem.themeId.toString() === themeId
-                    ) {
-                      const statement =
-                        problem.statement ||
-                        problem.combinedStatement ||
-                        problem.statementA ||
-                        problem.statementB ||
-                        "N/A";
-                      referenceOpinions += `    - ${statement})\n`;
-                    }
-                  }
-                }
-              } else {
-                referenceOpinions += "  関連性の高い課題: (ありません)\n";
-              }
-
-              // Find up to 10 random related solutions with relevance > 0.8
-              const solutionLinks = await QuestionLink.aggregate([
-                {
-                  $match: {
-                    questionId: question._id,
-                    linkedItemType: "solution",
-                    linkType: "answers_question",
-                    ...relevantQuestionLinkCondition,
-                  },
-                },
-                { $sample: { size: 10 } },
-                {
-                  $lookup: {
-                    from: "solutions",
-                    localField: "linkedItemId",
-                    foreignField: "_id",
-                    as: "linkedSolution",
-                  },
-                },
-                {
-                  $unwind: {
-                    path: "$linkedSolution",
-                    preserveNullAndEmptyArrays: true,
-                  },
-                },
-              ]);
-
-              if (
-                solutionLinks.length > 0 &&
-                solutionLinks.some((link) => link.linkedSolution)
-              ) {
-                referenceOpinions +=
-                  "  関連性の高い解決策 (最大10件, 関連度 >80%):\n";
-                for (const link of solutionLinks) {
-                  if (link.linkedSolution) {
-                    const solution = link.linkedSolution;
-                    if (
-                      solution.themeId &&
-                      solution.themeId.toString() === themeId
-                    ) {
-                      referenceOpinions += `    - ${solution.statement || "N/A"})\n`;
-                    }
-                  }
-                }
-              } else {
-                referenceOpinions += "  関連性の高い解決策: (ありません)\n";
-              }
+              referenceOpinions += "  関連性の高い解決策: (ありません)\n";
             }
             referenceOpinions += "\n"; // Add space between questions
           }
-          referenceOpinions += hidesOpinions
-            ? "---\nこれらの「重要論点」を踏まえ、ユーザーとの対話を深めてください。\n"
-            : "---\nこれらの「重要論点」や関連意見も踏まえ、ユーザーとの対話を深めてください。\n";
+          referenceOpinions +=
+            "---\nこれらの「重要論点」や関連意見も踏まえ、ユーザーとの対話を深めてください。\n";
         }
       } catch (dbError) {
         console.error(
@@ -626,13 +587,12 @@ const handleNewMessageByTheme = async (req: Request, res: Response) => {
 
     // 他の人の意見を起点に始めた対話では、起点の文と反応別の指示を毎回渡す（issue #177）。
     // スレッドには反応のラベルしか保存していないため、渡さないと後続の発言で AI が起点を見失う。
-    // 起点を付けた後で k が有効になったテーマでは、findOriginStatement が課題・解決策の原文を返さない
     const activeOrigin = findActiveOrigin(chatThread.messages);
     if (activeOrigin) {
       const activeOriginStatement = await findOriginStatement(
         activeOrigin,
         themeId,
-        { hidesOpinions, acceptedOrigin: true }
+        { acceptedOrigin: true }
       );
       if (activeOriginStatement !== null) {
         referenceOpinions += `\n${buildOriginContext(activeOriginStatement, activeOrigin)}`;

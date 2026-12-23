@@ -13,8 +13,6 @@ import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import { callLLM } from "../services/llmService.js";
-import { resolveNoQuoteSection } from "../services/noQuoteInstruction.js";
-import { generateWithoutVerbatimQuotes } from "../services/verbatimQuoteCheck.js";
 
 /** ダイジェスト生成 LLM レスポンスの型 */
 interface DigestLLMResponse {
@@ -92,9 +90,6 @@ async function generateDigestDraft(questionId: string): Promise<void> {
       `[DigestGenerator] Found latest policy draft: "${latestPolicyDraft.title}"`
     );
 
-    // k が有効なテーマでは、引用しない指示を入れる（issue #146）。無効なテーマでは従来のプロンプトのまま
-    const noQuoteSection = await resolveNoQuoteSection(question.themeId);
-
     const messages = [
       {
         role: "system" as const,
@@ -124,7 +119,7 @@ async function generateDigestDraft(questionId: string): Promise<void> {
 
 10. 全体の長さは元の政策レポートの約1/3に抑えてください。
 
-${noQuoteSection}応答は、"title"（文字列、ダイジェスト全体に適したタイトル）と "content"（文字列、Markdownで適切にフォーマットされた内容）のキーを含むJSONオブジェクトのみで行ってください。JSON構造外に他のテキストや説明を含めないでください。`,
+応答は、"title"（文字列、ダイジェスト全体に適したタイトル）と "content"（文字列、Markdownで適切にフォーマットされた内容）のキーを含むJSONオブジェクトのみで行ってください。JSON構造外に他のテキストや説明を含めないでください。`,
       },
       {
         role: "user" as const,
@@ -147,37 +142,25 @@ Please provide the output as a JSON object with "title" and "content" keys. The 
     ];
 
     console.log("[DigestGenerator] Calling LLM to generate digest draft...");
-    // 最小寄与人数 k が有効なテーマでは、原文がほぼそのまま含まれていれば書き直させ、
-    // 含まれたままなら保存しない（issue #146）
-    const llmResponse = await generateWithoutVerbatimQuotes({
-      themeId: question.themeId,
-      statements: [...problemStatements, ...solutionStatements].filter(
-        (statement): statement is string => typeof statement === "string"
-      ),
+    const llmResponse = (await callLLM(
       messages,
-      generate: async (attemptMessages) => {
-        const response = (await callLLM(
-          attemptMessages,
-          true,
-          "google/gemini-3.8-flash"
-        )) as DigestLLMResponse;
-        if (
-          !response ||
-          typeof response !== "object" ||
-          !response.title ||
-          !response.content
-        ) {
-          console.error(
-            "[DigestGenerator] Failed to get valid JSON response from LLM:",
-            response
-          );
-          throw new Error(
-            "Invalid response format from LLM for digest draft generation."
-          );
-        }
-        return response;
-      },
-    });
+      true,
+      "google/gemini-3.8-flash"
+    )) as DigestLLMResponse;
+    if (
+      !llmResponse ||
+      typeof llmResponse !== "object" ||
+      !llmResponse.title ||
+      !llmResponse.content
+    ) {
+      console.error(
+        "[DigestGenerator] Failed to get valid JSON llmResponse from LLM:",
+        llmResponse
+      );
+      throw new Error(
+        "Invalid llmResponse format from LLM for digest draft generation."
+      );
+    }
 
     console.log(
       `[DigestGenerator] LLM generated digest titled: "${llmResponse.title}"`

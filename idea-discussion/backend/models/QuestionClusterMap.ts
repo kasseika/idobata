@@ -6,8 +6,7 @@
  * 仕様: クラスタリング1回（論点を1件以上保存できたもの）ごとに1件を作る。上書きはしない。
  *       座標は python-service がクラスタ分けに使った UMAP の座標で、図のまとまりと論点のまとまりが一致する。
  *       論点の候補にしたクラスタには、立場の判定の結果（争点になる案・論点の形・意見ごとの立場）を残す（issue #277）。
- * 注意: 意見の文は保存しない（表示のときに Problem から読む）。problemIds を持つため、
- *       最小寄与人数 k が有効なテーマでは、ID と文を管理者にも返さないこと（issue #146）。
+ * 注意: 意見の文は保存しない（表示のときに Problem から読む）。
  *       テーマの削除で一緒に消す（services/themeDeletionService.ts）。
  */
 
@@ -57,7 +56,7 @@ const questionClusterMapSchema = new mongoose.Schema<IQuestionClusterMap>(
     embeddingModel: { type: String, required: true },
     seed: { type: Number, required: true },
     threshold: {
-      kind: { type: String, enum: ["writers", "opinions"], required: true },
+      kind: { type: String, enum: ["opinions"], required: true },
       min: { type: Number, required: true },
     },
     // 立場の判定に使ったモデル（ステージ cluster_stance）。立場の判定を加える前の記録には無い

@@ -19,7 +19,6 @@
  *     - reference: 論点の一覧の下に、閉じた形で置く（下書きが無いとき）
  *   - 記録が無ければ（LLM 方式で作った論点しか無いなど）、クラスタリング方式で作ると表示されることを案内する
  *   - 論点のセットが変わったら（reloadKey が変わったら）読み込み直す
- *   - 最小寄与人数を設定したテーマでは、API が意見の文を返さないため、そのことを伝え、文を並べない（issue #146）
  * 注意: 一覧は散布図の凡例を兼ね、色だけに頼らずに、まとまりの内容を読めるようにする。
  */
 import { useEffect, useState } from "react";
@@ -72,11 +71,9 @@ type LoadState =
   | { kind: "error" }
   | { kind: "loaded"; clusterMap: QuestionClusterMap | null };
 
-/** 論点にしなかった理由（下限）を、テーマの数え方に合わせて書く */
+/** 論点にしなかった理由（下限）を書く */
 const describeThreshold = (threshold: QuestionClusterMap["threshold"]) =>
-  threshold.kind === "writers"
-    ? `書き手が${threshold.min}人に届かない`
-    : `意見が${threshold.min}件に届かない`;
+  `意見が${threshold.min}件に届かない`;
 
 /** まとまりの論点の欄に書く内容 */
 const QuestionCell: FC<{
@@ -239,11 +236,6 @@ const ClusterReview: FC<{ clusterMap: QuestionClusterMap }> = ({
         点の1つが1件の意見で、位置が近いほど内容の近い意見です。縦横の軸そのものに意味はありません。
         まとまりを選ぶと、散布図で強調し、そのまとまりの意見を並べます。
       </p>
-      {clusterMap.opinionTextsHidden && (
-        <p className="text-sm text-muted-foreground">
-          最小寄与人数を設定したテーマのため、意見の文は表示しません。
-        </p>
-      )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <ul
           aria-label="意見のまとまり"
@@ -325,13 +317,6 @@ const SelectedClusterOpinions: FC<{
   const members = clusterMap.points.filter(
     (point) => point.label === entry.cluster.label
   );
-  if (clusterMap.opinionTextsHidden) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {`${name}の意見は ${members.length} 件です（意見の文は表示しません）。`}
-      </p>
-    );
-  }
   return (
     <div>
       <p className="text-sm font-medium">{`${name}の意見（${members.length}件）`}</p>

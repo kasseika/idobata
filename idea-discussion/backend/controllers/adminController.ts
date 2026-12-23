@@ -3,13 +3,10 @@
  *
  * 目的: 重要論点生成のトリガーおよびテーマ別の課題・解決策取得APIを提供する。
  *       テーマ別の重要論点の生成は、生成した論点で古い下書きを置き換える作り直しとして行う（issue #293）。
- * 注意: 最小寄与人数 k が有効なテーマでは、課題・解決策の一覧を空で返す（issue #146）。
- *       個々の課題文・解決策文から書き手を推定されるのを防ぐため。
  */
 
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
-import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import Problem from "../models/Problem.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
@@ -53,12 +50,6 @@ const getProblemsByTheme = async (req: Request, res: Response) => {
 
   console.log(`[AdminController] Fetching problems for theme ${themeId}`);
   try {
-    const theme = await Theme.findById(themeId)
-      .select("minContributors")
-      .lean();
-    if (theme && hidesIndividualOpinions(theme)) {
-      return res.status(200).json([]);
-    }
     const problems = await Problem.find({ themeId }).sort({ createdAt: -1 });
     res.status(200).json(problems);
   } catch (error) {
@@ -83,12 +74,6 @@ const getSolutionsByTheme = async (req: Request, res: Response) => {
 
   console.log(`[AdminController] Fetching solutions for theme ${themeId}`);
   try {
-    const theme = await Theme.findById(themeId)
-      .select("minContributors")
-      .lean();
-    if (theme && hidesIndividualOpinions(theme)) {
-      return res.status(200).json([]);
-    }
     const solutions = await Solution.find({ themeId }).sort({ createdAt: -1 });
     res.status(200).json(solutions);
   } catch (error) {

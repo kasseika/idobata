@@ -9,13 +9,12 @@
  *       - 関連度が記録されていない紐付けも、関連が確かめられないため渡さない
  * 前提: Mongoose モデル・LLM 呼び出し・パイプライン設定はモックする。
  *       QuestionLink は、クエリの条件を MongoDB と同じ規則で当てはめるメモリ上の実装に置き換える。
- *       最小寄与人数 k は無効なテーマとする（原文混入検査で再生成されないようにするため）。
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { FakeQuestionLink } from "./helpers/fakeQuestionLinks.js";
 
 const ids = vi.hoisted(() => ({
-  themeId: "650000000000000000000002", // k が無効の一般テーマ
+  themeId: "650000000000000000000002",
   questionId: "650000000000000000000101",
   strongProblemId: "650000000000000000000201",
   weakProblemId: "650000000000000000000202",
@@ -108,17 +107,6 @@ vi.mock("../models/DigestDraft.js", () => createOutputModelMock(null));
 vi.mock("../models/ReportExample.js", () => createOutputModelMock(null));
 vi.mock("../models/QuestionVisualReport.js", () => createOutputModelMock(null));
 vi.mock("../models/DebateAnalysis.js", () => createOutputModelMock(null));
-vi.mock("../models/Theme.js", () => ({
-  default: {
-    findById: vi.fn(() => ({
-      select: () => ({
-        lean: vi
-          .fn()
-          .mockResolvedValue({ _id: ids.themeId, minContributors: null }),
-      }),
-    })),
-  },
-}));
 vi.mock("../models/SharpQuestion.js", () => ({
   default: {
     findById: vi.fn().mockResolvedValue({

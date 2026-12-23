@@ -46,7 +46,7 @@ const renderResult = (loadState: LoadState) => {
         );
       }
       if (otherOpinions.groups.length === 0) {
-        // k が有効なテーマで、k 人以上の書き手が集まるまとまりが無かった場合など
+        // 材料の意見が無かった場合など
         return (
           <p className="text-muted-foreground">
             まとめて表示できる意見はありませんでした。

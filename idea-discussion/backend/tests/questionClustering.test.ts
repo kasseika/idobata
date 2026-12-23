@@ -3,7 +3,7 @@
  *
  * 目的: 次の3つの処理を確かめる。
  *       - firstSentence: 課題文の最初の1文を切り出す（経緯の説明を埋め込みから外すため）
- *       - selectClusterCandidates: 下限（書き手の人数か意見の件数）に満たないクラスタを外し、
+ *       - selectClusterCandidates: 下限（意見の件数）に満たないクラスタを外し、
  *         代表的な意見を書き手が重ならないように選ぶ
  *       - parseClusterQuestions: LLM の応答に、候補ごとにちょうど1つの論点があることを検証する
  *       - buildClusterMap: 散布図のために、意見ごとの座標とクラスタ、クラスタごとの件数・書き手の人数・
@@ -43,41 +43,6 @@ describe("selectClusterCandidates", () => {
     ["problem-6", "user-田中"],
   ]);
 
-  test("書き手が k 人未満のクラスタは候補にしない", () => {
-    const candidates = selectClusterCandidates(
-      [
-        // 書き手3人（山田・佐藤・鈴木）
-        {
-          label: 0,
-          memberIds: ["problem-1", "problem-2", "problem-3", "problem-4"],
-        },
-        // 書き手1人（田中）と、書き手が分からない課題
-        { label: 1, memberIds: ["problem-5", "problem-6", "problem-9"] },
-      ],
-      authorIds,
-      { kind: "writers", min: 3 }
-    );
-
-    expect(candidates.map((c) => c.label)).toEqual([0]);
-    expect(candidates[0].writerCount).toBe(3);
-    expect(candidates[0].problemIds).toEqual([
-      "problem-1",
-      "problem-2",
-      "problem-3",
-      "problem-4",
-    ]);
-  });
-
-  test("書き手が分からない課題は、書き手の人数に数えない", () => {
-    const candidates = selectClusterCandidates(
-      [{ label: 0, memberIds: ["problem-5", "problem-9"] }],
-      authorIds,
-      { kind: "writers", min: 2 }
-    );
-
-    expect(candidates).toEqual([]);
-  });
-
   test("代表の意見は並び順（重心に近い順）に、同じ書き手を重ねずに選ぶ", () => {
     const candidates = selectClusterCandidates(
       [
@@ -87,7 +52,7 @@ describe("selectClusterCandidates", () => {
         },
       ],
       authorIds,
-      { kind: "writers", min: 1 },
+      { kind: "opinions", min: 1 },
       2
     );
 
@@ -102,13 +67,13 @@ describe("selectClusterCandidates", () => {
         { label: 1, memberIds: ["problem-1", "problem-3", "problem-4"] },
       ],
       authorIds,
-      { kind: "writers", min: 1 }
+      { kind: "opinions", min: 1 }
     );
 
     expect(candidates.map((c) => c.label)).toEqual([1, 0]);
   });
 
-  test("意見の件数で数えるときは、同じ書き手の意見も書き手が分からない意見も1件ずつ数え、N 件未満のクラスタは候補にしない", () => {
+  test("同じ書き手の意見も書き手が分からない意見も1件ずつ数え、N 件未満のクラスタは候補にしない", () => {
     const candidates = selectClusterCandidates(
       [
         // 意見3件（書き手は田中さん1人と、書き手が分からない意見）

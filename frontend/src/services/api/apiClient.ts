@@ -24,8 +24,6 @@ export interface ThemeDetailResponse {
   })[];
   issues: Problem[];
   solutions: Solution[];
-  /** k が有効なテーマでだけ返る。寄与人数が k に満たないため非表示にした重要論点の件数 */
-  hiddenQuestionCount?: number;
   /** 最新の「その他の意見」。まだ生成されていなければ null（issue #147） */
   otherOpinions: OtherOpinions | null;
   /**
@@ -364,7 +362,6 @@ export class ApiClient {
    *
    * @param origin 起点にした意見（種類・ID）と反応の種類
    * 注意: 発言の本文は送らない。バックエンドが反応の種類から本文を決めて保存する。
-   *       最小寄与人数 k が有効なテーマでは、バックエンドが 403 で拒否する。
    */
   async startQuestionChatFromOpinion(
     userId: string,

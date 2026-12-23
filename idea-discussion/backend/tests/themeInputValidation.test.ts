@@ -50,7 +50,6 @@ const draftTheme = {
   status: "draft",
   tags: [],
   pipelineConfig: new Map(),
-  minContributors: null,
 };
 
 beforeEach(() => {

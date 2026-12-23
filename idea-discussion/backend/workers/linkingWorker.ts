@@ -273,7 +273,7 @@ async function linkItemToQuestions(
     }
 
     // チャットから抽出した項目は、抽出元のスレッドにも更新を通知する。
-    // k が有効なテーマではテーマのルームに送らないため、本人の画面にはスレッドのルームで届ける
+    // 本人の画面が自分の発言からの抽出だと見分けられるよう、スレッドのルームにも届ける（services/socketService.ts）
     const sourceThreadId =
       item.sourceType === "chat" && item.sourceOriginId
         ? String(item.sourceOriginId)

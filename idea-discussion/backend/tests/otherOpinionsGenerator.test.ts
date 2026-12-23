@@ -2,22 +2,19 @@
  * 「その他の意見」の生成（otherOpinionsGenerator）のテスト
  *
  * 目的: issue #147 の「重要論点に拾われなかった意見を、テーマごとにまとめる」生成を検証する。
- *       - 材料は、表示される重要論点のどれにも relevanceScore 0.8 以上でリンクされていない課題
- *         （リンクがない課題・弱いリンクしかない課題・k で非表示の論点にだけリンクされた課題）
- *       - k が有効なテーマでは、書き手が k 人以上のグループだけを保存する。
- *         書き手が分からない課題は材料に入れず、LLM には userId を渡さない
- *       - k が有効なテーマでは、要約に原文が含まれていれば書き直させ、含まれたままなら保存しない
- *       - k が無効なテーマでは、書き手の人数に関係なくグループを保存する
- * 前提: Mongoose モデル・LLM 呼び出し・寄与人数の判定（minContributorsService）はモックする。
+ *       - 材料は、公開中の重要論点のどれにも relevanceScore 0.8 以上でリンクされていない課題
+ *         （リンクがない課題・弱いリンクしかない課題）。書き手が分からない課題（インポート由来）も入れる
+ *       - LLM が返したグループのうち、材料にある課題を含むものを保存する。
+ *         材料にない ID と、前のグループに入った課題は除く
+ * 前提: Mongoose モデル・LLM 呼び出しはモックする。
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const ids = vi.hoisted(() => ({
-  trainingThemeId: "650000000000000000000001", // k=5 の研修テーマ
-  openThemeId: "650000000000000000000002", // k が無効の一般テーマ
+  themeId: "650000000000000000000002", // 職場の働き方のテーマ
   missingThemeId: "650000000000000000000009", // 見つからないテーマ
-  visibleQuestionId: "650000000000000000000101", // 表示される論点（会議）
-  hiddenQuestionId: "650000000000000000000102", // k で非表示の論点（夜間対応）
+  meetingsQuestionId: "650000000000000000000101", // 会議の論点
+  nightDutyQuestionId: "650000000000000000000102", // 夜間対応の論点
 }));
 
 /** find(...).select(...).lean()・find(...).lean()・findById(...).select(...).lean() に対応するクエリのモック */
@@ -47,10 +44,6 @@ vi.mock("../models/OtherOpinions.js", () => {
     }),
   };
 });
-vi.mock("../services/minContributorsService.js", () => ({
-  selectVisibleQuestions: vi.fn(),
-  resolveAuthorIds: vi.fn(),
-}));
 vi.mock("../services/llmService.js", () => ({ callLLM: vi.fn() }));
 
 import OtherOpinions from "../models/OtherOpinions.js";
@@ -59,28 +52,23 @@ import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Theme from "../models/Theme.js";
 import { callLLM } from "../services/llmService.js";
-import {
-  resolveAuthorIds,
-  selectVisibleQuestions,
-} from "../services/minContributorsService.js";
-import { VerbatimQuoteError } from "../services/verbatimQuoteCheck.js";
 import { generateOtherOpinions } from "../workers/otherOpinionsGenerator.js";
 
-/** テーマの課題（書き手の userId と、表示される論点・非表示の論点へのリンク） */
+/** テーマの課題（書き手の userId と、論点へのリンク） */
 const problems = {
-  // 表示される論点に強くリンクされている（材料に入らない）
+  // 会議の論点に強くリンクされている（材料に入らない）
   meetings: {
     _id: "課題-会議",
     statement: "会議が多く、集中して作業する時間がほとんど取れていません。",
     userId: "user-sato",
   },
-  // 表示される論点に弱くしかリンクされていない（材料に入る）
+  // 会議の論点に弱くしかリンクされていない（材料に入る）
   bossStyle: {
     _id: "課題-上司",
     statement: "上司によって指示の出し方が違い、相談しにくいと感じています。",
     userId: "user-suzuki",
   },
-  // k で非表示の論点にだけリンクされている（材料に入る）
+  // 夜間対応の論点に強くリンクされている（材料に入らない）
   nightDuty: {
     _id: "課題-夜間",
     statement: "夜間の障害対応に手当が出ず、善意に頼った運用になっています。",
@@ -111,65 +99,51 @@ const problems = {
 };
 type ProblemFixture = (typeof problems)[keyof typeof problems];
 
-/** 表示される論点に強くリンクされていない課題（k が有効なテーマの材料。書き手は5人） */
-const uncoveredAuthoredProblems = [
+/** 論点に強くリンクされていない課題（材料） */
+const uncoveredProblems = [
   problems.bossStyle,
-  problems.nightDuty,
   problems.remoteWork,
   problems.overtime,
   problems.systems,
+  problems.imported,
 ];
 
 /**
  * テーマのデータを用意する
  *
- * @param params.themeId - 生成するテーマ
- * @param params.minContributors - テーマの k（null なら無効）
- * @param params.themeProblems - テーマの課題（既定はすべて）
+ * @param themeProblems - テーマの課題（既定はすべて）
  */
-const setUpTheme = (params: {
-  themeId: string;
-  minContributors: number | null;
-  themeProblems?: ProblemFixture[];
-}) => {
-  const themeProblems = params.themeProblems ?? Object.values(problems);
+const setUpTheme = (
+  themeProblems: ProblemFixture[] = Object.values(problems)
+) => {
   vi.mocked(Theme.findById).mockReturnValue(
-    queryReturning({
-      _id: params.themeId,
-      minContributors: params.minContributors,
-    }) as never
+    queryReturning({ _id: ids.themeId }) as never
   );
   const questions = [
-    { _id: ids.visibleQuestionId, themeId: params.themeId },
-    { _id: ids.hiddenQuestionId, themeId: params.themeId },
+    { _id: ids.meetingsQuestionId, themeId: ids.themeId },
+    { _id: ids.nightDutyQuestionId, themeId: ids.themeId },
   ];
   vi.mocked(SharpQuestion.find).mockReturnValue(
     queryReturning(questions) as never
   );
-  // k が有効なテーマでは、夜間対応の論点が非表示になる
-  vi.mocked(selectVisibleQuestions).mockResolvedValue({
-    visibleQuestions:
-      params.minContributors === null ? questions : [questions[0]],
-    hiddenCount: params.minContributors === null ? 0 : 1,
-  } as never);
   vi.mocked(QuestionLink.find).mockImplementation(((filter: {
     questionId: { $in: string[] };
   }) => {
     const allLinks = [
       {
-        questionId: ids.visibleQuestionId,
+        questionId: ids.meetingsQuestionId,
         linkedItemType: "problem",
         linkedItemId: problems.meetings._id,
         relevanceScore: 0.9,
       },
       {
-        questionId: ids.visibleQuestionId,
+        questionId: ids.meetingsQuestionId,
         linkedItemType: "problem",
         linkedItemId: problems.bossStyle._id,
         relevanceScore: 0.5,
       },
       {
-        questionId: ids.hiddenQuestionId,
+        questionId: ids.nightDutyQuestionId,
         linkedItemType: "problem",
         linkedItemId: problems.nightDuty._id,
         relevanceScore: 0.9,
@@ -190,13 +164,6 @@ const setUpTheme = (params: {
         sourceOriginId: `thread-of-${p._id}`,
       }))
     ) as never
-  );
-  vi.mocked(resolveAuthorIds).mockResolvedValue(
-    new Map(
-      themeProblems
-        .filter((p) => p.userId !== null)
-        .map((p) => [p._id, p.userId as string])
-    )
   );
 };
 
@@ -220,11 +187,15 @@ const savedDocument = (): SavedOtherOpinions => {
   return vi.mocked(OtherOpinions).mock.calls[0][0] as SavedOtherOpinions;
 };
 
-/** 5人の課題をまとめたグループ（k=5 を満たす） */
-const fivePersonGroup = {
+/** 働き方の課題をまとめたグループ */
+const workStyleGroup = {
   summary:
     "働き方のルールや運用が人や部署によって違い、不公平さや相談のしにくさにつながっているという意見です。",
-  memberIds: uncoveredAuthoredProblems.map((p) => p._id),
+  memberIds: [
+    problems.bossStyle._id,
+    problems.remoteWork._id,
+    problems.overtime._id,
+  ],
 };
 
 beforeEach(() => {
@@ -232,66 +203,48 @@ beforeEach(() => {
 });
 
 describe("generateOtherOpinions の材料", () => {
-  test("表示される論点に強くリンクされた課題は渡さず、それ以外の課題を LLM に渡すこと", async () => {
-    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
-    vi.mocked(callLLM).mockResolvedValue({ groups: [fivePersonGroup] });
+  test("論点に強くリンクされた課題は渡さず、それ以外の課題（インポートした課題を含む）を LLM に渡すこと", async () => {
+    setUpTheme();
+    vi.mocked(callLLM).mockResolvedValue({ groups: [workStyleGroup] });
 
-    await generateOtherOpinions(ids.trainingThemeId);
+    await generateOtherOpinions(ids.themeId);
 
     const prompt = promptOfCall(0);
     expect(prompt).not.toContain(problems.meetings.statement);
-    // 弱いリンクしかない課題・非表示の論点にだけリンクされた課題・リンクがない課題は渡す
-    for (const problem of uncoveredAuthoredProblems) {
+    expect(prompt).not.toContain(problems.nightDuty.statement);
+    // 弱いリンクしかない課題・リンクがない課題・インポートした課題は渡す
+    for (const problem of uncoveredProblems) {
       expect(prompt).toContain(problem.statement);
     }
   });
 
-  test("k が有効なテーマでは、書き手が分からない課題を渡さず、userId も渡さないこと", async () => {
-    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
-    vi.mocked(callLLM).mockResolvedValue({ groups: [fivePersonGroup] });
+  test("材料の課題が無ければ、LLM を呼ばずに、グループのない版を保存すること", async () => {
+    setUpTheme([problems.meetings, problems.nightDuty]);
 
-    await generateOtherOpinions(ids.trainingThemeId);
+    await generateOtherOpinions(ids.themeId);
 
-    const prompt = promptOfCall(0);
-    expect(prompt).not.toContain(problems.imported.statement);
-    for (const problem of uncoveredAuthoredProblems) {
-      expect(prompt).not.toContain(problem.userId);
-    }
-  });
-
-  test("k が無効なテーマでは、書き手が分からない課題も渡すこと", async () => {
-    setUpTheme({ themeId: ids.openThemeId, minContributors: null });
-    vi.mocked(callLLM).mockResolvedValue({ groups: [] });
-
-    await generateOtherOpinions(ids.openThemeId);
-
-    const prompt = promptOfCall(0);
-    expect(prompt).toContain(problems.imported.statement);
-    expect(prompt).not.toContain(problems.meetings.statement);
+    expect(callLLM).not.toHaveBeenCalled();
+    expect(savedDocument().groups).toEqual([]);
   });
 });
 
 describe("generateOtherOpinions の材料と下書きの重要論点（issue #272）", () => {
   test("下書きの論点にだけ強くリンクされた課題は、参加者に見える論点で扱われていないため LLM に渡すこと", async () => {
     // 前提: 会議の課題が強くリンクされた論点は、管理者がまだ公開していない下書き
-    setUpTheme({ themeId: ids.openThemeId, minContributors: null });
+    setUpTheme();
     vi.mocked(SharpQuestion.find).mockReturnValue(
       queryReturning([
         {
-          _id: ids.visibleQuestionId,
-          themeId: ids.openThemeId,
+          _id: ids.meetingsQuestionId,
+          themeId: ids.themeId,
           status: "draft",
         },
-        { _id: ids.hiddenQuestionId, themeId: ids.openThemeId },
+        { _id: ids.nightDutyQuestionId, themeId: ids.themeId },
       ]) as never
     );
-    vi.mocked(selectVisibleQuestions).mockImplementation(
-      async (questions) =>
-        ({ visibleQuestions: questions, hiddenCount: 0 }) as never
-    );
-    vi.mocked(callLLM).mockResolvedValue({ groups: [fivePersonGroup] });
+    vi.mocked(callLLM).mockResolvedValue({ groups: [workStyleGroup] });
 
-    await generateOtherOpinions(ids.openThemeId);
+    await generateOtherOpinions(ids.themeId);
 
     expect(promptOfCall(0)).toContain(problems.meetings.statement);
   });
@@ -300,152 +253,19 @@ describe("generateOtherOpinions の材料と下書きの重要論点（issue #27
 describe("generateOtherOpinions のモデル", () => {
   test("レポート生成ステージと同じ既定モデル（Gemini 3.8 Flash）で LLM を呼ぶこと", async () => {
     // 前提: issue #268 の検証で、重い生成処理の既定モデルを Gemini 3.8 Flash に見直した
-    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
-    vi.mocked(callLLM).mockResolvedValue({ groups: [fivePersonGroup] });
+    setUpTheme();
+    vi.mocked(callLLM).mockResolvedValue({ groups: [workStyleGroup] });
 
-    await generateOtherOpinions(ids.trainingThemeId);
+    await generateOtherOpinions(ids.themeId);
 
     const [, , model] = vi.mocked(callLLM).mock.calls[0];
     expect(model).toBe("google/gemini-3.8-flash");
   });
 });
 
-describe("generateOtherOpinions の保存（k が有効なテーマ）", () => {
-  test("書き手が k 人以上のグループだけを保存すること", async () => {
-    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
-    vi.mocked(callLLM).mockResolvedValue({
-      groups: [
-        fivePersonGroup,
-        {
-          summary: "業務の進め方に関する意見です。",
-          memberIds: [problems.remoteWork._id, problems.overtime._id],
-        },
-      ],
-    });
-
-    await generateOtherOpinions(ids.trainingThemeId);
-
-    expect(savedDocument()).toEqual({
-      themeId: ids.trainingThemeId,
-      groups: [
-        {
-          summary: fivePersonGroup.summary,
-          problemIds: fivePersonGroup.memberIds,
-        },
-      ],
-      version: 1,
-    });
-  });
-
-  test("材料にない ID と、前に採用されたグループの課題は、書き手の人数に数えないこと", async () => {
-    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
-    vi.mocked(callLLM).mockResolvedValue({
-      groups: [
-        fivePersonGroup,
-        {
-          // 前提: 5人の課題はすべて前のグループで採用済みで、会議の課題と架空の ID は材料にない。
-          //       数えられる書き手は0人なので、k=5 を満たさない
-          summary: "働き方に関する意見です。",
-          memberIds: [
-            ...fivePersonGroup.memberIds,
-            problems.meetings._id,
-            "存在しない課題",
-          ],
-        },
-      ],
-    });
-
-    await generateOtherOpinions(ids.trainingThemeId);
-
-    expect(savedDocument().groups).toEqual([
-      {
-        summary: fivePersonGroup.summary,
-        problemIds: fivePersonGroup.memberIds,
-      },
-    ]);
-  });
-
-  test("k 人に届かずに採用されなかったグループの課題は、後のグループで数えること", async () => {
-    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
-    vi.mocked(callLLM).mockResolvedValue({
-      groups: [
-        {
-          summary: "相談のしにくさに関する意見です。",
-          memberIds: [problems.bossStyle._id],
-        },
-        fivePersonGroup,
-      ],
-    });
-
-    await generateOtherOpinions(ids.trainingThemeId);
-
-    expect(savedDocument().groups).toEqual([
-      {
-        summary: fivePersonGroup.summary,
-        problemIds: fivePersonGroup.memberIds,
-      },
-    ]);
-  });
-
-  test("材料の書き手が k 人未満なら、LLM を呼ばずに、グループのない版を保存すること", async () => {
-    setUpTheme({
-      themeId: ids.trainingThemeId,
-      minContributors: 5,
-      themeProblems: [
-        problems.meetings,
-        problems.remoteWork,
-        problems.overtime,
-        problems.systems,
-        problems.imported,
-      ],
-    });
-
-    await generateOtherOpinions(ids.trainingThemeId);
-
-    expect(callLLM).not.toHaveBeenCalled();
-    expect(savedDocument().groups).toEqual([]);
-  });
-
-  test("要約に原文が含まれていれば書き直させ、要約されれば保存すること", async () => {
-    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
-    vi.mocked(callLLM)
-      .mockResolvedValueOnce({
-        groups: [
-          {
-            summary: `「${problems.remoteWork.statement}」という意見です。`,
-            memberIds: fivePersonGroup.memberIds,
-          },
-        ],
-      })
-      .mockResolvedValueOnce({ groups: [fivePersonGroup] });
-
-    await generateOtherOpinions(ids.trainingThemeId);
-
-    expect(callLLM).toHaveBeenCalledTimes(2);
-    expect(savedDocument().groups[0].summary).toBe(fivePersonGroup.summary);
-  });
-
-  test("何度生成しても要約に原文が含まれていれば、保存せずに VerbatimQuoteError を投げること", async () => {
-    setUpTheme({ themeId: ids.trainingThemeId, minContributors: 5 });
-    vi.mocked(callLLM).mockResolvedValue({
-      groups: [
-        {
-          summary: `「${problems.remoteWork.statement}」という意見です。`,
-          memberIds: fivePersonGroup.memberIds,
-        },
-      ],
-    });
-
-    await expect(
-      generateOtherOpinions(ids.trainingThemeId)
-    ).rejects.toBeInstanceOf(VerbatimQuoteError);
-    expect(saveSpy).not.toHaveBeenCalled();
-  });
-});
-
-describe("generateOtherOpinions の保存（k が無効なテーマ）", () => {
-  test("書き手の人数に関係なく、材料にある課題のグループを保存すること", async () => {
-    setUpTheme({ themeId: ids.openThemeId, minContributors: null });
+describe("generateOtherOpinions の保存", () => {
+  test("材料にある課題のグループを保存すること（1件だけのグループも保存する）", async () => {
+    setUpTheme();
     vi.mocked(callLLM).mockResolvedValue({
       groups: [
         {
@@ -455,7 +275,7 @@ describe("generateOtherOpinions の保存（k が無効なテーマ）", () => {
       ],
     });
 
-    await generateOtherOpinions(ids.openThemeId);
+    await generateOtherOpinions(ids.themeId);
 
     expect(savedDocument().groups).toEqual([
       {
@@ -465,14 +285,50 @@ describe("generateOtherOpinions の保存（k が無効なテーマ）", () => {
     ]);
   });
 
+  test("材料にない ID と、前のグループに入った課題を除き、課題が残らないグループは保存しないこと", async () => {
+    setUpTheme();
+    vi.mocked(callLLM).mockResolvedValue({
+      groups: [
+        workStyleGroup,
+        {
+          // 前提: 働き方の課題は前のグループに入っており、会議の課題と架空の ID は材料にない
+          summary: "働き方に関する意見です。",
+          memberIds: [
+            ...workStyleGroup.memberIds,
+            problems.meetings._id,
+            "存在しない課題",
+          ],
+        },
+        {
+          // 前提: システムの課題だけが残る
+          summary: "業務システムに関する意見です。",
+          memberIds: [problems.overtime._id, problems.systems._id],
+        },
+      ],
+    });
+
+    await generateOtherOpinions(ids.themeId);
+
+    expect(savedDocument().groups).toEqual([
+      {
+        summary: workStyleGroup.summary,
+        problemIds: workStyleGroup.memberIds,
+      },
+      {
+        summary: "業務システムに関する意見です。",
+        problemIds: [problems.systems._id],
+      },
+    ]);
+  });
+
   test("前の版があれば、版の番号を1つ進めて保存すること", async () => {
-    setUpTheme({ themeId: ids.openThemeId, minContributors: null });
+    setUpTheme();
     vi.mocked(OtherOpinions.findOne).mockReturnValue({
       sort: () => Promise.resolve({ version: 2 }),
     } as never);
     vi.mocked(callLLM).mockResolvedValue({ groups: [] });
 
-    await generateOtherOpinions(ids.openThemeId);
+    await generateOtherOpinions(ids.themeId);
 
     expect(savedDocument().version).toBe(3);
   });
@@ -480,10 +336,10 @@ describe("generateOtherOpinions の保存（k が無効なテーマ）", () => {
 
 describe("generateOtherOpinions の失敗", () => {
   test("LLM の出力が想定の形でなければ、保存せずにエラーを投げること", async () => {
-    setUpTheme({ themeId: ids.openThemeId, minContributors: null });
+    setUpTheme();
     vi.mocked(callLLM).mockResolvedValue({ summaries: ["形式が違う出力"] });
 
-    await expect(generateOtherOpinions(ids.openThemeId)).rejects.toThrow();
+    await expect(generateOtherOpinions(ids.themeId)).rejects.toThrow();
     expect(saveSpy).not.toHaveBeenCalled();
   });
 

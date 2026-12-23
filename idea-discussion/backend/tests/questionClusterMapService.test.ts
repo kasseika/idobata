@@ -6,7 +6,6 @@
  *       - クラスタごとに、作った論点の文・見出し（まとまりの表題として使う）・状態を添える。論点にしなかったクラスタと、
  *         作ったが破棄された論点のクラスタを区別する。状態を持たない既存の論点は公開中として扱う
  *       - 意見の点に、課題文の最初の1文を添える。課題が削除されていれば文は null にする
- *       - 最小寄与人数 k が有効なテーマでは、課題の文を読まず、点に文も課題の ID も付けない（issue #146）
  *       - クラスタに、立場の判定の結果（論点の形・争点・立場ごとの意見の件数）を添える。意見の ID は返さない（issue #277）
  *       - 記録が無ければ null、テーマが無ければ themeNotFound を返す
  * 前提: Mongoose のモデルはモックする。課題・論点は架空のものを使う。
@@ -125,7 +124,7 @@ const STORED_MAP = {
 describe("getLatestClusterMap", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.themeFindById.mockReturnValue({ minContributors: null });
+    mocks.themeFindById.mockReturnValue({ _id: ids.themeId });
     // 残っている論点は本数の論点だけ（状態を持たない既存の論点）。運賃の論点は破棄された
     mocks.questionFind.mockReturnValue([
       {
@@ -166,7 +165,6 @@ describe("getLatestClusterMap", () => {
         createdAt: CREATED_AT,
         embeddingModel: "openai/text-embedding-3-small",
         threshold: { kind: "opinions", min: 2 },
-        opinionTextsHidden: false,
         clusters: [
           {
             label: 0,
@@ -268,23 +266,6 @@ describe("getLatestClusterMap", () => {
     expect(
       result.kind === "found" && result.map?.clusters[0].question
     ).toMatchObject({ kind: "exists", status: "draft" });
-  });
-
-  test("最小寄与人数 k が有効なテーマでは、課題の文を読まず、点には座標とクラスタだけを返す", async () => {
-    mocks.themeFindById.mockReturnValue({ minContributors: 5 });
-
-    const result = await getLatestClusterMap(ids.themeId);
-
-    expect(mocks.problemFind).not.toHaveBeenCalled();
-    expect(result.kind === "found" && result.map?.opinionTextsHidden).toBe(
-      true
-    );
-    expect(result.kind === "found" && result.map?.points).toEqual([
-      { x: 1, y: 2, label: 0, text: null },
-      { x: 1.5, y: 2.5, label: 0, text: null },
-      { x: -3, y: 0, label: 1, text: null },
-      { x: 4, y: -2, label: 2, text: null },
-    ]);
   });
 
   test("論点が残っている記録が無ければ、記録なしを返す", async () => {

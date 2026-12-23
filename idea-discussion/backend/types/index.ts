@@ -61,8 +61,6 @@ export interface ITheme extends BaseDocument {
   questionSetLockedAt?: Date | null;
   /** クラスタリング結果 Map<stageId, Object> */
   clusteringResults: Map<string, object>;
-  /** 最小寄与人数 k。null は無効。k 人以上が寄与した重要論点だけを表示する（draft のときだけ変更可） */
-  minContributors: number | null;
   /** パイプラインステージ別設定 Map<stageId, IPipelineStageConfig> */
   pipelineConfig: Map<string, IPipelineStageConfig>;
   /** 埋め込みベクトル生成に使用するモデル。未設定時は DEFAULT_EMBEDDING_MODEL を使用 */
@@ -155,7 +153,6 @@ export interface ISolution extends BaseDocument {
  * - problem / solution: 個々の参加者の課題・解決策（原文）
  * - question: 重要論点の文（複数の参加者の意見から作った問い）
  * - otherOpinion: 「その他の意見」のグループの要約（複数の参加者の意見をまとめたもの）。id はグループの ID
- * 注意: 最小寄与人数 k が有効なテーマでは、原文である problem / solution を起点にできない（issue #146）。
  */
 export const OPINION_ORIGIN_TYPES = [
   "problem",
@@ -411,7 +408,7 @@ export interface IOtherOpinionGroup {
   /** サブドキュメントの ID。保存時に Mongoose が付ける（要約を起点にした対話から参照する。issue #177） */
   _id: Types.ObjectId;
   summary: string;
-  /** 要約の材料にした課題の ID（k が有効なテーマでは参加者・管理者に返さない） */
+  /** 要約の材料にした課題の ID（画面では使わないため参加者・管理者に返さない） */
   problemIds: Types.ObjectId[];
 }
 
@@ -464,8 +461,8 @@ export interface IQuestionClusterMap extends BaseDocument {
   themeId: Types.ObjectId;
   embeddingModel: string;
   seed: number;
-  /** 論点にする下限（書き手の人数か意見の件数） */
-  threshold: { kind: "writers" | "opinions"; min: number };
+  /** 論点にする下限（意見の件数） */
+  threshold: { kind: "opinions"; min: number };
   /** 立場の判定に使ったモデル（ステージ cluster_stance）。立場の判定を加える前（issue #277）の記録には無い */
   stanceModel?: string | null;
   points: IQuestionClusterMapPoint[];

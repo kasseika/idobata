@@ -15,9 +15,7 @@ import QuestionVisualReport from "../models/QuestionVisualReport.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import { callLLM } from "./llmService.js";
-import { resolveNoQuoteSection } from "./noQuoteInstruction.js";
 import { resolveStageConfig } from "./pipelineConfigService.js";
-import { generateWithoutVerbatimQuotes } from "./verbatimQuoteCheck.js";
 
 /**
  * 指定した質問IDの最新のビジュアルレポートを取得する
@@ -103,9 +101,6 @@ ${problemStatements.map((statement, index) => `${index + 1}. ${statement}`).join
 ${solutionStatements.map((statement, index) => `${index + 1}. ${statement}`).join("\n")}
 `;
 
-    // k が有効なテーマでは、引用しない指示を入れる（issue #146）。無効なテーマでは従来のプロンプトのまま
-    const noQuoteSection = await resolveNoQuoteSection(question.themeId);
-
     const visualPrompt = `
 # グラフィックレコーディング風インフォグラフィック変換プロンプト
 
@@ -170,7 +165,7 @@ ${solutionStatements.map((statement, index) => `${index + 1}. ${statement}`).joi
 - 単に原文のキーワードだけ書いても意味が分からないため、誰にでも伝わるような分かりやすい表現に書き換えて説明する
 - 作成日や出典など不正確な情報は含めない
 
-${noQuoteSection}## 変換する文章/記事
+## 変換する文章/記事
 ${markdownContent}
 ---
 レスポンスは完全なHTML+CSSコードのみを返してください。`;
@@ -188,26 +183,15 @@ ${markdownContent}
     console.log(
       "[VisualReportGenerator] Calling LLM to generate visual report..."
     );
-    // 最小寄与人数 k が有効なテーマでは、原文がほぼそのまま含まれていれば書き直させ、
-    // 含まれたままなら保存しない（issue #146）
-    const overallAnalysis = await generateWithoutVerbatimQuotes({
-      themeId: question.themeId,
-      statements: [...problemStatements, ...solutionStatements].filter(
-        (statement): statement is string => typeof statement === "string"
-      ),
-      messages: [{ role: "user", content: visualPrompt }],
-      generate: async (attemptMessages) => {
-        const completion = (await callLLM(
-          attemptMessages,
-          false,
-          visualModel
-        )) as string;
-        if (!completion) {
-          throw new Error("Failed to generate visual report");
-        }
-        return completion.replace(/^```html|```$/g, "").trim();
-      },
-    });
+    const completion = (await callLLM(
+      [{ role: "user", content: visualPrompt }],
+      false,
+      visualModel
+    )) as string;
+    if (!completion) {
+      throw new Error("Failed to generate visual report");
+    }
+    const overallAnalysis = completion.replace(/^```html|```$/g, "").trim();
 
     // Find the latest existing report for this questionId to determine the next version
     const latestReport = await QuestionVisualReport.findOne({

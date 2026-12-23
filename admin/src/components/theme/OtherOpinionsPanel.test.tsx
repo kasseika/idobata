@@ -82,7 +82,7 @@ describe("OtherOpinionsPanel", () => {
     });
 
     test("生成した結果、要約が0件のとき、まとめられる意見が無かったことを表示すること", async () => {
-      // k が有効なテーマで、k 人以上の書き手が集まるまとまりが無かった場合など
+      // 材料の意見が無かった場合など
       vi.mocked(apiClient.getOtherOpinions).mockResolvedValue(
         ok({ createdAt: "2026-11-10T09:00:00.000Z", groups: [] })
       );

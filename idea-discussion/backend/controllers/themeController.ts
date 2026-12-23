@@ -4,13 +4,11 @@
  * 目的: テーマの CRUD 操作および緊急パイプライン設定修正・デフォルトプロンプト取得APIを提供する。
  * 注意: ステータス遷移は draft → active → closed ⇄ archived。archived は closed に戻せる。
  *       draft/active のテーマはプロンプト変更をロックし、緊急修正APIを使用する。
- *       最小寄与人数（minContributors）は draft のときだけ設定・変更でき、緊急修正APIでも変更できない。
  */
 
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { DEFAULT_CHAT_SYSTEM_PROMPT } from "../constants/defaultPrompts.js";
-import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { PIPELINE_STAGES } from "../constants/pipelineStages.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import {
@@ -33,10 +31,6 @@ import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
 import ThemeDocument from "../models/ThemeDocument.js";
-import {
-  omitProblemReferences,
-  selectVisibleQuestions,
-} from "../services/minContributorsService.js";
 import { loadOwnThreadIds, toPublicOpinion } from "../services/ownOpinions.js";
 import { deleteThemeWithRelatedData } from "../services/themeDeletionService.js";
 import type { ThemeDocumentSourceGuideStatus } from "../types/index.js";
@@ -56,8 +50,7 @@ const isDuplicateKeyError = (error: unknown): boolean =>
  * テーマの最新の「その他の意見」を、画面に返す形で取得する（issue #147）
  *
  * 目的: テーマ詳細で、重要論点に拾われなかった意見の要約を参加者・管理者に届ける。
- * 注意: 材料にした課題の ID（problemIds）は返さない。k が有効なテーマでは、
- *       ID から個々の課題文をたどれてしまうため。k が無効なテーマでも画面で使わないため、同じく返さない。
+ * 注意: 材料にした課題の ID（problemIds）は、画面で使わないため返さない。
  * @returns 最新の版の作成日時と要約の一覧。まだ生成されていなければ null
  */
 const findLatestOtherOpinions = async (themeId: string) => {
@@ -233,7 +226,6 @@ export const createTheme = async (req: Request, res: Response) => {
     customPrompt,
     tags,
     pipelineConfig,
-    minContributors = null,
     embeddingModel,
     questionGenerationMethod,
   } = parsedInput.value;
@@ -250,7 +242,6 @@ export const createTheme = async (req: Request, res: Response) => {
       customPrompt,
       tags: tags || [],
       pipelineConfig: pipelineConfig || {},
-      minContributors,
       embeddingModel,
       questionGenerationMethod,
     });
@@ -292,7 +283,6 @@ export const updateTheme = async (req: Request, res: Response) => {
     customPrompt,
     tags,
     pipelineConfig,
-    minContributors,
     showWithdrawnQuestions,
     embeddingModel,
     questionGenerationMethod,
@@ -304,7 +294,7 @@ export const updateTheme = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "Theme not found" });
     }
 
-    // 設定ロック制御: active/closed/archived（draft 以外）のテーマはプロンプト・最小寄与人数を変更不可
+    // 設定ロック制御: active/closed/archived（draft 以外）のテーマはプロンプトを変更不可
     // ロック中は pipelineConfig/customPrompt を更新対象から除外する（エラーは返さない）
     // 理由: 管理画面は formData 全体を送信するため、フィールドの存在だけでは拒否できない。
     //       UI 上ですでに編集不可を表示しており、意図的な変更には緊急修正API を使用する。
@@ -349,20 +339,13 @@ export const updateTheme = async (req: Request, res: Response) => {
       updateFields.questionGenerationMethod = questionGenerationMethod;
     }
 
-    // ロック中（draft 以外）は pipelineConfig/customPrompt/minContributors を更新対象から除外する
+    // ロック中（draft 以外）は pipelineConfig/customPrompt を更新対象から除外する
     if (!isDraftOnlySettingLocked) {
       if (customPrompt !== undefined) {
         updateFields.customPrompt = customPrompt;
       }
       if (pipelineConfig !== undefined) {
         updateFields.pipelineConfig = pipelineConfig;
-      }
-      // 最小寄与人数 k も draft のときだけ変更できる。
-      // 理由: 実施中に k を下げる・無効にできると、管理者がそれまでの投稿を
-      //       少人数の論点として表示させられるため（issue #146）。
-      //       ロック中は pipelineConfig と同じく、エラーにせず更新対象から外す。
-      if (minContributors !== undefined) {
-        updateFields.minContributors = minContributors;
       }
     }
 
@@ -438,27 +421,16 @@ export const getThemeDetail = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "Theme not found" });
     }
 
-    // 最小寄与人数 k が有効なテーマでは、個々の課題・解決策を返さず、
-    // k 人以上が寄与した重要論点だけを返す（issue #146）
-    const hidesOpinions = hidesIndividualOpinions(theme);
-
     // キークエスチョンを取得（関連数でJSソートするためDBソートは行わない）
     // 下書き・取り下げた論点（issue #272）は重要論点に含めない（管理者が参加者の画面を見る場合も同じ）
     const themeQuestions = await SharpQuestion.find({ themeId });
-    const allKeyQuestions = themeQuestions.filter(isActiveQuestion);
-    const { visibleQuestions: keyQuestions, hiddenCount } = hidesOpinions
-      ? await selectVisibleQuestions(allKeyQuestions)
-      : { visibleQuestions: allKeyQuestions, hiddenCount: 0 };
+    const keyQuestions = themeQuestions.filter(isActiveQuestion);
 
-    // 取り下げた論点は、テーマが見せる設定なら、論点の文・理由・日時だけを別に返す（issue #272）。
-    // k が有効なテーマでは、k 人未満の論点の文を見せないため、重要論点と同じく絞り込む
+    // 取り下げた論点は、テーマが見せる設定なら、論点の文・理由・日時だけを別に返す（issue #272）
     const shownWithdrawnQuestions = themeQuestions.filter((question) =>
       isShownWithdrawnQuestion(question, theme)
     );
-    const { visibleQuestions: visibleWithdrawnQuestions } = hidesOpinions
-      ? await selectVisibleQuestions(shownWithdrawnQuestions)
-      : { visibleQuestions: shownWithdrawnQuestions };
-    const withdrawnQuestions = visibleWithdrawnQuestions.flatMap((question) =>
+    const withdrawnQuestions = shownWithdrawnQuestions.flatMap((question) =>
       question.withdrawal
         ? [
             {
@@ -473,23 +445,17 @@ export const getThemeDetail = async (req: Request, res: Response) => {
 
     // リクエストした参加者自身の意見に isMine を付けるため、参加者のスレッドを集める（issue #177）
     // .lean() のプレーンオブジェクトはモデルの toJSON を通らないため、toPublicOpinion で抽出元のスレッドIDを取り除く
-    const ownThreadIds = hidesOpinions
-      ? new Set<string>()
-      : await loadOwnThreadIds(req.query.userId, themeId);
+    const ownThreadIds = await loadOwnThreadIds(req.query.userId, themeId);
 
     // 課題（問題点）を取得：新しい順で返す
-    const issues = hidesOpinions
-      ? []
-      : (await Problem.find({ themeId }).sort({ createdAt: -1 }).lean()).map(
-          (problem) => toPublicOpinion(problem, ownThreadIds)
-        );
+    const issues = (
+      await Problem.find({ themeId }).sort({ createdAt: -1 }).lean()
+    ).map((problem) => toPublicOpinion(problem, ownThreadIds));
 
     // 解決策を取得：新しい順で返す
-    const solutions = hidesOpinions
-      ? []
-      : (await Solution.find({ themeId }).sort({ createdAt: -1 }).lean()).map(
-          (solution) => toPublicOpinion(solution, ownThreadIds)
-        );
+    const solutions = (
+      await Solution.find({ themeId }).sort({ createdAt: -1 }).lean()
+    ).map((solution) => toPublicOpinion(solution, ownThreadIds));
 
     // 各キークエスチョンに関連する課題と解決策の数を計算
     const keyQuestionsWithCounts = await Promise.all(
@@ -516,9 +482,7 @@ export const getThemeDetail = async (req: Request, res: Response) => {
         });
 
         return {
-          ...(hidesOpinions
-            ? omitProblemReferences(question.toObject())
-            : question.toObject()),
+          ...question.toObject(),
           issueCount,
           solutionCount,
           voteCount,
@@ -535,7 +499,6 @@ export const getThemeDetail = async (req: Request, res: Response) => {
     const otherOpinions = await findLatestOtherOpinions(themeId);
 
     // 最適化されたレスポンスを返す
-    // hiddenQuestionCount は k が有効なテーマにだけ含める（k が無効なテーマの応答は従来どおり）
     res.status(200).json({
       theme,
       keyQuestions: sortedKeyQuestions,
@@ -543,7 +506,6 @@ export const getThemeDetail = async (req: Request, res: Response) => {
       issues,
       solutions,
       otherOpinions,
-      ...(hidesOpinions ? { hiddenQuestionCount: hiddenCount } : {}),
     });
   } catch (error) {
     console.error("Error fetching theme detail:", error);

@@ -1,8 +1,8 @@
 /**
  * ThemeChatThreads ページのテスト
  *
- * 目的: 最小寄与人数 k が有効なテーマで、スレッド一覧の取得が拒否された（403）場合に、
- *       拒否された理由（バックエンドのメッセージ）を表示することを検証する（issue #146）。
+ * 目的: スレッド一覧の取得が拒否された（403）場合に、
+ *       拒否された理由（バックエンドのメッセージ）を表示することを検証する。
  *       それ以外の失敗では、従来どおりの文言を表示することも確かめる。
  * 前提: apiClient はモックする。
  */
@@ -39,9 +39,8 @@ beforeEach(() => {
 });
 
 describe("ThemeChatThreads のエラー表示", () => {
-  test("k が有効なテーマで拒否された場合は、拒否された理由を表示すること", async () => {
-    const reason =
-      "このテーマは最小寄与人数が有効なため、個々の意見やチャットの内容を参照する機能は使えません。";
+  test("拒否された場合は、拒否された理由を表示すること", async () => {
+    const reason = "管理者の権限がないため、この操作はできません。";
     vi.mocked(apiClient.getChatThreadsByTheme).mockResolvedValue(
       err(new ApiError(ApiErrorType.FORBIDDEN, reason, 403))
     );

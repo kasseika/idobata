@@ -1,15 +1,13 @@
 /**
  * チャットの参考意見（AI に渡す他の参加者の意見）のテスト
  *
- * 目的: issue #146 の Phase 1 のうち、チャットの参考意見が次の仕様を満たすことを検証する。
- *       - 最小寄与人数 k が有効なテーマでは、他の参加者の課題文・解決策文を AI に渡さない。
- *         AI の応答から、他の参加者の意見が漏れるのを防ぐため
- *       - k が有効なテーマでは、k 人以上が寄与した重要論点の文だけを渡し、k 未満の論点の文は渡さない
- *       - k が無効なテーマでは、従来どおり関連する課題文・解決策文を渡す
+ * 目的: チャットの参考意見が次の仕様を満たすことを検証する。
+ *       - テーマ全体の文脈のチャットでは、公開中の論点の文と、関連する課題文・解決策文を渡す
+ *       - 重要論点の文脈のチャットでは、その論点の文と、関連する課題文・解決策文を渡す
+ *       - 別のテーマの論点・下書きの論点（issue #272）の文は渡さない
  *       あわせて、重要論点の文脈のチャットでは「その論点について意見を聞く」指示を AI に渡すことを検証する。
  *       テーマごとのプロンプトが論点の扱いに触れていなくても、AI が論点に沿って話すようにするため
  * 前提: 観測するのは、モックした LLM（callLLM）が受け取るメッセージの内容である。
- *       寄与人数の判定（selectVisibleQuestions）は「hiddenQuestionId だけが k を満たさない」としてモックする。
  */
 import type { Request, Response } from "express";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -17,8 +15,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const ids = vi.hoisted(() => ({
   themeId: "650000000000000000000001",
   threadId: "650000000000000000000099",
-  visibleQuestionId: "650000000000000000000101",
-  hiddenQuestionId: "650000000000000000000102",
+  firstQuestionId: "650000000000000000000101",
+  secondQuestionId: "650000000000000000000102",
   userId: "uuid-営業部の佐藤さんの端末",
 }));
 
@@ -52,27 +50,6 @@ vi.mock("../services/pipelineConfigService.js", () => ({
 vi.mock("../workers/extractionWorker.js", () => ({
   processExtraction: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("../services/minContributorsService.js", async (importOriginal) => {
-  const original =
-    await importOriginal<
-      typeof import("../services/minContributorsService.js")
-    >();
-  return {
-    ...original,
-    selectVisibleQuestions: vi.fn(
-      async (questions: { _id: unknown; themeId: unknown }[]) => {
-        const visibleQuestions = questions.filter(
-          (q) => String(q._id) !== ids.hiddenQuestionId
-        );
-        return {
-          visibleQuestions,
-          hiddenCount: questions.length - visibleQuestions.length,
-        };
-      }
-    ),
-  };
-});
-
 import { QUESTION_CHAT_INSTRUCTION } from "../constants/defaultPrompts.js";
 import { handleNewMessageByTheme } from "../controllers/chatController.js";
 import ChatThread from "../models/ChatThread.js";
@@ -81,27 +58,27 @@ import SharpQuestion from "../models/SharpQuestion.js";
 import Theme from "../models/Theme.js";
 import { callLLM } from "../services/llmService.js";
 
-/** 他の参加者（鈴木さん）が書いた課題・解決策。k が有効なテーマでは AI に渡してはならない */
+/** 他の参加者（鈴木さん）が書いた課題・解決策 */
 const OTHER_PROBLEM = "経理部の月末処理で毎月残業が続いています。";
 const OTHER_SOLUTION =
   "月末処理の手順をマニュアル化すると負担が減ると思います。";
 
-const visibleQuestion = {
-  _id: ids.visibleQuestionId,
+const firstQuestion = {
+  _id: ids.firstQuestionId,
   themeId: ids.themeId,
   questionText: "評価への納得感を高めるにはどうすればよいだろうか？",
 };
-const hiddenQuestion = {
-  _id: ids.hiddenQuestionId,
+const secondQuestion = {
+  _id: ids.secondQuestionId,
   themeId: ids.themeId,
   questionText: "経理部の月末処理の負担をどう減らすか？",
 };
 
-/** テーマのモック（k の有無を切り替える） */
-const mockTheme = (minContributors: number | null) => {
+/** テーマのモック */
+const mockTheme = () => {
   (Theme.findById as ReturnType<typeof vi.fn>).mockReturnValue({
     select: () => ({
-      lean: vi.fn().mockResolvedValue({ _id: ids.themeId, minContributors }),
+      lean: vi.fn().mockResolvedValue({ _id: ids.themeId }),
     }),
   });
 };
@@ -144,7 +121,7 @@ beforeEach(() => {
     createOwnThread()
   );
   (SharpQuestion.find as ReturnType<typeof vi.fn>).mockReturnValue({
-    lean: vi.fn().mockResolvedValue([visibleQuestion, hiddenQuestion]),
+    lean: vi.fn().mockResolvedValue([firstQuestion, secondQuestion]),
   });
   // どの論点にも、他の参加者の課題・解決策が高い関連度でリンクされている
   (QuestionLink.aggregate as ReturnType<typeof vi.fn>).mockImplementation(
@@ -171,157 +148,90 @@ beforeEach(() => {
 });
 
 describe("テーマ全体の文脈のチャット", () => {
-  test("k が有効なテーマでは、他の参加者の課題文・解決策文を AI に渡さないこと", async () => {
-    mockTheme(5);
+  test("公開中のすべての論点の文と、関連する課題文・解決策文を渡すこと", async () => {
+    mockTheme();
 
     const prompt = await sendMessage({});
 
-    expect(prompt).not.toContain(OTHER_PROBLEM);
-    expect(prompt).not.toContain(OTHER_SOLUTION);
-  });
-
-  test("k が有効なテーマでは、k 以上の論点の文だけを渡し、k 未満の論点の文は渡さないこと", async () => {
-    mockTheme(5);
-
-    const prompt = await sendMessage({});
-
-    expect(prompt).toContain(visibleQuestion.questionText);
-    expect(prompt).not.toContain(hiddenQuestion.questionText);
-  });
-
-  test("k が無効なテーマでは、従来どおり関連する課題文・解決策文とすべての論点を渡すこと", async () => {
-    mockTheme(null);
-
-    const prompt = await sendMessage({});
-
+    expect(prompt).toContain(firstQuestion.questionText);
+    expect(prompt).toContain(secondQuestion.questionText);
     expect(prompt).toContain(OTHER_PROBLEM);
     expect(prompt).toContain(OTHER_SOLUTION);
-    expect(prompt).toContain(hiddenQuestion.questionText);
-  });
-});
-
-describe("参考情報の説明文", () => {
-  test("k が有効なテーマでは、関連する意見を渡したかのような説明文を入れないこと", async () => {
-    // 前提: 意見を渡していないのに「関連する意見を踏まえて」と伝えると、AI が意見を作り出すおそれがある
-    mockTheme(5);
-
-    const prompt = await sendMessage({});
-
-    expect(prompt).not.toContain("関連する意見の一部");
-    expect(prompt).not.toContain("関連意見も踏まえ");
-  });
-
-  test("テーマが見つからない場合は、k が有効なテーマと同じく他の参加者の意見を渡さないこと", async () => {
-    (Theme.findById as ReturnType<typeof vi.fn>).mockReturnValue({
-      select: () => ({ lean: vi.fn().mockResolvedValue(null) }),
-    });
-
-    const prompt = await sendMessage({});
-
-    expect(prompt).not.toContain(OTHER_PROBLEM);
+    expect(prompt).toContain("関連意見も踏まえ");
   });
 });
 
 describe("重要論点の文脈のチャット", () => {
-  const mockQuestion = (question: typeof visibleQuestion) => {
+  const mockQuestion = (question: typeof firstQuestion) => {
     (SharpQuestion.findById as ReturnType<typeof vi.fn>).mockReturnValue({
       lean: vi.fn().mockResolvedValue(question),
     });
   };
 
-  test("k が有効なテーマで、k 以上の論点では、論点の文だけを渡し、他の参加者の課題文・解決策文は渡さないこと", async () => {
-    mockTheme(5);
-    mockQuestion(visibleQuestion);
+  test("論点の文と、論点に関連する課題文・解決策文を渡すこと", async () => {
+    mockTheme();
+    mockQuestion(secondQuestion);
 
     const prompt = await sendMessage({
       context: "question",
-      questionId: ids.visibleQuestionId,
+      questionId: ids.secondQuestionId,
     });
 
-    expect(prompt).toContain(visibleQuestion.questionText);
-    expect(prompt).not.toContain(OTHER_PROBLEM);
-    expect(prompt).not.toContain(OTHER_SOLUTION);
-  });
-
-  test("k が有効なテーマで、k 未満の論点では、論点の文も渡さないこと", async () => {
-    mockTheme(5);
-    mockQuestion(hiddenQuestion);
-
-    const prompt = await sendMessage({
-      context: "question",
-      questionId: ids.hiddenQuestionId,
-    });
-
-    expect(prompt).not.toContain(hiddenQuestion.questionText);
-    expect(prompt).not.toContain(OTHER_PROBLEM);
+    expect(prompt).toContain(secondQuestion.questionText);
+    expect(prompt).toContain(OTHER_PROBLEM);
+    expect(prompt).toContain(OTHER_SOLUTION);
   });
 
   test("別のテーマの論点を指定された場合は、論点の文を渡さないこと", async () => {
-    // 前提: k が無効なテーマの URL で、k が有効な別のテーマの論点 ID を指定される
-    mockTheme(null);
+    mockTheme();
     mockQuestion({
-      ...hiddenQuestion,
+      ...secondQuestion,
       themeId: "650000000000000000000009",
     });
 
     const prompt = await sendMessage({
       context: "question",
-      questionId: ids.hiddenQuestionId,
+      questionId: ids.secondQuestionId,
     });
 
-    expect(prompt).not.toContain(hiddenQuestion.questionText);
-  });
-
-  test("k が無効なテーマでは、従来どおり論点に関連する課題文・解決策文を渡すこと", async () => {
-    mockTheme(null);
-    mockQuestion(hiddenQuestion);
-
-    const prompt = await sendMessage({
-      context: "question",
-      questionId: ids.hiddenQuestionId,
-    });
-
-    expect(prompt).toContain(hiddenQuestion.questionText);
-    expect(prompt).toContain(OTHER_PROBLEM);
-    expect(prompt).toContain(OTHER_SOLUTION);
+    expect(prompt).not.toContain(secondQuestion.questionText);
   });
 });
 
 describe("重要論点の文脈のチャットで AI に渡す指示", () => {
-  const mockQuestion = (question: typeof visibleQuestion) => {
+  const mockQuestion = (question: typeof firstQuestion) => {
     (SharpQuestion.findById as ReturnType<typeof vi.fn>).mockReturnValue({
       lean: vi.fn().mockResolvedValue(question),
     });
   };
 
   test("論点の文を渡せる場合は、その論点について意見を聞く指示も渡すこと", async () => {
-    // 前提: k が有効なテーマで、k 以上の論点のページから送信する
-    mockTheme(5);
-    mockQuestion(visibleQuestion);
+    mockTheme();
+    mockQuestion(firstQuestion);
 
     const prompt = await sendMessage({
       context: "question",
-      questionId: ids.visibleQuestionId,
+      questionId: ids.firstQuestionId,
     });
 
     expect(prompt).toContain(QUESTION_CHAT_INSTRUCTION);
   });
 
   test("テーマ全体の文脈のチャットでは、論点について意見を聞く指示を渡さないこと", async () => {
-    mockTheme(null);
+    mockTheme();
 
     const prompt = await sendMessage({});
 
     expect(prompt).not.toContain(QUESTION_CHAT_INSTRUCTION);
   });
 
-  test("論点の文を渡せない場合（k 未満の論点）は、論点について意見を聞く指示も渡さないこと", async () => {
-    mockTheme(5);
-    mockQuestion(hiddenQuestion);
+  test("論点の文を渡せない場合（別のテーマの論点）は、論点について意見を聞く指示も渡さないこと", async () => {
+    mockTheme();
+    mockQuestion({ ...firstQuestion, themeId: "650000000000000000000009" });
 
     const prompt = await sendMessage({
       context: "question",
-      questionId: ids.hiddenQuestionId,
+      questionId: ids.firstQuestionId,
     });
 
     expect(prompt).not.toContain(QUESTION_CHAT_INSTRUCTION);
@@ -331,34 +241,34 @@ describe("重要論点の文脈のチャットで AI に渡す指示", () => {
 describe("下書きの重要論点（issue #272）", () => {
   /** 管理者が公開していない論点。参加者との対話で AI に渡してはならない */
   const draftQuestion = {
-    _id: ids.hiddenQuestionId,
+    _id: ids.secondQuestionId,
     themeId: ids.themeId,
     questionText: "評価面談を廃止するべきだろうか？",
     status: "draft",
   };
 
   test("テーマ全体の文脈のチャットでは、公開中の論点の文だけを渡し、下書きの論点の文は渡さないこと", async () => {
-    // 前提: k が無効なテーマに、公開中の論点と下書きの論点がある
-    mockTheme(null);
+    // 前提: テーマに、公開中の論点と下書きの論点がある
+    mockTheme();
     (SharpQuestion.find as ReturnType<typeof vi.fn>).mockReturnValue({
-      lean: vi.fn().mockResolvedValue([visibleQuestion, draftQuestion]),
+      lean: vi.fn().mockResolvedValue([firstQuestion, draftQuestion]),
     });
 
     const prompt = await sendMessage({});
 
-    expect(prompt).toContain(visibleQuestion.questionText);
+    expect(prompt).toContain(firstQuestion.questionText);
     expect(prompt).not.toContain(draftQuestion.questionText);
   });
 
   test("下書きの論点を指定された論点の文脈のチャットでは、論点の文を渡さないこと", async () => {
-    mockTheme(null);
+    mockTheme();
     (SharpQuestion.findById as ReturnType<typeof vi.fn>).mockReturnValue({
       lean: vi.fn().mockResolvedValue(draftQuestion),
     });
 
     const prompt = await sendMessage({
       context: "question",
-      questionId: ids.hiddenQuestionId,
+      questionId: ids.secondQuestionId,
     });
 
     expect(prompt).not.toContain(draftQuestion.questionText);
