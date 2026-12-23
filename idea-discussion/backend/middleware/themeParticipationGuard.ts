@@ -13,6 +13,10 @@
  */
 import type { NextFunction, Request, Response } from "express";
 import mongoose from "mongoose";
+import {
+  type LikeTargetType,
+  parseLikeTargetType,
+} from "../constants/likeTargetTypes.js";
 import { isActiveQuestion } from "../constants/questionStatuses.js";
 import {
   isAcceptingParticipation,
@@ -79,12 +83,7 @@ const likeTargetThemeFinders = {
   },
   problem: (id: string) => Problem.findById(id).select("themeId").lean(),
   solution: (id: string) => Solution.findById(id).select("themeId").lean(),
-} as const;
-
-const isLikeTargetType = (
-  value: string
-): value is keyof typeof likeTargetThemeFinders =>
-  Object.hasOwn(likeTargetThemeFinders, value);
+} as const satisfies Record<LikeTargetType, unknown>;
 
 /**
  * いいねの対象（論点・課題・解決策）が属するテーマが参加を受け付けていなければ、拒否する
@@ -96,8 +95,9 @@ export const requireLikeTargetAcceptingParticipation = async (
   res: Response,
   next: NextFunction
 ): Promise<void> => {
-  const { targetType, targetId } = req.params;
-  if (!isLikeTargetType(targetType)) {
+  const { targetId } = req.params;
+  const targetType = parseLikeTargetType(req.params.targetType);
+  if (!targetType) {
     res.status(400).json({ message: "Invalid target type" });
     return;
   }

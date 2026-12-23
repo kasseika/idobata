@@ -19,7 +19,10 @@ import {
   isShownWithdrawnQuestion,
   toParticipantWithdrawal,
 } from "../constants/questionStatuses.js";
-import { isHiddenFromParticipants } from "../constants/themeStatuses.js";
+import {
+  type ThemeStatus,
+  isHiddenFromParticipants,
+} from "../constants/themeStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
 import OtherOpinions from "../models/OtherOpinions.js";
@@ -134,7 +137,7 @@ export const getAllThemes = async (req: Request, res: Response) => {
     const filter =
       isAdmin && req.query.includeInactive === "true"
         ? {}
-        : { status: { $in: ["active", "closed"] } };
+        : { status: { $in: ["active", "closed"] satisfies ThemeStatus[] } };
     const themes = await Theme.find(filter).sort({ createdAt: -1 });
 
     // 全テーマIDを抽出し、集計クエリで件数を一括取得（2N+1 → 3クエリに最適化）

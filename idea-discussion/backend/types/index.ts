@@ -9,6 +9,7 @@
 import { Document, Types } from "mongoose";
 import type { Model } from "mongoose";
 import type { AdminUserRole } from "../constants/adminUserRoles.js";
+import type { LikeTargetType } from "../constants/likeTargetTypes.js";
 import type { QuestionGenerationMethod } from "../constants/questionGenerationMethods.js";
 import type {
   THEME_DOCUMENT_CHANGE_ACTIONS,
@@ -308,7 +309,7 @@ export interface IImportedItem extends BaseDocument {
 export interface ILike extends BaseDocument {
   userId: string;
   targetId: Types.ObjectId;
-  targetType: "question" | "problem" | "solution";
+  targetType: LikeTargetType;
 }
 
 // =====================

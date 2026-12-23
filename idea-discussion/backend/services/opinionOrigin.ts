@@ -108,7 +108,7 @@ interface FindOriginStatementOptions {
  *       「その他の意見」は、k が有効なテーマでは k を満たすまとまりだけが保存されるため、過去の版の要約も返してよい。
  */
 export const findOriginStatement = async (
-  origin: { type: OpinionOriginType; id: unknown },
+  origin: { type: OpinionOriginType; id: string | mongoose.Types.ObjectId },
   themeId: string,
   { hidesOpinions, acceptedOrigin }: FindOriginStatementOptions
 ): Promise<string | null> => {

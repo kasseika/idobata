@@ -6,6 +6,7 @@
  */
 
 import mongoose from "mongoose";
+import { LIKE_TARGET_TYPES } from "../constants/likeTargetTypes.js";
 import type { ILike } from "../types/index.js";
 
 const likeSchema = new mongoose.Schema<ILike>(
@@ -21,7 +22,7 @@ const likeSchema = new mongoose.Schema<ILike>(
     targetType: {
       type: String,
       required: true,
-      enum: ["question", "problem", "solution"], // Support for problems and solutions
+      enum: LIKE_TARGET_TYPES,
     },
   },
   { timestamps: true }

@@ -58,17 +58,16 @@ const questionLinkSchema = new mongoose.Schema<IQuestionLink>(
 ); // createdAt, updatedAt を自動追加
 
 // linkedItemId の参照先を動的に設定するための pre-save フック
-questionLinkSchema.pre("save", function (next) {
+// 注意: Mongoose 9 では pre フックに next が渡らない。投げた例外は、保存の失敗として返る
+questionLinkSchema.pre("save", function () {
   if (this.linkedItemType === "problem") {
     this.linkedItemTypeModel = "Problem";
   } else if (this.linkedItemType === "solution") {
     this.linkedItemTypeModel = "Solution";
   } else {
     // エラーハンドリング: 予期しない linkedItemType
-    next(new Error("Invalid linkedItemType specified"));
-    return;
+    throw new Error("Invalid linkedItemType specified");
   }
-  next();
 });
 
 const QuestionLink = mongoose.model<IQuestionLink>(

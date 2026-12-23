@@ -7,15 +7,20 @@
 
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
+import { parseLikeTargetType } from "../constants/likeTargetTypes.js";
 import Like from "../models/Like.js";
 
 // TODO: 認証基盤が入ったら認証対応
 export const toggleLike = async (req: Request, res: Response) => {
   const { userId } = req.body;
-  const { targetId, targetType } = req.params;
+  const { targetId } = req.params;
+  const targetType = parseLikeTargetType(req.params.targetType);
 
   if (!userId) {
     return res.status(400).json({ message: "userId is required" });
+  }
+  if (!targetType) {
+    return res.status(400).json({ message: "Invalid target type" });
   }
 
   if (!mongoose.Types.ObjectId.isValid(targetId)) {
@@ -69,7 +74,16 @@ export const toggleLike = async (req: Request, res: Response) => {
 // TODO: 認証基盤が入ったら認証対応
 export const getLikeStatus = async (req: Request, res: Response) => {
   const { userId } = req.query;
-  const { targetId, targetType } = req.params;
+  const { targetId } = req.params;
+  const targetType = parseLikeTargetType(req.params.targetType);
+
+  if (!targetType) {
+    return res.status(400).json({ message: "Invalid target type" });
+  }
+  // userId は省略できる。指定するなら 1 つの文字列だけを受け付ける（?userId=a&userId=b などは拒否する）
+  if (userId !== undefined && typeof userId !== "string") {
+    return res.status(400).json({ message: "userId must be a string" });
+  }
 
   if (!mongoose.Types.ObjectId.isValid(targetId)) {
     return res.status(400).json({ message: "Invalid target ID format" });

@@ -33,9 +33,9 @@ const UserSchema = new mongoose.Schema<IUser>({
   },
 });
 
-UserSchema.pre("save", function (next) {
+// 注意: Mongoose 9 では pre フックに next が渡らない
+UserSchema.pre("save", function () {
   this.updatedAt = new Date();
-  next();
 });
 
 export default mongoose.model<IUser>("User", UserSchema);

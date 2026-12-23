@@ -12,6 +12,7 @@
  *       （userId を付けない呼び出し元にも、従来どおり意見を返すため）。
  */
 
+import type { Types } from "mongoose";
 import ChatThread from "../models/ChatThread.js";
 import { omitSourceOriginId } from "../models/sourceOriginPrivacy.js";
 
@@ -24,7 +25,7 @@ import { omitSourceOriginId } from "../models/sourceOriginPrivacy.js";
  */
 export async function loadOwnThreadIds(
   rawUserId: unknown,
-  themeId: unknown
+  themeId: string | Types.ObjectId
 ): Promise<ReadonlySet<string>> {
   if (typeof rawUserId !== "string" || rawUserId === "") {
     return new Set();
