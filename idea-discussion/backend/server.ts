@@ -2,7 +2,8 @@
  * サーバーエントリーポイント
  *
  * 目的: Express アプリと Socket.IO サーバーを初期化し、全ルートを登録する。
- * 注意: MongoDB 接続後に既存テーマの status フィールドを一度だけマイグレーションする。
+ * 注意: MongoDB 接続後に既存テーマの status フィールドを一度だけマイグレーションし、
+ *       廃止した slug の一意インデックス（slug_1）が残っていれば消す。
  *       WebSocket のみに限定し polling フォールバックを無効化している（スケール性能上の理由）。
  */
 
@@ -27,6 +28,10 @@ import {
   authorizeThreadSubscription,
   initSocketService,
 } from "./services/socketService.js";
+import {
+  LEGACY_THEME_SLUG_INDEX_NAME,
+  dropLegacyThemeSlugIndex,
+} from "./utils/dropLegacyThemeSlugIndex.js";
 import { parseTrustProxy } from "./utils/parseTrustProxy.js";
 
 // Get __dirname equivalent in ES modules
@@ -75,6 +80,13 @@ try {
   if (totalMigrated > 0) {
     console.log(
       `[Migration] テーマ status マイグレーション完了: active=${activeCount.modifiedCount}, closed=${closedCount.modifiedCount}, draft=${draftCount.modifiedCount}, fallback(draft)=${fallbackCount.modifiedCount}`
+    );
+  }
+
+  // 廃止した slug の一意インデックスが残っていると 2 件目以降のテーマを作れないため、消す
+  if (await dropLegacyThemeSlugIndex(Theme.collection)) {
+    console.log(
+      `[Migration] テーマの廃止したインデックス ${LEGACY_THEME_SLUG_INDEX_NAME} を削除しました`
     );
   }
 } catch (err) {
