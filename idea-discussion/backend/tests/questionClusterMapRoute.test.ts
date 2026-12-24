@@ -52,7 +52,6 @@ const CLUSTER_MAP = {
   createdAt: "2026-12-01T10:00:00.000Z",
   embeddingModel: "openai/text-embedding-3-small",
   threshold: { kind: "opinions", min: 3 },
-  opinionTextsHidden: false,
   clusters: [
     {
       label: 0,

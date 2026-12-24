@@ -115,7 +115,7 @@ const parseLinkingJudgement = (response: unknown): LinkingJudgement => {
 
 /** リンキング対象アイテムの最小限の型 */
 interface LinkableItem {
-  _id: unknown;
+  _id: Types.ObjectId;
   statement: string;
   themeId?: Types.ObjectId;
   /** 抽出元の種類（"chat" ならチャットのスレッドから抽出した項目） */
@@ -129,7 +129,7 @@ interface LinkableItem {
  * DB アクセスは行わず、呼び出し元で取得済みのオブジェクトを受け取る。
  */
 async function _executeLinking(
-  question: { _id: unknown; questionText: string },
+  question: { _id: Types.ObjectId; questionText: string },
   item: LinkableItem,
   itemType: "problem" | "solution",
   linkingModel: string,
@@ -273,7 +273,7 @@ async function linkItemToQuestions(
     }
 
     // チャットから抽出した項目は、抽出元のスレッドにも更新を通知する。
-    // k が有効なテーマではテーマのルームに送らないため、本人の画面にはスレッドのルームで届ける
+    // 本人の画面が自分の発言からの抽出だと見分けられるよう、スレッドのルームにも届ける（services/socketService.ts）
     const sourceThreadId =
       item.sourceType === "chat" && item.sourceOriginId
         ? String(item.sourceOriginId)

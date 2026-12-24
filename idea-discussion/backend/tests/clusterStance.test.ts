@@ -6,7 +6,6 @@
  *       - 分類した件数から、論点の形（争点提示型・方向型）を決まった規則で決めること
  *         - 争点になる案が無ければ方向型
  *         - 推進・慎重のどちらも2件以上で、少ない側が25%以上なら争点提示型
- *         - 最小寄与人数 k を設定したテーマでは、各側の書き手が k 人以上であることも求める（少数側の書き手の特定を防ぐ）
  * 前提: 意見は架空のもの（駅前の再開発の話題）を使う。DB や LLM は使わない。
  */
 import { describe, expect, test } from "vitest";
@@ -109,8 +108,6 @@ describe("parseStanceClassification", () => {
 });
 
 describe("decideQuestionForm", () => {
-  const opinionsThreshold = { kind: "opinions", min: 3 } as const;
-
   test("推進・慎重がどちらも2件以上で、少ない側が25%以上なら、争点提示型にする", () => {
     const items = buildItems(6);
     const stances: StanceLabel[] = [
@@ -125,8 +122,6 @@ describe("decideQuestionForm", () => {
     const result = decideQuestionForm({
       items,
       classification: { proposal: "駅前への大型店の誘致", stances },
-      authorIdByItemId: new Map(),
-      threshold: opinionsThreshold,
     });
 
     expect(result).toEqual({
@@ -146,8 +141,6 @@ describe("decideQuestionForm", () => {
         proposal: null,
         stances: ["support", "support", "concern", "concern"],
       },
-      authorIdByItemId: new Map(),
-      threshold: opinionsThreshold,
     });
 
     expect(result.form).toBe("directional");
@@ -162,8 +155,6 @@ describe("decideQuestionForm", () => {
         proposal: "駅前への大型店の誘致",
         stances: ["support", "support", "support", "concern"],
       },
-      authorIdByItemId: new Map(),
-      threshold: opinionsThreshold,
     });
 
     expect(result.form).toBe("directional");
@@ -181,8 +172,6 @@ describe("decideQuestionForm", () => {
     const result = decideQuestionForm({
       items,
       classification: { proposal: "駅前への大型店の誘致", stances },
-      authorIdByItemId: new Map(),
-      threshold: opinionsThreshold,
     });
 
     expect(result.form).toBe("directional");
@@ -202,69 +191,6 @@ describe("decideQuestionForm", () => {
     const result = decideQuestionForm({
       items,
       classification: { proposal: "駅前への大型店の誘致", stances },
-      authorIdByItemId: new Map(),
-      threshold: opinionsThreshold,
-    });
-
-    expect(result.form).toBe("contested");
-  });
-
-  test("最小寄与人数 k を設定したテーマでは、慎重な側の書き手が k 人に届かなければ、件数が足りても方向型にする", () => {
-    const items = buildItems(6);
-    // 慎重な側の2件は、同じ1人の書き手
-    const authorIdByItemId = new Map([
-      ["意見-1", "user-山田"],
-      ["意見-2", "user-佐藤"],
-      ["意見-3", "user-鈴木"],
-      ["意見-4", "user-田中"],
-      ["意見-5", "user-田中"],
-    ]);
-
-    const result = decideQuestionForm({
-      items,
-      classification: {
-        proposal: "駅前への大型店の誘致",
-        stances: [
-          "support",
-          "support",
-          "support",
-          "concern",
-          "concern",
-          "neutral",
-        ],
-      },
-      authorIdByItemId,
-      threshold: { kind: "writers", min: 2 },
-    });
-
-    expect(result.form).toBe("directional");
-  });
-
-  test("最小寄与人数 k を設定したテーマでも、両側の書き手が k 人以上なら、争点提示型にする", () => {
-    const items = buildItems(6);
-    const authorIdByItemId = new Map([
-      ["意見-1", "user-山田"],
-      ["意見-2", "user-佐藤"],
-      ["意見-3", "user-鈴木"],
-      ["意見-4", "user-田中"],
-      ["意見-5", "user-高橋"],
-    ]);
-
-    const result = decideQuestionForm({
-      items,
-      classification: {
-        proposal: "駅前への大型店の誘致",
-        stances: [
-          "support",
-          "support",
-          "support",
-          "concern",
-          "concern",
-          "neutral",
-        ],
-      },
-      authorIdByItemId,
-      threshold: { kind: "writers", min: 2 },
     });
 
     expect(result.form).toBe("contested");
@@ -278,8 +204,6 @@ describe("decideQuestionForm", () => {
           proposal: "駅前への大型店の誘致",
           stances: ["support"],
         },
-        authorIdByItemId: new Map(),
-        threshold: opinionsThreshold,
       })
     ).toThrow();
   });

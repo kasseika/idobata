@@ -3,7 +3,7 @@
  *
  * 目的: 管理者がテーマごとにユーザーの会話スレッド一覧を閲覧するページ。
  * 注意: 閲覧専用。スレッドの行クリックで ThreadDetailDialog が開く。
- *       最小寄与人数 k が有効なテーマでは、バックエンドが一覧の取得を拒否する（403）ため、その理由を表示する。
+ *       バックエンドが一覧の取得を拒否した（403）場合は、その理由を表示する。
  */
 import type { FC } from "react";
 import { useEffect, useState } from "react";
@@ -84,7 +84,7 @@ const ThemeChatThreads: FC = () => {
             setPagination(data.pagination);
           },
           (fetchError) => {
-            // 最小寄与人数 k が有効なテーマでは、拒否された理由をそのまま表示する
+            // 拒否された場合は、バックエンドが返した理由をそのまま表示する
             setError(
               fetchError.type === ApiErrorType.FORBIDDEN
                 ? fetchError.message

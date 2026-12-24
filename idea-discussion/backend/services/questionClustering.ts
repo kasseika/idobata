@@ -4,11 +4,11 @@
  * 目的: 重要論点をクラスタリングから作る方式（テーマの生成方法 clustering。issue #296）で使う、
  *       DB や外部サービスに依存しない処理をまとめる。
  *       - firstSentence: 課題文の最初の1文を切り出す
- *       - selectClusterCandidates: 下限（書き手の人数か意見の件数）を満たすクラスタを論点の候補にし、代表的な意見を選ぶ
+ *       - selectClusterCandidates: 下限（意見の件数）を満たすクラスタを論点の候補にし、代表的な意見を選ぶ
  *       - parseClusterQuestions: LLM の応答を検証し、候補ごとの論点を取り出す
  *       - buildClusterMap: 散布図のために、意見ごとの座標とクラスタ、クラスタごとの件数・書き手の人数・
  *         作った論点を1つの記録にまとめる（issue #301）
- * 注意: 書き手は resolveAuthorIds（最小寄与人数 k と同じ物差し）で求めたものを受け取る。
+ * 注意: 書き手は resolveAuthorIds（services/opinionAuthors.ts）で求めたものを受け取る。
  *       書き手が分からない課題（インポート由来など）は、書き手の人数に数えない。
  */
 import type { LLMJsonSchema } from "./llmService.js";
@@ -16,7 +16,7 @@ import type { LLMJsonSchema } from "./llmService.js";
 /** クラスタリングに使う乱数の種。同じ課題なら同じ分け方になるよう固定する */
 export const CLUSTERING_SEED = 0;
 
-/** テーマに最小寄与人数 k の設定が無いときに、論点にする意見の件数の下限（仮の値。issue #277） */
+/** 論点にする意見の件数の下限（仮の値。issue #277） */
 export const DEFAULT_MIN_OPINIONS = 3;
 
 /** LLM に渡す、1つの候補あたりの代表的な意見の件数の上限 */
@@ -46,12 +46,10 @@ export interface ProblemCoordinate {
 /**
  * クラスタを論点の候補にする下限
  *
- * - writers: 書き手が min 人以上。テーマの最小寄与人数 k から書き手を推定されないようにする（issue #146）
  * - opinions: 意見（課題）が min 件以上。書き手が分からない意見（インポート由来など）も数える
+ * 注意: 散布図の記録（QuestionClusterMap）に kind ごと保存するため、判別子 kind を残している。
  */
-export type CandidateThreshold =
-  | { kind: "writers"; min: number }
-  | { kind: "opinions"; min: number };
+export type CandidateThreshold = { kind: "opinions"; min: number };
 
 /** 論点の候補になるクラスタ */
 interface ClusterCandidate {
@@ -101,7 +99,7 @@ const countWriters = (
  *
  * @param clusters - python-service が返したクラスタ（memberIds は重心に近い順）
  * @param authorIdByProblemId - 課題 ID → 書き手。書き手が分からない課題はエントリを持たない
- * @param threshold - 論点にする下限（書き手の人数か意見の件数）
+ * @param threshold - 論点にする下限（意見の件数）
  * @param maxRepresentatives - 代表的な意見の件数の上限
  * @returns 候補を書き手の多い順（同数なら課題の多い順）に並べたもの
  * 注意: 代表的な意見は重心に近い順に選び、同じ書き手の意見は1件だけにする。
@@ -116,9 +114,7 @@ export const selectClusterCandidates = (
   const candidates: ClusterCandidate[] = [];
   for (const cluster of clusters) {
     const writerCount = countWriters(cluster.memberIds, authorIdByProblemId);
-    const size =
-      threshold.kind === "writers" ? writerCount : cluster.memberIds.length;
-    if (size < threshold.min) {
+    if (cluster.memberIds.length < threshold.min) {
       continue;
     }
 

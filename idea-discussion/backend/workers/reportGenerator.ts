@@ -12,9 +12,7 @@ import ReportExample from "../models/ReportExample.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import { callLLM } from "../services/llmService.js";
-import { resolveNoQuoteSection } from "../services/noQuoteInstruction.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
-import { generateWithoutVerbatimQuotes } from "../services/verbatimQuoteCheck.js";
 
 /** レポート生成 LLM レスポンスの型 */
 interface ReportLLMResponse {
@@ -76,9 +74,6 @@ async function generateReportExample(questionId: string): Promise<void> {
       `[ReportGenerator] Found ${problemStatements.length} related problems and ${solutionStatements.length} related solutions, sorted by relevance.`
     );
 
-    // k が有効なテーマでは、引用しない指示を入れる（issue #146）。無効なテーマでは従来のプロンプトのまま
-    const noQuoteSection = await resolveNoQuoteSection(question.themeId);
-
     const messages = [
       {
         role: "system" as const,
@@ -92,7 +87,7 @@ async function generateReportExample(questionId: string): Promise<void> {
 - title: 問題の内容を説明する短いタイトル
 - description: その課題の詳細な説明。100〜400文字程度。
 
-${noQuoteSection}レスポンスは次のJSON形式で提供してください：
+レスポンスは次のJSON形式で提供してください：
 {
   "introduction":,
   "issues": [
@@ -136,39 +131,31 @@ Please provide the output as a JSON object with "introduction" and "issues" keys
     const { model: reportModel } = await resolveStageConfig(themeId, "report");
 
     console.log("[ReportGenerator] Calling LLM to generate report example...");
-    // 最小寄与人数 k が有効なテーマでは、原文がほぼそのまま含まれていれば書き直させ、
-    // 含まれたままなら保存しない（issue #146）
-    const llmResponse = await generateWithoutVerbatimQuotes({
-      themeId: question.themeId,
-      statements: [...problemStatements, ...solutionStatements].filter(
-        (statement): statement is string => typeof statement === "string"
-      ),
+    const response = (await callLLM(
       messages,
-      generate: async (attemptMessages) => {
-        const response = (await callLLM(
-          attemptMessages,
-          true,
-          reportModel
-        )) as ReportLLMResponse;
-        if (
-          !response ||
-          typeof response !== "object" ||
-          !response.introduction ||
-          !Array.isArray(response.issues) ||
-          response.issues.length === 0
-        ) {
-          console.error(
-            "[ReportGenerator] Failed to get valid JSON response from LLM:",
-            response
-          );
-          throw new Error(
-            "Invalid response format from LLM for report example generation."
-          );
-        }
-        // 検証で絞り込んだ型（introduction・issues が必ずある）で返す
-        return { introduction: response.introduction, issues: response.issues };
-      },
-    });
+      true,
+      reportModel
+    )) as ReportLLMResponse;
+    if (
+      !response ||
+      typeof response !== "object" ||
+      !response.introduction ||
+      !Array.isArray(response.issues) ||
+      response.issues.length === 0
+    ) {
+      console.error(
+        "[ReportGenerator] Failed to get valid JSON response from LLM:",
+        response
+      );
+      throw new Error(
+        "Invalid response format from LLM for report example generation."
+      );
+    }
+    // 検証で絞り込んだ型（introduction・issues が必ずある）で返す
+    const llmResponse = {
+      introduction: response.introduction,
+      issues: response.issues,
+    };
 
     console.log(
       `[ReportGenerator] LLM generated report example with ${llmResponse.issues.length} issues`

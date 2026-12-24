@@ -13,6 +13,9 @@ export const THEME_STATUSES = [
   "archived",
 ] as const;
 
+/** テーマの状態 */
+export type ThemeStatus = (typeof THEME_STATUSES)[number];
+
 /** 非管理者（参加者）には存在しないものとして扱うステータス（準備中とアーカイブ済み） */
 const HIDDEN_FROM_PARTICIPANTS_STATUSES: readonly string[] = [
   "draft",

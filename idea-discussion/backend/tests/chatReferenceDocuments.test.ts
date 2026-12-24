@@ -7,7 +7,6 @@
  *       - 資料は、テーマのシステムプロンプトの直後に、資料の使い方の指示と一緒に渡す
  *         （ターンごとに変わる参考意見より前に置き、プロンプトの先頭部分を固定するため）
  *       - 資料が登録されていないテーマでは、資料のメッセージも指示も渡さない
- *       - 資料は参加者の意見ではないため、最小寄与人数 k が有効なテーマでも渡す
  *       - 別のテーマの資料は渡さない
  *       検索方式では、AI がそのターンでツールから受け取った段落の引用だけを、応答と一緒に保存する
  * 前提: 観測するのは、モックした LLM（callLLM / callLLMWithTools）が受け取るメッセージの並びと内容、
@@ -70,19 +69,6 @@ vi.mock("../services/pipelineConfigService.js", () => ({
 vi.mock("../workers/extractionWorker.js", () => ({
   processExtraction: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("../services/minContributorsService.js", async (importOriginal) => {
-  const original =
-    await importOriginal<
-      typeof import("../services/minContributorsService.js")
-    >();
-  return {
-    ...original,
-    selectVisibleQuestions: vi.fn(async (questions: unknown[]) => ({
-      visibleQuestions: questions,
-      hiddenCount: 0,
-    })),
-  };
-});
 
 import {
   REFERENCE_DOCUMENTS_INSTRUCTION,
@@ -107,11 +93,11 @@ const HISTORY_TEXT =
   "昨年度は予算の都合で、在宅勤務手当の導入が見送られました。";
 const OTHER_THEME_TEXT = "社員食堂のメニューは月ごとに見直しています。";
 
-/** テーマのモック（k の有無を切り替える） */
-const mockTheme = (minContributors: number | null) => {
+/** テーマのモック */
+const mockTheme = () => {
   (Theme.findById as ReturnType<typeof vi.fn>).mockReturnValue({
     select: () => ({
-      lean: vi.fn().mockResolvedValue({ _id: ids.themeId, minContributors }),
+      lean: vi.fn().mockResolvedValue({ _id: ids.themeId }),
     }),
   });
 };
@@ -194,7 +180,7 @@ describe("参考資料が登録されているテーマ", () => {
   });
 
   test("システムプロンプトの直後に、資料の使い方の指示と、資料名つきの全文を渡す", async () => {
-    mockTheme(null);
+    mockTheme();
 
     const messages = await sendMessage();
 
@@ -213,7 +199,7 @@ describe("参考資料が登録されているテーマ", () => {
   });
 
   test("別のテーマの資料は渡さない", async () => {
-    mockTheme(null);
+    mockTheme();
 
     const messages = await sendMessage();
 
@@ -221,19 +207,11 @@ describe("参考資料が登録されているテーマ", () => {
     expect(allContent).not.toContain(OTHER_THEME_TEXT);
     expect(allContent).not.toContain("食堂の運営方針.md");
   });
-
-  test("最小寄与人数 k が有効なテーマでも、資料は渡す", async () => {
-    mockTheme(5);
-
-    const messages = await sendMessage();
-
-    expect(messages[1].content).toContain(WORK_RULES_TEXT);
-  });
 });
 
 describe("参考資料が登録されていないテーマ", () => {
   test("資料のメッセージも資料の使い方の指示も渡さない", async () => {
-    mockTheme(null);
+    mockTheme();
 
     const messages = await sendMessage();
 
@@ -246,7 +224,7 @@ describe("参考資料が登録されていないテーマ", () => {
 
 describe("資料の合計がちょうど全文方式の上限のテーマ", () => {
   test("全文方式のまま、全文を渡す（ツールは使わない）", async () => {
-    mockTheme(null);
+    mockTheme();
     const exactlyLimitText = "あ".repeat(FULL_TEXT_MAX_TOTAL_CHARS);
     storedDocuments.push({
       themeId: ids.themeId,
@@ -261,7 +239,7 @@ describe("資料の合計がちょうど全文方式の上限のテーマ", () =
   });
 
   test("全文方式の応答には、引用の項目を付けない（段落を指す引用を作らないため）", async () => {
-    mockTheme(null);
+    mockTheme();
     storedDocuments.push({
       themeId: ids.themeId,
       fileName: "制度要領.txt",
@@ -290,7 +268,7 @@ describe("資料の合計が全文方式の上限を超えるテーマ（検索�
   const RULEBOOK_ID = "650000000000000000000201";
 
   beforeEach(() => {
-    mockTheme(null);
+    mockTheme();
     storedDocuments.push({
       _id: RULEBOOK_ID,
       themeId: ids.themeId,

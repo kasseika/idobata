@@ -8,7 +8,6 @@
  *       - 返す項目は許可したものだけを詰め直す（作成者・生成の状態などの内部情報は返さない）
  *       - 1件の取得では、AI の引用が指す段落を開けるよう、本文の版と段落の配列も返す（issue #273）
  * 注意: 参加者に見せていないテーマ（draft・archived）は、ルートの hideUnpublishedTheme が 404 にする。
- *       資料は参加者の意見ではないため、最小寄与人数 k による非表示は掛けない。
  */
 import type { Request, Response } from "express";
 import mongoose from "mongoose";

@@ -13,9 +13,7 @@ import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import { callLLM } from "./llmService.js";
-import { resolveNoQuoteSection } from "./noQuoteInstruction.js";
 import { resolveStageConfig } from "./pipelineConfigService.js";
-import { generateWithoutVerbatimQuotes } from "./verbatimQuoteCheck.js";
 
 /**
  * 指定した質問IDの最新の議論分析を取得する
@@ -101,9 +99,6 @@ ${problemStatements.map((statement, index) => `${index + 1}. ${statement}`).join
 ${solutionStatements.map((statement, index) => `${index + 1}. ${statement}`).join("\n")}
 `;
 
-    // k が有効なテーマでは、引用しない指示を入れる（issue #146）。無効なテーマでは従来のプロンプトのまま
-    const noQuoteSection = await resolveNoQuoteSection(question.themeId);
-
     const debatePrompt = `
 # 論点分析プロンプト
 
@@ -120,7 +115,7 @@ ${solutionStatements.map((statement, index) => `${index + 1}. ${statement}`).joi
    - 合意点: 大多数の意見が一致している点や、広く受け入れられている考え方を特定してください。(3-5項目)
    - 対立点: 意見が分かれている点や、解決されていない論争点を特定してください。(3-5項目)
 
-${noQuoteSection}## 出力形式
+## 出力形式
 JSON形式で以下の構造に従って結果を出力してください:
 
 \`\`\`json
@@ -179,30 +174,18 @@ ${markdownContent}
     console.log(
       "[DebateAnalysisGenerator] Calling LLM to generate debate analysis..."
     );
-    // 最小寄与人数 k が有効なテーマでは、原文がほぼそのまま含まれていれば書き直させ、
-    // 含まれたままなら保存しない（issue #146）
-    const completion = await generateWithoutVerbatimQuotes({
-      themeId: question.themeId,
-      statements: [...problemStatements, ...solutionStatements].filter(
-        (statement): statement is string => typeof statement === "string"
-      ),
-      messages: [{ role: "user", content: debatePrompt }],
-      generate: async (attemptMessages) => {
-        const response = (await callLLM(
-          attemptMessages,
-          true,
-          debateModel
-        )) as {
-          axes?: object[];
-          agreementPoints?: string[];
-          disagreementPoints?: string[];
-        };
-        if (!response) {
-          throw new Error("Failed to generate debate analysis");
-        }
-        return response;
-      },
-    });
+    const completion = (await callLLM(
+      [{ role: "user", content: debatePrompt }],
+      true,
+      debateModel
+    )) as {
+      axes?: object[];
+      agreementPoints?: string[];
+      disagreementPoints?: string[];
+    };
+    if (!completion) {
+      throw new Error("Failed to generate debate analysis");
+    }
 
     const latestAnalysis = await DebateAnalysis.findOne({
       questionId: question._id,

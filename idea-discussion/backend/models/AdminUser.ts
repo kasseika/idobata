@@ -57,20 +57,14 @@ const adminUserSchema = new mongoose.Schema<
   }
 );
 
-adminUserSchema.pre("save", async function (next) {
-  if (!this.isModified("password")) return next();
+// パスワードが変わったときだけハッシュ化する。
+// 注意: Mongoose 9 では pre フックに next が渡らない。async 関数で投げた例外は、保存の失敗として返る
+adminUserSchema.pre("save", async function () {
+  if (!this.isModified("password")) return;
 
-  try {
-    const pepperPassword = this.password + process.env.PASSWORD_PEPPER;
-
-    const salt = await bcrypt.genSalt(10);
-    const hash = await bcrypt.hash(pepperPassword, salt);
-
-    this.password = hash;
-    next();
-  } catch (error) {
-    next(error as Error);
-  }
+  const pepperPassword = this.password + process.env.PASSWORD_PEPPER;
+  const salt = await bcrypt.genSalt(10);
+  this.password = await bcrypt.hash(pepperPassword, salt);
 });
 
 adminUserSchema.methods.comparePassword = async function (

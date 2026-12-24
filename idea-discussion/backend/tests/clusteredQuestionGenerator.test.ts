@@ -3,8 +3,7 @@
  *
  * 目的: テーマの生成方法（questionGenerationMethod）が clustering のとき、generateSharpQuestions が次のように動くことを確かめる。
  *       - 課題の最初の1文を、テーマの埋め込みモデルと固定の種で python-service に渡してクラスタに分ける
- *       - テーマに最小寄与人数 k があれば、書き手が k 人未満のクラスタからは論点を作らない（書き手の特定を防ぐ。issue #146）
- *       - k が無ければ、意見が3件未満のクラスタからは論点を作らない。インポートした意見も数える
+ *       - 意見が3件未満のクラスタからは論点を作らない。インポートした意見も数える
  *       - 候補ごとの代表の意見を1回の LLM 呼び出しで渡し、論点を下書きとして保存する
  *       - 論点の sourceProblemIds に、クラスタに属する課題を記録する
  *       - LLM の応答が候補と合わなければ、1件も保存しない
@@ -14,7 +13,7 @@
  *         立場が分かれていれば争点提示型、分かれていなければ方向型を、論点を作る依頼で指定する
  *       - 立場の判定の結果を散布図の記録に残す。判定の応答が不正なら、1件も保存しない
  *       - 論点を作れなかったときは例外を投げ、管理画面に失敗を伝える。管理者が対処できる理由
- *         （条件を満たすクラスタが無い、課題が少ない、python-service に接続できない、最小寄与人数が不正）は
+ *         （条件を満たすクラスタが無い、課題が少ない、python-service に接続できない）は
  *         QuestionGenerationError にし、管理画面に理由を表示できるようにする（issue #296）
  *       生成方法が llm か未設定のときは、既存の方式（課題の全件を LLM に渡す）で動くことも確かめる。
  *       方式は廃止した環境変数 CLUSTERED_QUESTION_GENERATION ではなく、テーマの設定だけで決まる。
@@ -118,7 +117,7 @@ vi.mock("../models/QuestionClusterMap.js", () => ({
 vi.mock("../services/embedding/embeddingService.js", () => ({
   clusterProblems: vi.fn(),
 }));
-vi.mock("../services/minContributorsService.js", () => ({
+vi.mock("../services/opinionAuthors.js", () => ({
   resolveAuthorIds: vi.fn(),
 }));
 vi.mock("../services/llmService.js", () => ({
@@ -158,7 +157,7 @@ import QuestionClusterMap from "../models/QuestionClusterMap.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import { clusterProblems } from "../services/embedding/embeddingService.js";
 import { callLLM } from "../services/llmService.js";
-import { resolveAuthorIds } from "../services/minContributorsService.js";
+import { resolveAuthorIds } from "../services/opinionAuthors.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
 import { CLUSTERING_SEED } from "../services/questionClustering.js";
 import { QuestionGenerationError } from "../services/questionGenerationErrors.js";
@@ -262,7 +261,6 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     vi.clearAllMocks();
     themeFindById.mockResolvedValue({
       questionGenerationMethod: "clustering",
-      minContributors: null,
       embeddingModel: "openai/text-embedding-3-small",
     });
     vi.mocked(clusterProblems).mockResolvedValue(TWO_CLUSTERS);
@@ -328,7 +326,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
   });
 
   test("保存した論点の ID を返す（issue #293）", async () => {
-    // 前提: 書き手3人以上のクラスタは1つで、その論点が ID 650000000000000000000011 で保存される
+    // 前提: 意見3件以上のクラスタは1つで、その論点が ID 650000000000000000000011 で保存される
     const savedIds = await generateSharpQuestions(THEME_ID);
 
     expect(savedIds).toEqual(["650000000000000000000011"]);
@@ -410,7 +408,6 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
   test("テーマに埋め込みモデルの設定が無ければ、既定のモデルを使う", async () => {
     themeFindById.mockResolvedValue({
       questionGenerationMethod: "clustering",
-      minContributors: null,
     });
 
     await generateSharpQuestions(THEME_ID);
@@ -420,7 +417,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     );
   });
 
-  test("最小寄与人数の設定が無ければ、意見3件以上のクラスタだけを論点にし、根拠の課題を記録して下書きで保存する", async () => {
+  test("意見3件以上のクラスタだけを論点にし、根拠の課題を記録して下書きで保存する", async () => {
     await generateSharpQuestions(THEME_ID);
 
     expect(resolveStageConfig).toHaveBeenCalledWith(
@@ -450,39 +447,8 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     ]);
   });
 
-  test("テーマの最小寄与人数が2なら、書き手2人のクラスタも論点にする", async () => {
-    themeFindById.mockResolvedValue({
-      questionGenerationMethod: "clustering",
-      minContributors: 2,
-      embeddingModel: "openai/text-embedding-3-small",
-    });
-    llmResponses.questions = {
-      questions: [
-        {
-          clusterId: 0,
-          question: "どうすれば便を保てるか？",
-          tagLine: "便",
-          tags: [],
-        },
-        {
-          clusterId: 1,
-          question: "どうすれば運賃の負担を軽くできるか？",
-          tagLine: "運賃",
-          tags: [],
-        },
-      ],
-    };
-
-    await generateSharpQuestions(THEME_ID);
-
-    expect(savedInserts().map((insert) => insert.questionText)).toEqual([
-      "どうすれば便を保てるか？",
-      "どうすれば運賃の負担を軽くできるか？",
-    ]);
-  });
-
   test("論点の候補ごとに、課題と割り当てた解決策の立場を、ステージ cluster_stance の設定で LLM に分類させる", async () => {
-    // 前提: 最小寄与人数の設定が無く、意見3件以上の本数の話題（label 0）だけが候補になる
+    // 前提: 意見3件以上の本数の話題（label 0）だけが候補になる
     await generateSharpQuestions(THEME_ID);
 
     const stanceCalls = llmCallsFor("cluster_stance");
@@ -559,11 +525,8 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
   });
 
   test("LLM の応答に論点が欠けた候補があれば、1件も保存せず、管理者に失敗を伝えるため例外を投げる", async () => {
-    themeFindById.mockResolvedValue({
-      questionGenerationMethod: "clustering",
-      minContributors: 2,
-    });
-    // 候補は2つあるのに、論点は1つしか返ってこない
+    // 候補（本数の話題）はあるのに、論点が1つも返ってこない
+    llmResponses.questions = { questions: [] };
 
     await expect(generateSharpQuestions(THEME_ID)).rejects.toThrow();
 
@@ -572,7 +535,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     expect(QuestionClusterMap.create).not.toHaveBeenCalled();
   });
 
-  test("最小寄与人数の設定が無ければ、書き手が分からない課題（インポート由来）だけでも論点を作る", async () => {
+  test("書き手が分からない課題（インポート由来）だけでも論点を作る", async () => {
     vi.mocked(resolveAuthorIds).mockResolvedValue(new Map());
 
     await generateSharpQuestions(THEME_ID);
@@ -586,23 +549,7 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     expect(prompt).not.toContain("書き手 0 人");
   });
 
-  test("最小寄与人数が設定されていれば、書き手が k 人以上のクラスタが無いとき、LLM を呼ばず、理由を添えて例外を投げる", async () => {
-    themeFindById.mockResolvedValue({
-      questionGenerationMethod: "clustering",
-      minContributors: 3,
-    });
-    // 書き手が1人も分からない（インポート由来の課題だけのテーマなど）
-    vi.mocked(resolveAuthorIds).mockResolvedValue(new Map());
-
-    const generation = generateSharpQuestions(THEME_ID);
-    await expect(generation).rejects.toBeInstanceOf(QuestionGenerationError);
-    await expect(generation).rejects.toThrow("書き手が3人以上");
-
-    expect(callLLM).not.toHaveBeenCalled();
-    expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
-  });
-
-  test("最小寄与人数の設定が無く、意見が3件以上のクラスタが無ければ、LLM を呼ばず、理由を添えて例外を投げる", async () => {
+  test("意見が3件以上のクラスタが無ければ、LLM を呼ばず、理由を添えて例外を投げる", async () => {
     vi.mocked(clusterProblems).mockResolvedValue({
       nClusters: 3,
       seed: 0,
@@ -625,20 +572,6 @@ describe("generateSharpQuestions（クラスタリングの方式）", () => {
     const generation = generateSharpQuestions(THEME_ID);
     await expect(generation).rejects.toBeInstanceOf(QuestionGenerationError);
     await expect(generation).rejects.toThrow("意見が3件以上");
-
-    expect(callLLM).not.toHaveBeenCalled();
-    expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();
-  });
-
-  test("テーマの最小寄与人数が不正な値なら、書き手の特定を防ぐ設定を黙って外さないよう、例外を投げる", async () => {
-    themeFindById.mockResolvedValue({
-      questionGenerationMethod: "clustering",
-      minContributors: 1,
-    });
-
-    const generation = generateSharpQuestions(THEME_ID);
-    await expect(generation).rejects.toBeInstanceOf(QuestionGenerationError);
-    await expect(generation).rejects.toThrow("最小寄与人数");
 
     expect(callLLM).not.toHaveBeenCalled();
     expect(SharpQuestion.findOneAndUpdate).not.toHaveBeenCalled();

@@ -116,15 +116,12 @@ vi.mock("../controllers/likeController.js", () => ({
 vi.mock("../middleware/uploadMiddleware.js", () => ({
   uploadSingle: () => vi.fn((_req, _res, next) => next()),
 }));
-// 最小寄与人数 k による管理者向け API の制限（minContributorsGuard）が参照するモデル。
-// k が無効なテーマ（従来どおり処理まで到達するテーマ）として扱う
+// 意見募集中のテーマ（参加の受付を確かめるガードが参照する）
 vi.mock("../models/Theme.js", () => ({
   default: {
     findById: vi.fn(() => ({
       select: () => ({
-        lean: vi
-          .fn()
-          .mockResolvedValue({ minContributors: null, status: "active" }),
+        lean: vi.fn().mockResolvedValue({ status: "active" }),
       }),
     })),
   },
@@ -163,13 +160,6 @@ vi.mock("../models/Solution.js", () => ({
       }),
     })),
   },
-}));
-// 寄与人数の判定は、どの論点も k を満たす（従来どおり処理まで到達する）として扱う
-vi.mock("../services/minContributorsService.js", () => ({
-  selectVisibleQuestions: vi.fn(async (questions: unknown[]) => ({
-    visibleQuestions: questions,
-    hiddenCount: 0,
-  })),
 }));
 vi.mock("../services/auth/authService.js", () => ({
   default: {

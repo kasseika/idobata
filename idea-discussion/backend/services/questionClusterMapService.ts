@@ -11,10 +11,7 @@
  *   - 意見の点には、座標・クラスタ・課題文の最初の1文を返す。課題の ID は返さない
  *   - クラスタごとに、立場の判定の結果（論点の形・争点・立場ごとの意見の件数）を添える（issue #277）。
  *     意見ごとの立場と ID は返さない。論点の候補にならなかったクラスタと、立場の判定を加える前の記録では null
- * 注意: 最小寄与人数 k が有効なテーマでは、管理者にも個々の課題文を返さない（issue #146）。
- *       課題の文を読まず、点の text を null にする。
  */
-import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import type { QuestionStatus } from "../constants/questionStatuses.js";
 import Problem from "../models/Problem.js";
 import QuestionClusterMap from "../models/QuestionClusterMap.js";
@@ -55,8 +52,6 @@ interface ClusterMapView {
   createdAt: Date;
   embeddingModel: string;
   threshold: IQuestionClusterMap["threshold"];
-  /** k が有効なテーマで、意見の文を返していないとき true */
-  opinionTextsHidden: boolean;
   clusters: {
     label: number;
     problemCount: number;
@@ -65,7 +60,7 @@ interface ClusterMapView {
     /** 立場の判定の結果。論点の候補にならなかったクラスタ・判定を加える前の記録では null */
     stance: ClusterStanceView | null;
   }[];
-  /** text は課題文の最初の1文。k が有効なテーマ・削除された課題では null */
+  /** text は課題文の最初の1文。削除された課題では null */
   points: { x: number; y: number; label: number; text: string | null }[];
 }
 
@@ -82,7 +77,7 @@ type ClusterMapResult =
 export const getLatestClusterMap = async (
   themeId: string
 ): Promise<ClusterMapResult> => {
-  const theme = await Theme.findById(themeId).select("minContributors").lean();
+  const theme = await Theme.findById(themeId).select("_id").lean();
   if (!theme) {
     return { kind: "themeNotFound" };
   }
@@ -124,10 +119,9 @@ export const getLatestClusterMap = async (
     };
   };
 
-  const opinionTextsHidden = hidesIndividualOpinions(theme);
-  const textByProblemId = opinionTextsHidden
-    ? new Map<string, string>()
-    : await readFirstSentences(map.points.map((point) => point.problemId));
+  const textByProblemId = await readFirstSentences(
+    map.points.map((point) => point.problemId)
+  );
 
   return {
     kind: "found",
@@ -135,7 +129,6 @@ export const getLatestClusterMap = async (
       createdAt: map.createdAt,
       embeddingModel: map.embeddingModel,
       threshold: map.threshold,
-      opinionTextsHidden,
       clusters: map.clusters.map((cluster) => ({
         label: cluster.label,
         problemCount: cluster.problemCount,

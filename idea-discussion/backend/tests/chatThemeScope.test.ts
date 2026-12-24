@@ -46,12 +46,6 @@ vi.mock("../services/pipelineConfigService.js", () => ({
 vi.mock("../workers/extractionWorker.js", () => ({
   processExtraction: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("../services/minContributorsService.js", () => ({
-  selectVisibleQuestions: vi.fn(async (questions: unknown[]) => ({
-    visibleQuestions: questions,
-    hiddenCount: 0,
-  })),
-}));
 
 import {
   CHANGE_TOPIC_MESSAGE,
@@ -120,7 +114,6 @@ beforeEach(() => {
     select: () => ({
       lean: vi.fn().mockResolvedValue({
         _id: ids.themeId,
-        minContributors: null,
         title: THEME_TITLE,
       }),
     }),

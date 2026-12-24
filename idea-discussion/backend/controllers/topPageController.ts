@@ -2,17 +2,15 @@
  * トップページコントローラー
  *
  * 目的: トップページ表示に必要なテーマ・質問・意見のデータを一括取得するAPIを提供する。
- * 注意: 最小寄与人数 k が有効なテーマの課題・解決策は「最新の意見」に含めず、
- *       k 人未満しか寄与していない重要論点は「最新の論点」に含めない（issue #146）。
  */
 
 import type { Request, Response } from "express";
-import { hidesIndividualOpinions } from "../constants/minContributors.js";
 import { relevantQuestionLinkCondition } from "../constants/questionLinkRelevance.js";
 import {
   activeQuestionCondition,
   isActiveQuestion,
 } from "../constants/questionStatuses.js";
+import type { ThemeStatus } from "../constants/themeStatuses.js";
 import ChatThread from "../models/ChatThread.js";
 import Like from "../models/Like.js";
 import Problem from "../models/Problem.js";
@@ -20,10 +18,6 @@ import QuestionLink from "../models/QuestionLink.js";
 import SharpQuestion from "../models/SharpQuestion.js";
 import Solution from "../models/Solution.js";
 import Theme from "../models/Theme.js";
-import {
-  omitProblemReferences,
-  selectVisibleQuestions,
-} from "../services/minContributorsService.js";
 import type { ISharpQuestion, ITheme } from "../types/index.js";
 import { getUser } from "./userController.js";
 
@@ -39,7 +33,9 @@ const ANONYMOUS_AUTHOR_NAME = "匿名ユーザー";
 export const getTopPageData = async (req: Request, res: Response) => {
   const anonymizeAuthorNames = process.env.ANONYMIZE_AUTHOR_NAMES === "true";
   try {
-    const themeStatusFilter = { status: { $in: ["active", "closed"] } };
+    const themeStatusFilter = {
+      status: { $in: ["active", "closed"] satisfies ThemeStatus[] },
+    };
 
     // トップページ表示用テーマ一覧（新着順・上限100件）
     const themes = await Theme.find(themeStatusFilter)
@@ -49,47 +45,20 @@ export const getTopPageData = async (req: Request, res: Response) => {
     // フィード用テーマ ID 一覧（表示上限と分離し、全 active/closed テーマを対象にする）
     // 理由: themes は表示用に100件に絞っているため、101件目以降のテーマの意見が欠落しないようにする
     const visibleThemes = await Theme.find(themeStatusFilter)
-      .select("_id minContributors")
+      .select("_id")
       .lean();
-    // k が有効なテーマ（個々の意見を隠すテーマ）と、無効なテーマに分ける
-    const protectedThemeIds = visibleThemes
-      .filter((t) => hidesIndividualOpinions(t))
-      .map((t) => t._id);
-    const protectedThemeIdSet = new Set(protectedThemeIds.map(String));
-    // 個々の意見を出してよいテーマ（k が無効なテーマ）だけを、最新の意見の対象にする
-    const opinionThemeIds = visibleThemes
-      .filter((t) => !hidesIndividualOpinions(t))
-      .map((t) => t._id);
+    const opinionThemeIds = visibleThemes.map((t) => t._id);
 
-    // active/closed テーマに属する論点のうち、k を満たすものを新しい順に最大100件取得する。
-    // k が有効なテーマの論点は、全件を k で絞ってから他のテーマの論点と合わせる。
-    // 理由: 先に100件に絞ると、k を満たさない新しい論点が枠を占め、表示できる論点が欠けるため。
-    //       k が有効なテーマは少人数の研修向けで論点の数も少ないため、全件を取得する。
-    const [openThemeQuestions, protectedThemeQuestions] = await Promise.all([
-      // 下書きの論点（issue #272）は参加者に見せない
-      SharpQuestion.find({
-        themeId: { $in: opinionThemeIds },
-        ...activeQuestionCondition,
-      })
-        .sort({ createdAt: -1 })
-        .limit(LATEST_QUESTIONS_LIMIT),
-      SharpQuestion.find({
-        themeId: { $in: protectedThemeIds },
-        ...activeQuestionCondition,
-      }).sort({
-        createdAt: -1,
-      }),
-    ]);
-    const { visibleQuestions: visibleProtectedQuestions } =
-      await selectVisibleQuestions(protectedThemeQuestions);
-    const questions = [...openThemeQuestions, ...visibleProtectedQuestions]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .slice(0, LATEST_QUESTIONS_LIMIT);
+    // active/closed テーマに属する論点を新しい順に最大100件取得する
+    // 下書きの論点（issue #272）は参加者に見せない
+    const questions = await SharpQuestion.find({
+      themeId: { $in: opinionThemeIds },
+      ...activeQuestionCondition,
+    })
+      .sort({ createdAt: -1 })
+      .limit(LATEST_QUESTIONS_LIMIT);
 
-    // Get latest problems and solutions (active/closed かつ k が無効なテーマのみ)
+    // Get latest problems and solutions (active/closed テーマのみ)
     const latestProblems = await Problem.find({
       themeId: { $in: opinionThemeIds },
     })
@@ -233,10 +202,7 @@ export const getTopPageData = async (req: Request, res: Response) => {
           themeId: question.themeId,
         }).then((userIds) => userIds.filter((userId) => userId).length);
 
-        // k が有効なテーマの論点からは、個々の課題の ID を持つフィールドを除く
-        const questionObject = protectedThemeIdSet.has(String(question.themeId))
-          ? omitProblemReferences(question.toObject())
-          : question.toObject();
+        const questionObject = question.toObject();
 
         return {
           ...questionObject,

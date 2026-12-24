@@ -2,12 +2,10 @@
  * 重要論点・「その他の意見」を起点にしたチャットのテスト（issue #177 PR2）
  *
  * 目的: 参加者が重要論点の文、または「その他の意見」の要約に「私もそう思う」「自分の場合は少し違う」と反応して、
- *       対話を始められることを検証する。どちらも複数の参加者の意見を集約したものなので、
- *       最小寄与人数 k が有効なテーマでも起点にできる（個々の課題・解決策は起点にできない）。
+ *       対話を始められることを検証する。
  *       - 重要論点を起点にした送信は、その論点のスレッドに送る。別の論点のスレッドに送られたら拒否する
- *       - k が有効なテーマでは、k を満たさず参加者に見えていない重要論点を起点にさせない
  *       - 「その他の意見」は、最新の版のグループだけを起点にできる
- *       - 後続の発言でも、起点の文を AI に渡し続ける（k が有効なテーマでも、集約したものは渡してよい）。
+ *       - 後続の発言でも、起点の文を AI に渡し続ける。
  *         起点にした後で「その他の意見」の新しい版が作られ、そのグループが無くなっても、過去の版の要約を渡し続ける
  * 前提: 観測するのは、HTTP ステータス、保存されたスレッドの発言、モックした LLM（callLLM）が受け取るメッセージである。
  */
@@ -24,11 +22,6 @@ const ids = vi.hoisted(() => ({
   groupId: "650000000000000000000401",
   oldGroupId: "650000000000000000000402",
   userId: "uuid-営業部の佐藤さんの端末",
-}));
-
-/** 参加者に見えている重要論点の ID（k を満たすもの）。テストごとに変える */
-const visibility = vi.hoisted(() => ({
-  visibleQuestionIds: new Set<string>(),
 }));
 
 vi.mock("../models/ChatThread.js", () => ({
@@ -66,18 +59,6 @@ vi.mock("../services/pipelineConfigService.js", () => ({
 vi.mock("../workers/extractionWorker.js", () => ({
   processExtraction: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("../services/minContributorsService.js", () => ({
-  selectVisibleQuestions: vi.fn(async (questions: { _id: unknown }[]) => {
-    const visibleQuestions = questions.filter((q) =>
-      visibility.visibleQuestionIds.has(String(q._id))
-    );
-    return {
-      visibleQuestions,
-      hiddenCount: questions.length - visibleQuestions.length,
-    };
-  }),
-}));
-
 import { OPINION_ORIGIN_INSTRUCTIONS } from "../constants/defaultPrompts.js";
 import { handleNewMessageByTheme } from "../controllers/chatController.js";
 import ChatThread from "../models/ChatThread.js";
@@ -102,11 +83,11 @@ type StoredMessage = {
   origin?: { type: string; id: unknown; reaction: string };
 };
 
-/** テーマのモック（k の有無を切り替える） */
-const mockTheme = (minContributors: number | null) => {
+/** テーマのモック */
+const mockTheme = () => {
   vi.mocked(Theme.findById).mockReturnValue({
     select: () => ({
-      lean: vi.fn().mockResolvedValue({ _id: ids.themeId, minContributors }),
+      lean: vi.fn().mockResolvedValue({ _id: ids.themeId }),
     }),
   } as never);
 };
@@ -233,13 +214,11 @@ beforeEach(() => {
     },
     { version: 2, groups: [{ _id: ids.groupId, summary: GROUP_SUMMARY }] },
   ]);
-  visibility.visibleQuestionIds = new Set([ids.questionId]);
-  // 前提: k が有効なテーマ（集約したものだけを起点にできることを確かめるため）
-  mockTheme(5);
+  mockTheme();
 });
 
 describe("重要論点を起点に対話を始める", () => {
-  test("k が有効なテーマでも、見えている重要論点に反応して始められ、論点の文と反応別の指示を AI に渡すこと", async () => {
+  test("重要論点に反応して始められ、論点の文と反応別の指示を AI に渡すこと", async () => {
     const res = await send({
       origin: { type: "question", id: ids.questionId, reaction: "agree" },
     });
@@ -254,35 +233,8 @@ describe("重要論点を起点に対話を始める", () => {
     expect(input).toContain(OPINION_ORIGIN_INSTRUCTIONS.agree);
   });
 
-  test("k が無効なテーマでも、重要論点に反応して始められること", async () => {
-    mockTheme(null);
-
-    const res = await send({
-      origin: { type: "question", id: ids.questionId, reaction: "differ" },
-    });
-
-    expect(res.status).toHaveBeenCalledWith(200);
-    expect(llmInput()).toContain(OPINION_ORIGIN_INSTRUCTIONS.differ);
-  });
-
-  test("k を満たさず参加者に見えていない重要論点を起点にした場合は 404 で拒否すること", async () => {
-    visibility.visibleQuestionIds = new Set();
-
-    const res = await send({
-      origin: { type: "question", id: ids.questionId, reaction: "agree" },
-    });
-
-    expect(res.status).toHaveBeenCalledWith(404);
-    expect(callLLM).not.toHaveBeenCalled();
-    expect(thread.save).not.toHaveBeenCalled();
-  });
-
   test("別の論点のスレッドに送られた場合は 400 で拒否すること", async () => {
     // 重要論点を起点にした対話は、その論点のスレッドで行う（抽出した意見がその論点の対話に入るように）
-    visibility.visibleQuestionIds = new Set([
-      ids.questionId,
-      ids.otherQuestionId,
-    ]);
 
     const res = await send({
       origin: { type: "question", id: ids.otherQuestionId, reaction: "agree" },
@@ -323,7 +275,7 @@ describe("「その他の意見」を起点に対話を始める", () => {
     thread.questionId = undefined;
   });
 
-  test("k が有効なテーマでも、最新の版の要約に反応して始められ、要約の文と反応別の指示を AI に渡すこと", async () => {
+  test("最新の版の要約に反応して始められ、要約の文と反応別の指示を AI に渡すこと", async () => {
     const res = await sendToThemeThread({
       origin: { type: "otherOpinion", id: ids.groupId, reaction: "differ" },
     });
@@ -361,7 +313,7 @@ describe("「その他の意見」を起点に対話を始める", () => {
 });
 
 describe("起点を付けずに続けて送った発言", () => {
-  test("k が有効なテーマでも、直近の起点が重要論点なら、その文を AI に渡し続けること", async () => {
+  test("直近の起点が重要論点なら、その文を AI に渡し続けること", async () => {
     thread.messages.push(
       {
         role: "user",
@@ -401,23 +353,6 @@ describe("起点を付けずに続けて送った発言", () => {
     const input = llmInput();
     expect(input).toContain(OLD_GROUP_SUMMARY);
     expect(input).toContain(OPINION_ORIGIN_INSTRUCTIONS.differ);
-  });
-
-  test("k が有効なテーマでは、直近の起点が課題なら、その原文を AI に渡さないこと", async () => {
-    // 前提: k が有効になる前に、課題を起点に始めた発言が残っている
-    thread.messages.push(
-      {
-        role: "user",
-        content: "私もそう思う",
-        origin: { type: "problem", id: ids.problemId, reaction: "agree" },
-      },
-      { role: "assistant", content: "そう思った理由を教えてください。" }
-    );
-
-    const res = await send({ message: "面談が少ないと上司と話す機会がない" });
-
-    expect(res.status).toHaveBeenCalledWith(200);
-    expect(llmInput()).not.toContain(OTHER_PROBLEM);
   });
 });
 

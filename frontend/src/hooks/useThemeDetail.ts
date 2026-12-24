@@ -26,8 +26,6 @@ export interface ThemeDetailResponse {
   })[];
   issues: Problem[];
   solutions: Solution[];
-  /** k が有効なテーマでだけ返る。寄与人数が k に満たないため非表示にした重要論点の件数 */
-  hiddenQuestionCount?: number;
   /** 最新の「その他の意見」。まだ生成されていなければ null（issue #147） */
   otherOpinions: OtherOpinions | null;
   /**

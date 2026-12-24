@@ -8,7 +8,7 @@
  *       - 上限を超える: 検索方式。概要（公開済みのソースガイド）と目次だけを渡し、
  *         本文は AI にツールで検索・読み取りさせる（themeDocumentSearchSession.ts）
  *       - 資料は登録順に並べる。並びを固定して、プロンプトの先頭部分がターンごとに変わらないようにする
- * 注意: 資料は主催者が登録した情報であり、参加者の意見ではない。最小寄与人数 k が有効なテーマでも渡す。
+ * 注意: 資料は主催者が登録した情報であり、参加者の意見ではない。
  */
 import { REFERENCE_DOCUMENTS_INSTRUCTION } from "../constants/defaultPrompts.js";
 import {

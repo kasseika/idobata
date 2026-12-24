@@ -1152,7 +1152,6 @@ describe("SharpQuestionsPanel の意見の散布図（issue #301・#277）", () 
     createdAt: "2026-11-10T09:00:00.000Z",
     embeddingModel: "openai/text-embedding-3-small",
     threshold: { kind: "opinions", min: 3 },
-    opinionTextsHidden: false,
     clusters: [
       {
         label: 0,

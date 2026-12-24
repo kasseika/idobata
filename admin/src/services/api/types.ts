@@ -44,8 +44,6 @@ export interface Theme {
   customPrompt?: string;
   tags?: string[];
   pipelineConfig?: Record<string, PipelineStageConfig>;
-  /** 最小寄与人数 k。null は無効。k 人以上が寄与した重要論点だけを表示する（draft のときだけ変更可） */
-  minContributors?: number | null;
   /**
    * 管理者が取り下げた重要論点を、理由とともに参加者に見せるか（issue #272）。
    * 未設定の以前のテーマは見せる（true）として扱う。取り下げの記録は設定によらず残る
@@ -101,8 +99,6 @@ export interface UpdateThemePayload {
   customPrompt?: string;
   tags?: string[];
   pipelineConfig?: Record<string, PipelineStageConfig>;
-  /** 最小寄与人数 k。null は無効。draft 以外のテーマでは送っても無視される */
-  minContributors?: number | null;
   /** 取り下げた重要論点を参加者に見せるか（issue #272）。どのステータスでも変更できる */
   showWithdrawnQuestions?: boolean;
   /** 埋め込みベクトル生成に使用するモデル。省略時はデフォルトモデル（openai/text-embedding-3-small）を使用 */
@@ -352,12 +348,10 @@ export interface ClusterMapCluster {
 export interface QuestionClusterMap {
   createdAt: string;
   embeddingModel: string;
-  /** 論点にする下限（書き手の人数か意見の件数） */
-  threshold: { kind: "writers" | "opinions"; min: number };
-  /** 最小寄与人数が有効なテーマで、意見の文を返していないとき true */
-  opinionTextsHidden: boolean;
+  /** 論点にする下限（意見の件数） */
+  threshold: { kind: "opinions"; min: number };
   clusters: ClusterMapCluster[];
-  /** text は課題文の最初の1文。意見の文を隠すテーマ・削除された課題では null */
+  /** text は課題文の最初の1文。削除された課題では null */
   points: { x: number; y: number; label: number; text: string | null }[];
 }
 

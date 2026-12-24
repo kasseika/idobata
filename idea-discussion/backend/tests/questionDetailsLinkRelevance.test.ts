@@ -4,7 +4,7 @@
  * 目的: issue #263 のうち、論点詳細ページ（getQuestionDetails）について次の仕様を検証する。
  *       - 関連する課題・解決策の一覧に、関連度 0.8 未満の紐付けと関連度のない紐付けの意見を含めない
  *       - 対話数（dialogueCount）にも、それらの意見を数えない
- * 前提: Mongoose モデルと依存サービスはモックする。最小寄与人数 k は無効なテーマとする。
+ * 前提: Mongoose モデルと依存サービスはモックする。
  *       QuestionLink は、クエリの条件を MongoDB と同じ規則で当てはめるメモリ上の実装に置き換える。
  *       課題・解決策は、_id の $in で絞って返す。
  */
@@ -74,9 +74,7 @@ vi.mock("../models/Theme.js", () => ({
   default: {
     findById: vi.fn(() => ({
       select: () => ({
-        lean: vi
-          .fn()
-          .mockResolvedValue({ _id: ids.themeId, minContributors: null }),
+        lean: vi.fn().mockResolvedValue({ _id: ids.themeId }),
       }),
     })),
   },

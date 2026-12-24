@@ -22,7 +22,6 @@ describe("parseThemeInput - 正常な入力", () => {
         chat: { model: "openai/gpt-5.4", prompt: "やさしく問いかけてください" },
         linking: { model: "openai/gpt-5.4-mini" },
       },
-      minContributors: 5,
     });
 
     expect(result._unsafeUnwrap()).toEqual({
@@ -35,7 +34,6 @@ describe("parseThemeInput - 正常な入力", () => {
         chat: { model: "openai/gpt-5.4", prompt: "やさしく問いかけてください" },
         linking: { model: "openai/gpt-5.4-mini" },
       },
-      minContributors: 5,
     });
   });
 
@@ -51,11 +49,18 @@ describe("parseThemeInput - 正常な入力", () => {
     expect(result._unsafeUnwrap()).toEqual({ tags: [] });
   });
 
-  test("minContributors が null の場合は無効化として受け付けること", () => {
-    const result = parseThemeInput({ minContributors: null });
+  test.each([5, null, 1, "5"])(
+    "廃止した最小寄与人数（minContributors）は、値が %s でも受け取らずに捨てること",
+    (minContributors) => {
+      // 以前の管理画面はテーマの保存のたびに minContributors を送っていたため、エラーにはしない
+      const result = parseThemeInput({
+        title: "地域の防災を考える",
+        minContributors,
+      });
 
-    expect(result._unsafeUnwrap()).toEqual({ minContributors: null });
-  });
+      expect(result._unsafeUnwrap()).toEqual({ title: "地域の防災を考える" });
+    }
+  );
 
   test("embeddingModel（埋め込みモデル、issue #291）が許可されたモデルなら受け付けること", () => {
     const result = parseThemeInput({
@@ -136,10 +141,8 @@ describe("parseThemeInput - 不正な入力", () => {
       "pipelineConfig のステージ設定が文字列",
       { pipelineConfig: { chat: "openai/gpt-5.4" } },
     ],
-    ["minContributors が 1", { minContributors: 1 }],
     ["showWithdrawnQuestions が文字列", { showWithdrawnQuestions: "true" }],
     ["showWithdrawnQuestions が null", { showWithdrawnQuestions: null }],
-    ["minContributors が数値文字列", { minContributors: "5" }],
     ["ボディが配列", []],
   ])("%s の場合はエラーを返すこと", (_label, body) => {
     const result = parseThemeInput(body);

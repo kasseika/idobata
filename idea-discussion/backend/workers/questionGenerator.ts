@@ -6,8 +6,7 @@
  *       未設定のテーマは DEFAULT_QUESTION_GENERATION_METHOD（llm）で生成する。
  *       - llm: 課題の全件を1回の LLM 呼び出しに渡し、論点を作る（ステージ question_generation）
  *       - clustering: 課題の最初の1文を python-service でクラスタに分け、下限を満たすクラスタごとに
- *         論点を1つ作る（ステージ question_generation_cluster）。下限は、テーマに最小寄与人数 k があれば
- *         書き手 k 人（書き手の特定を防ぐため。issue #146）、無ければ意見 DEFAULT_MIN_OPINIONS 件
+ *         論点を1つ作る（ステージ question_generation_cluster）。下限は意見 DEFAULT_MIN_OPINIONS 件
  *         （インポートした意見も数える）。論点の sourceProblemIds にクラスタの課題を記録する。
  *         論点を保存できたら、散布図の記録（意見ごとの座標・クラスタ・作った論点）を保存する（issue #301）。
  *         解決策は最初の1文で python-service に渡し、クラスタ分けには加えず、最も近いクラスタに割り当てる。
@@ -19,8 +18,7 @@
  *       クラスタリングの方式で論点を作れなかったとき（python-service の失敗、課題が少ない、
  *       下限を満たすまとまりが無い、LLM の応答が候補と合わない）は例外を投げ、管理画面に失敗を伝える。
  *       既存の方式には自動で切り替えない。
- *       管理者が対処できる理由（課題が無い・少ない、条件を満たすクラスタが無い、python-service に接続できない、
- *       最小寄与人数が不正）は QuestionGenerationError にし、API が理由を管理画面に表示できるようにする（issue #296）。
+ *       管理者が対処できる理由（課題が無い・少ない、条件を満たすクラスタが無い、python-service に接続できない）は QuestionGenerationError にし、API が理由を管理画面に表示できるようにする（issue #296）。
  *       既存の方式も、論点を作れなかったとき（課題が無い、LLM の失敗・空の応答）は例外を投げる。
  *       どちらの方式でも、論点を1件も保存できなかったとき・保存が1件でも失敗したときは例外を投げる。作り直し（issue #293）で、
  *       生成に失敗したのに古い下書きを消さないようにするため。
@@ -28,7 +26,6 @@
  */
 
 import axios from "axios";
-import { isValidMinContributors } from "../constants/minContributors.js";
 import { DEFAULT_EMBEDDING_MODEL } from "../constants/pipelineStages.js";
 import { DEFAULT_QUESTION_GENERATION_METHOD } from "../constants/questionGenerationMethods.js";
 import Problem from "../models/Problem.js";
@@ -47,7 +44,7 @@ import {
 } from "../services/clusterStance.js";
 import { clusterProblems } from "../services/embedding/embeddingService.js";
 import { callLLM } from "../services/llmService.js";
-import { resolveAuthorIds } from "../services/minContributorsService.js";
+import { resolveAuthorIds } from "../services/opinionAuthors.js";
 import { resolveStageConfig } from "../services/pipelineConfigService.js";
 import {
   CLUSTERING_SEED,
@@ -64,10 +61,7 @@ import type { ITheme } from "../types/index.js";
 import { linkQuestionToAllItems } from "./linkingWorker.js";
 
 /** クラスタリングの方式で使うテーマの設定 */
-type ClusteringThemeSettings = Pick<
-  ITheme,
-  "minContributors" | "embeddingModel"
->;
+type ClusteringThemeSettings = Pick<ITheme, "embeddingModel">;
 
 /** LLM が返す重要論点オブジェクトの型 */
 interface GeneratedQuestionObject {
@@ -109,24 +103,10 @@ interface DraftQuestion {
   sourceProblemIds?: string[];
 }
 
-/**
- * テーマの最小寄与人数から、クラスタを論点の候補にする下限を決める
- *
- * @param minContributors - テーマの最小寄与人数 k（未設定なら null か undefined）
- * @throws k が不正な値の場合。書き手の特定を防ぐ設定を、黙って意見の件数に切り替えないため
- */
-const resolveCandidateThreshold = (
-  minContributors: number | null | undefined
-): CandidateThreshold => {
-  if (minContributors === null || minContributors === undefined) {
-    return { kind: "opinions", min: DEFAULT_MIN_OPINIONS };
-  }
-  if (!isValidMinContributors(minContributors)) {
-    throw new QuestionGenerationError(
-      `テーマの最小寄与人数が不正な値のため、重要論点を作れません: ${minContributors}`
-    );
-  }
-  return { kind: "writers", min: minContributors };
+/** クラスタを論点の候補にする下限 */
+const CANDIDATE_THRESHOLD: CandidateThreshold = {
+  kind: "opinions",
+  min: DEFAULT_MIN_OPINIONS,
 };
 
 /** python-service が理由を添えて断ったとき（課題が少ないなど）の HTTP ステータス */
@@ -162,9 +142,7 @@ const describeClusteringFailure = (error: unknown): string => {
  * 候補のなさを管理者に伝える文を作る
  */
 const describeNoCandidates = (threshold: CandidateThreshold): string =>
-  threshold.kind === "writers"
-    ? `書き手が${threshold.min}人以上の課題のまとまりが無いため、重要論点を作れません。書き手はチャットで意見を出した参加者だけを数えます（インポートした意見は数えません）`
-    : `意見が${threshold.min}件以上の課題のまとまりが無いため、重要論点を作れません。参加者の意見が集まってから生成してください`;
+  `意見が${threshold.min}件以上の課題のまとまりが無いため、重要論点を作れません。参加者の意見が集まってから生成してください`;
 
 /**
  * 重要論点を下書きとして保存し、リンキングを非同期で始める
@@ -311,7 +289,7 @@ async function generateQuestionsFromClusters(
   themeId: string,
   theme: ClusteringThemeSettings
 ): Promise<string[]> {
-  const threshold = resolveCandidateThreshold(theme.minContributors);
+  const threshold = CANDIDATE_THRESHOLD;
 
   const problems = await Problem.find(
     { themeId },
@@ -413,8 +391,6 @@ async function generateQuestionsFromClusters(
       const decision = decideQuestionForm({
         items,
         classification,
-        authorIdByItemId,
-        threshold,
       });
       return [candidate.label, { items, classification, decision }] as const;
     })
@@ -547,7 +523,7 @@ async function generateQuestionsFromClusters(
  */
 async function generateSharpQuestions(themeId: string): Promise<string[]> {
   const theme = await Theme.findById(themeId)
-    .select("questionGenerationMethod minContributors embeddingModel")
+    .select("questionGenerationMethod embeddingModel")
     .lean();
   if (!theme) {
     throw new Error(`テーマ ${themeId} が見つかりません`);

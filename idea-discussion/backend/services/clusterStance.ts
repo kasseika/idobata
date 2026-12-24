@@ -8,13 +8,12 @@ import type { LLMJsonSchema } from "./llmService.js";
  *       分類することだけにする。結果は、論点の形（争点提示型・方向型）を決めるのに使う。
  *       - CLUSTER_STANCE_SCHEMA: LLM に指定する出力の形
  *       - parseStanceClassification: LLM の応答を検証し、意見の順に並べた立場にする
- *       - decideQuestionForm: 立場の件数（と書き手の人数）から論点の形を決める
+ *       - decideQuestionForm: 立場の件数から論点の形を決める
  * 注意: 「〜は望ましいだろうか？」型の論点は作らない。重要論点は参加者に考えを広げてもらう入口であり、
  *       賛否を集める道具ではないため。立場が分かれているときは、両方の声を示し、
  *       どうしていくか・何を得て何を手放すかを問う争点提示型にする（Kettering 財団の Naming and Framing に倣う）。
  *       DB や外部サービスに依存しない処理だけを置く。
  */
-import type { CandidateThreshold } from "./questionClustering.js";
 
 /** 争点提示型にするために、推進・慎重のそれぞれに求める意見の件数の下限（仮の値。issue #277） */
 export const MIN_STANCE_OPINIONS = 2;
@@ -182,42 +181,22 @@ export const parseStanceClassification = (
 };
 
 /**
- * 意見の異なる書き手の人数を数える（書き手が分からない意見は数えない）
- */
-const countWriters = (
-  itemIds: string[],
-  authorIdByItemId: Map<string, string>
-): number =>
-  new Set(
-    itemIds.flatMap((id) => {
-      const authorId = authorIdByItemId.get(id);
-      return authorId === undefined ? [] : [authorId];
-    })
-  ).size;
-
-/**
  * 立場の件数から、論点の形を決める
  *
  * 争点提示型にするのは、次のすべてを満たすときだけ。それ以外は方向型にする。
  * - 争点になる案がある
  * - 推進・慎重のどちらも MIN_STANCE_OPINIONS 件以上
  * - 少ない側が、推進＋慎重の MIN_MINORITY_SHARE 以上（どちらでもない意見は割合に数えない）
- * - 下限が書き手の人数（テーマに最小寄与人数 k がある）なら、推進・慎重のどちらも書き手が k 人以上。
- *   争点提示型の論点は「慎重な声がある」ことを示すため、少数側の書き手を推定されないようにする（issue #146）
  *
  * @param params.items - 立場を判定した意見
  * @param params.classification - LLM が判定した争点と立場（items と同じ順）
- * @param params.authorIdByItemId - 意見 ID → 書き手。書き手が分からない意見はエントリを持たない
- * @param params.threshold - クラスタを論点の候補にした下限（書き手の人数か意見の件数）
  * @throws 意見の件数と立場の件数が合わない場合
  */
 export const decideQuestionForm = (params: {
   items: StanceItem[];
   classification: StanceClassification;
-  authorIdByItemId: Map<string, string>;
-  threshold: CandidateThreshold;
 }): QuestionFormDecision => {
-  const { items, classification, authorIdByItemId, threshold } = params;
+  const { items, classification } = params;
   if (items.length !== classification.stances.length) {
     throw new Error(
       `意見の件数（${items.length}）と立場の件数（${classification.stances.length}）が合いません`
@@ -232,16 +211,11 @@ export const decideQuestionForm = (params: {
 
   const minority = Math.min(supportIds.length, concernIds.length);
   const divided = supportIds.length + concernIds.length;
-  const hasEnoughWriters =
-    threshold.kind !== "writers" ||
-    (countWriters(supportIds, authorIdByItemId) >= threshold.min &&
-      countWriters(concernIds, authorIdByItemId) >= threshold.min);
   const { proposal } = classification;
   if (
     proposal !== null &&
     minority >= MIN_STANCE_OPINIONS &&
-    minority >= divided * MIN_MINORITY_SHARE &&
-    hasEnoughWriters
+    minority >= divided * MIN_MINORITY_SHARE
   ) {
     return { form: "contested", proposal, supportIds, concernIds };
   }

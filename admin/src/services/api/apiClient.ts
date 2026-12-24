@@ -337,7 +337,6 @@ export class ApiClient {
   /**
    * テーマの重要論点ごとの「気になる」の数を取得する（管理者用、issue #178）
    *
-   * 注意: 最小寄与人数 k を満たさず非表示の論点は、バックエンドが含めない。
    * @returns 論点 ID → 件数。「気になる」が付いていない論点は 0
    */
   async getQuestionLikeCounts(
@@ -645,7 +644,7 @@ export class ApiClient {
           return err(new ApiError(ApiErrorType.UNAUTHORIZED, "認証が必要です"));
         }
         if (response.status === 403) {
-          // 最小寄与人数 k が有効なテーマなど、拒否の理由をバックエンドが返す場合はその理由を使う
+          // 拒否の理由をバックエンドが返す場合はその理由を使う
           const errorData = await response.json().catch(() => ({}));
           return err(
             new ApiError(

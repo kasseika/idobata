@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-23",
+    category: "improvement",
+    description:
+      "テーマの「最小寄与人数」の設定をなくしました。どのテーマでも、寄せられた意見・重要論点・チャットの履歴・エクスポートなどを、設定のないテーマと同じように扱います。重要論点をクラスタリング方式で作るときは、意見の件数（3件以上）でまとまりを論点にするかを決めます。",
+  },
+  {
     date: "2026-12-22",
     category: "improvement",
     description:
