@@ -45,6 +45,12 @@ export interface ChangelogDateGroup {
  */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-24",
+    category: "improvement",
+    description:
+      "LLM 方式（既定の生成方法）で重要論点を作るとき、6個のうち4〜6個目を「〜は望ましいだろうか？」と賛否を問う形にするのをやめ、6個すべてを「どうすれば〜できるだろうか？」と問う形にしました。重要論点は賛否を集めるためではなく、参加者に考えを広げてもらう入口だからです。すでに作った論点は変わりません。テーマのAI設定でプロンプトを変えている場合は、変えたプロンプトが使われます。",
+  },
+  {
     date: "2026-12-23",
     category: "improvement",
     description:
